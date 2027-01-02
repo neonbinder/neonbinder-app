@@ -1,5 +1,5 @@
 /**
- * NEO-714 — the cut list's ORDER, one test per pair of neighbouring steps.
+ * NEO-714: the cut list's ORDER, one test per pair of neighbouring steps.
  *
  * `generateListing.steps.test.ts` proves each step fires before some LATER step,
  * never before its immediate neighbour, so two adjacent rows of `ROW` could be
@@ -8,26 +8,27 @@
  * the first length at which the generator has to cut one of them. The lower
  * step's token must be the one that goes; the higher step's must survive.
  *
- * Jason (NEO-714, 2026-12-01): "PR 25812" is cut at step 12, after "Rookie" ->
- * "RC" (11) and before part of a team (13); 13-27 are the old 12-26 in order.
- * NEO-746 (Jason, 2026-12-06): Case Hit, SP and RC moved to 15-17, right after
- * the generational suffixes (14) and above the Tidy Up line, so the cameo is
- * 18 and everything after it moved down to match.
+ * NEO-1099 numbers the steps 1-26: Jr (13) and Case Hit (14) come before the
+ * cameos (15) and the whole team (16), "Rookie" -> "RC" is 17, the number 18,
+ * SP 19, RC 20, and a first name (23) always goes before AUTO (26).
  *
- * NEO-904 (Jason: "only AU or AUTO or Autograph should be in a title, never
- * more than one of those"): the current build never adds an AUTO the title
- * already says, so step 4 has no token on it. Pairs 3/4 and 4/5 are built as
- * the build before NEO-864 and NEO-904 (`preNeo864`), whose text a stored
- * title may still be.
+ * NEO-904: the current build never adds an AUTO the title already says, and the
+ * steps that cut one are only in the build before NEO-1099. Those two pairs are
+ * built with `preNeo864Inputs`.
  *
- * Not covered, because the two tokens cannot sit on one card: 2/3 (a variation
- * card never says Base, NEO-693) and 10/11 (the second Rookie is only added when
- * the title does not already say Rookie, and step 11 needs a level that says it).
+ * Not covered: 2/3 and 3/4 (step 3, a split season's end, has no token yet),
+ * and 2 against 4 (a variation card never says Base, NEO-693).
  */
 import { describe, expect, test } from "vitest";
-import { assessListingTitle, type ListingCardInputs } from "./generateListing";
+import {
+  assessListingTitle,
+  preNeo864Inputs,
+  type ListingCardInputs,
+} from "./generateListing";
 
 type Pair = {
+  /** A pair of the table production ran before NEO-1099. */
+  before?: true;
   lo: number;
   hi: number;
   /** The card, its set name built from `set` plus the filler. */
@@ -48,6 +49,10 @@ const base = (over: Partial<ListingCardInputs>) => (setName: string): ListingCar
   playerNames: ["Ichiro"],
   ...over,
 });
+/** The card as the build before NEO-864 (and so before NEO-1099) built it. */
+const before = (card: (setName: string) => ListingCardInputs) => (setName: string) =>
+  preNeo864Inputs(card(setName));
+
 const PAIRS: Pair[] = [
   {
     lo: 1, hi: 2, set: "Chrome Update Series",
@@ -55,20 +60,19 @@ const PAIRS: Pair[] = [
     loIn: /\bERR\b/, hiIn: /\bBase\b/,
   },
   {
-    // Old build (`preNeo864`).
+    before: true,
     lo: 3, hi: 4, set: "Chrome Black Gold Autographs",
-    card: base({ cardVariation: "Sliding", autographed: "On Card", preNeo864: true }),
+    card: before(base({ cardVariation: "Sliding", autographed: "On Card" })),
     loIn: /Variation: Sliding/, hiIn: /\bAUTO\b/,
   },
   {
+    before: true,
     lo: 4, hi: 5, set: "Chrome Gold Rookie Autographs",
-    card: base({ autographed: "On Card", isRookie: true, preNeo864: true }),
+    card: before(base({ autographed: "On Card", isRookie: true })),
     loIn: /\bAUTO\b/, hiIn: /\bRC\b/,
   },
   {
-    // NEO-904: the current build's pair that skips the AUTO step. The card's
-    // names say no autograph word, so the title adds AUTO and step 4 has no token.
-    lo: 3, hi: 5, set: "Chrome Gold Rookie",
+    lo: 4, hi: 5, set: "Chrome Gold Rookie",
     card: base({ cardVariation: "Sliding", isRookie: true, autographed: "On Card" }),
     loIn: /Variation: Sliding/, hiIn: /\bRC\b/,
   },
@@ -103,12 +107,12 @@ const PAIRS: Pair[] = [
     loIn: /\bBaseball\b/, hiIn: /\bRC Rookie\b/,
   },
   {
-    lo: 11, hi: 12, set: "Chrome Update Series",
-    card: base({ titleLevels: [{ name: "Rookie Debut" }], unnumberedPrintRun: 25812 }),
-    loIn: /Rookie Debut/, hiIn: /PR 25812/,
+    lo: 10, hi: 11, set: "Chrome Update Series",
+    card: base({ isRookie: true, unnumberedPrintRun: 25812 }),
+    loIn: /\bRC Rookie\b/, hiIn: /PR 25812/,
   },
   {
-    lo: 12, hi: 13, set: "Chrome Update Series",
+    lo: 11, hi: 12, set: "Chrome Update Series",
     card: base({
       unnumberedPrintRun: 25812,
       teamNames: ["Los Angeles Dodgers"],
@@ -117,7 +121,7 @@ const PAIRS: Pair[] = [
     loIn: /PR 25812/, hiIn: /Los Angeles Dodgers/,
   },
   {
-    lo: 13, hi: 14, set: "Chrome Update Series Gold",
+    lo: 12, hi: 13, set: "Chrome Update Series Gold",
     card: base({
       playerNames: ["Bobby Witt Jr."],
       teamNames: ["New York Yankees"],
@@ -126,39 +130,44 @@ const PAIRS: Pair[] = [
     loIn: /New York/, hiIn: /Witt Jr\b/,
   },
   {
-    lo: 14, hi: 15, set: "Chrome Update Series Gold",
+    lo: 13, hi: 14, set: "Chrome Update Series Gold",
     card: base({ playerNames: ["Bobby Witt Jr."], isCaseHit: true }),
     loIn: /Witt Jr\b/, hiIn: /Case Hit/,
   },
   {
+    lo: 14, hi: 15, set: "Chrome Update Series Gold",
+    card: base({ isCaseHit: true, cameoNames: ["Mookie Betts"] }),
+    loIn: /Case Hit/, hiIn: /Mookie Betts/,
+  },
+  {
     lo: 15, hi: 16, set: "Chrome Update Series Gold",
-    card: base({ isCaseHit: true, shortPrint: "SP" }),
-    loIn: /Case Hit/, hiIn: /\bSP\b/,
-  },
-  {
-    lo: 16, hi: 17, set: "Chrome Update Series Gold",
-    card: base({ shortPrint: "SSP", isRookie: true }),
-    loIn: /\bSSP\b/, hiIn: /\bRC\b/,
-  },
-  {
-    lo: 17, hi: 18, set: "Chrome Update Series Gold",
-    card: base({ isRookie: true, cameoNames: ["Mookie Betts"] }),
-    loIn: /\bRC\b/, hiIn: /Mookie Betts/,
-  },
-  {
-    lo: 18, hi: 19, set: "Chrome Update Series Gold",
     card: base({ cameoNames: ["Mookie Betts"], teamNames: ["Dodgers"] }),
     loIn: /Mookie Betts/, hiIn: /\bDodgers\b/,
   },
   {
+    lo: 16, hi: 17, set: "Chrome Update Series Gold",
+    card: base({ titleLevels: [{ name: "Rookie Debut" }], teamNames: ["Dodgers"] }),
+    loIn: /\bDodgers\b/, hiIn: /Rookie Debut/,
+  },
+  {
+    lo: 17, hi: 18, set: "Chrome Update Series Gold",
+    card: base({ titleLevels: [{ name: "Rookie Debut" }], cardNumber: "300" }),
+    loIn: /Rookie Debut/, hiIn: /300/,
+  },
+  {
+    lo: 18, hi: 19, set: "Chrome Update Series Gold",
+    card: base({ cardNumber: "300", shortPrint: "SSP" }),
+    loIn: /300/, hiIn: /\bSSP\b/,
+  },
+  {
     lo: 19, hi: 20, set: "Chrome Update Series Gold",
-    card: base({ cardNumber: "300", teamNames: ["Blue Jays"] }),
-    loIn: /Blue Jays/, hiIn: /300/,
+    card: base({ shortPrint: "SSP", isRookie: true }),
+    loIn: /\bSSP\b/, hiIn: /\bRC\b/,
   },
   {
     lo: 20, hi: 21, set: "Chrome Update Series Gold",
-    card: base({ cardNumber: "SSP-44", cardVariation: "Throwback Uniform" }),
-    loIn: /SSP-44/, hiIn: /Throwback Uniform/,
+    card: base({ isRookie: true, cardVariation: "Throwback Uniform" }),
+    loIn: /\bRC\b/, hiIn: /Throwback Uniform/,
   },
   {
     lo: 21, hi: 22, set: "Chrome Gold Wave Memorabilia",
@@ -166,29 +175,30 @@ const PAIRS: Pair[] = [
     loIn: /Throwback Uniform/, hiIn: /\bRELIC\b/,
   },
   {
-    lo: 22, hi: 23, set: "Chrome Black Signature Memorabilia",
-    card: base({ isRelic: true, autographed: "On Card" }),
-    loIn: /\bRELIC\b/, hiIn: /\bAUTO\b/,
+    lo: 22, hi: 23, set: "Chrome Black Gold Memorabilia",
+    card: base({ playerNames: ["Mike Trout"], isRelic: true }),
+    loIn: /\bRELIC\b/, hiIn: /\bMike\b/,
   },
   {
-    lo: 23, hi: 24, set: "Chrome Pink Shimmer Signatures",
-    card: base({ playerNames: ["Mike Trout"], autographed: "On Card" }),
-    loIn: /\bAUTO\b/, hiIn: /\bMike\b/,
-  },
-  {
-    lo: 24, hi: 25, set: "Chrome Update Series Gold",
+    lo: 23, hi: 24, set: "Chrome Update Series Gold",
     card: base({ playerNames: ["Mike Trout"], isRelic: true }),
     loIn: /\bMike\b/, hiIn: /\bRELIC\b/,
   },
   {
-    lo: 25, hi: 26, set: "Chrome Update Series Gold",
+    lo: 24, hi: 25, set: "Chrome Update Series Gold",
     card: base({ isRelic: true, cardVariation: "Go" }),
     loIn: /\bRELIC\b/, hiIn: /: Go\b/,
   },
   {
-    lo: 26, hi: 27, set: "Chrome Update Series Gold",
+    lo: 25, hi: 26, set: "Chrome Update Series Gold",
     card: base({ cardVariation: "Go", autographed: "On Card" }),
     loIn: /: Go\b/, hiIn: /\bAUTO\b/,
+  },
+  {
+    // NEO-1025: the first name goes before AUTO, even beside "Signatures".
+    lo: 23, hi: 26, set: "Chrome Pink Shimmer Signatures",
+    card: base({ playerNames: ["Mike Trout"], autographed: "On Card" }),
+    loIn: /\bMike\b/, hiIn: /\bAUTO\b/,
   },
 ];
 
@@ -200,7 +210,7 @@ function titleAt(p: Pair, pad: number): string {
 
 describe("NEO-714 neighbouring cut steps: the lower goes first, the higher survives", () => {
   for (const p of PAIRS) {
-    test(`step ${p.lo} goes before step ${p.hi}`, () => {
+    test(`${p.before ? "before NEO-1099, " : ""}step ${p.lo} goes before step ${p.hi}`, () => {
       // Unpadded, the title says both and is whole.
       const start = titleAt(p, 0);
       expect(p.loIn.test(start), `step ${p.lo} token in: ${start}`).toBe(true);

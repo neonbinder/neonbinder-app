@@ -50,7 +50,7 @@ async function seedLeague(
   t: T,
   sportId: Id<"selectorOptions">,
   name: string,
-  level: "major" | "college",
+  level: "major" | "college" | "highSchool",
 ) {
   return t.run(async (ctx) =>
     ctx.db.insert("leagues", {
@@ -232,6 +232,29 @@ describe("school resolution through team aliases, and convergence", () => {
     expect(out.results[0].stints[0]).toEqual({
       outcome: "unresolved",
       school: "Pittsburgh Steelers",
+    });
+    expect(await careerOf(t, p)).toEqual([]);
+  });
+
+  test("NEO-1099: a school never resolves to a high school team", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await footballFixture(t);
+    const highSchool = await seedLeague(t, f.sportId, "High School", "highSchool");
+    await seedTeam(t, f.sportId, {
+      location: "Hoover",
+      name: "Buccaneers",
+      leagueId: highSchool,
+    });
+    const p = await seedPlayer(t, f.sportId, "Some Guy");
+    const out = await t.mutation(internal.bulkLoad.upsertPlayerStints, {
+      confirm: CONFIRM,
+      sport: "Football",
+      players: [{ key: "p", name: "Some Guy", stints: [{ school: "Hoover Buccaneers" }] }],
+    });
+    expect(out.results[0].stints[0]).toEqual({
+      outcome: "unresolved",
+      school: "Hoover Buccaneers",
     });
     expect(await careerOf(t, p)).toEqual([]);
   });

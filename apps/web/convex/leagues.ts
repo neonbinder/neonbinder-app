@@ -51,6 +51,7 @@ export const LEAGUE_LEVELS = [
   "major",
   "minor",
   "college",
+  "highSchool",
   "international",
   "independent",
   "other",
@@ -62,6 +63,7 @@ export const leagueLevelValidator = v.union(
   v.literal("major"),
   v.literal("minor"),
   v.literal("college"),
+  v.literal("highSchool"),
   v.literal("international"),
   v.literal("independent"),
   v.literal("other"),
@@ -90,6 +92,8 @@ export const leagueDocValidator = v.object({
   sportId: v.id("selectorOptions"),
   // NEO-331: required, with the schema — see `leagues.level` there.
   level: leagueLevelValidator,
+  // NEO-1099: see `leagues.splitSeason` on the schema.
+  splitSeason: v.optional(v.boolean()),
   yearsActive: v.optional(leagueYearsActiveValidator),
   externalIds: v.optional(
     v.object({
@@ -790,9 +794,10 @@ const LEAGUE_LEVEL_ORDER: Record<LeagueLevel, number> = {
   major: 0,
   minor: 1,
   college: 2,
-  international: 3,
-  independent: 4,
-  other: 5,
+  highSchool: 3,
+  international: 4,
+  independent: 5,
+  other: 6,
 };
 
 function leagueLevelRank(level: LeagueLevel): number {

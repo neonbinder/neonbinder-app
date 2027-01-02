@@ -3505,6 +3505,12 @@ describe("parallelSampleTitleFor — node-only keys (NEO-710)", () => {
     expect(withRun).not.toContain("/99");
   });
 
+  it("says the split season when the parallel's leagues run one (NEO-1099)", () => {
+    const features = { season: "2026" };
+    expect(parallelSampleTitleFor(insert, chain(), features, gold)).not.toContain("2026-27");
+    expect(parallelSampleTitleFor(insert, chain(), features, gold, true)).toMatch(/^2026-27 /);
+  });
+
   it("keeps the parallel's own default Print run", () => {
     const title = parallelSampleTitleFor(
       insert,

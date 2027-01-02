@@ -40,7 +40,7 @@ import { listingInputsForCard } from "./features/listingInputs";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { cardSubjectName } from "../lib/cards/unnamed-card";
 import { teamFullName } from "../lib/teams/team-name";
-import { titleSplitOfTeam } from "./lib/teamTitleSplit";
+import { titleSplitOfTeam, type LeagueCollegeCache } from "./lib/teamTitleSplit";
 // From listingShortName.ts, not selectorOptions.ts: the cameo writer
 // (cardSecondaryPlayers.ts) imports this module, players.ts imports the
 // writer, and a static path back into selectorOptions.ts would close an
@@ -108,11 +108,11 @@ export type StoredCardReadCache = {
    */
   teamSplits: Map<string, ListingTeamSplit | null>;
   /**
-   * NEO-711 — whether a league is college, by league id: a team's split says
-   * `college` (keep the school, drop the mascot) off its league row, read
-   * once per league per cache.
+   * NEO-711 — a league's level, by league id: a team's split says `college`
+   * or `highSchool` (keep the school, drop the mascot) off its league row,
+   * read once per league per cache.
    */
-  leagueCollege: Map<string, boolean>;
+  leagueCollege: LeagueCollegeCache;
   /**
    * NEO-743 / NEO-915 — the card-tag vocabulary, read once per cache and only
    * for a card that carries a chip the code does not name (`tagMapForAttributes`;

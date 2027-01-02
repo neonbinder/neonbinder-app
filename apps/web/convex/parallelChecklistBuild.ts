@@ -221,7 +221,7 @@ import {
   storedTeamEvidenceFor,
 } from "./cardChecklist";
 import { resolveCardTeamName } from "./lib/teamRow";
-import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
+import { effectiveSetLeagueIds, effectiveSplitSeason } from "./lib/selectorLeagues";
 import { teamFullName } from "../lib/teams/team-name";
 import { titleSplitOfTeam } from "./lib/teamTitleSplit";
 import { planCardFill, type StoredTeamEvidence } from "./features/teamFillOnCommit";
@@ -2286,6 +2286,8 @@ export async function parallelSetContext(
     // one), the parallel leaf and the nearest short name, read off the same
     // rows the commit prelude reads, leaf first. `loadChain` is root first.
     ...titleChainFacts([...rows].reverse()),
+    // NEO-1099 — off the parallel's effective leagues.
+    ...((await effectiveSplitSeason(ctx, parallel._id, rows)) ? { splitSeason: true } : {}),
   };
 }
 

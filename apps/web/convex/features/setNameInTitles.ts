@@ -32,7 +32,10 @@ import {
   leftOutOfTitle,
   earlierBuildInputs,
   titleDescription,
+  titleDescriptionForms,
+  effectiveLevels,
   preNeo864Inputs,
+  preNeo1099Inputs,
   titleBoxText,
   leavesDroppedAutographWord,
   autographWordCount,
@@ -82,6 +85,20 @@ export function swapSetNameInTitle(
   if (at === undefined) return undefined;
   if (refuses?.(text.slice(at + want.length))) return undefined;
   return oneLine(`${text.slice(0, at)}${newName.trim()}${text.slice(at + want.length)}`);
+}
+
+/**
+ * NEO-1099 — `inputs` with no type name and no Base level, for the forms of a
+ * description a hand edit is matched against: "Insert", "Parallel" and "Base"
+ * are not part of it and stay in the operator's title.
+ */
+function wordsOnly(inputs: ListingCardInputs): ListingCardInputs {
+  return {
+    ...inputs,
+    titleLevels: effectiveLevels(inputs)
+      .filter((level) => !level.base)
+      .map(({ name }) => ({ name })),
+  };
 }
 
 /**
@@ -170,8 +187,9 @@ export function retitleForSetName(args: {
   };
   const stored = storedTitle?.trim() ?? "";
   // No title yet, or the one the generator built under the old name: today's
-  // build, or one it wrote before NEO-693 or NEO-742 (existing text is never
-  // rewritten, so a card written then is still the builder's own).
+  // build, or one it wrote under an earlier rule (`earlierBuildInputs`;
+  // existing text is never rewritten, so a card written then is still the
+  // builder's own).
   if (
     stored === "" ||
     stored === before.title ||
@@ -182,31 +200,53 @@ export function retitleForSetName(args: {
   // A hand edit: only one that shows the line is touched.
   if (!titleShowsLeftOut(inputsBefore, stored)) return { kind: "leave" };
   // NEO-904: box text goes into a title as the title says it.
+  // NEO-1099: the description goes into a hand edit with the plain year, as in
+  // `setDescriptionForTitles`: no "-27" is added to the operator's own title.
+  const description = () => titleDescription({ ...inputsAfter, splitSeason: undefined });
   const newName = args.newShortName
-    ? titleBoxText(args.newShortName, inputsAfter) || titleDescription(inputsAfter)
-    : titleDescription(inputsAfter);
+    ? titleBoxText(args.newShortName, inputsAfter) || description()
+    : description();
   // NEO-904: the text as an earlier build said it (the whole box, the longer
   // description); today's shorter form of it is no match when the hand edit
   // goes on with an autograph word the shorter one dropped.
+  // NEO-1099: the text as it was said before that ticket's title rules is one of
+  // those earlier builds, beside the pre-NEO-864 one.
+  const production = preNeo1099Inputs(inputsBefore);
   const wholes = [
     ...(args.oldShortName ? [args.oldShortName] : []),
+    titleDescription(production),
     titleDescription(preNeo864Inputs(inputsBefore)),
   ];
   const swap = (name: string) =>
     swapSetNameInTitle(stored, name, newName, (following) =>
       leavesDroppedAutographWord(inputsBefore, name, wholes, following),
     );
-  const swapped =
-    (args.oldShortName ? swap(args.oldShortName) : undefined) ??
-    // NEO-904: a title built from the box says its first autograph word only.
-    (args.oldShortName ? swap(titleBoxText(args.oldShortName, inputsBefore)) : undefined) ??
-    // NEO-864, NEO-904: a title written around the description as it read before
-    // (words said twice, a second autograph word) holds the longer one, which
-    // today's words are a part of: the longer is tried first, so none is left over.
-    [titleDescription(inputsBefore), titleDescription(preNeo864Inputs(inputsBefore))]
+  // The longest text first, so none of a longer one is left over.
+  const swapLongest = (texts: string[]) =>
+    texts
       .sort((a, b) => b.length - a.length)
       .map(swap)
       .find((result) => result !== undefined);
+  const swapped =
+    (args.oldShortName ? swap(args.oldShortName) : undefined) ??
+    // NEO-904: a title built from the box says its first autograph word only.
+    // NEO-1099: today's reading of the box, or the one before that ticket.
+    (args.oldShortName
+      ? swapLongest([
+          titleBoxText(args.oldShortName, inputsBefore),
+          titleBoxText(args.oldShortName, production),
+        ])
+      : undefined) ??
+    // NEO-864, NEO-904, NEO-1099: a title written around the description as it
+    // read before (words said twice, a second autograph word) holds another
+    // one, which may contain today's words.
+    swapLongest([
+      // NEO-1099: today's title can also say words held back until they fit
+      // ("Team Finest") and can have cut a split season's end.
+      ...titleDescriptionForms(wordsOnly(inputsBefore)),
+      titleDescription(production),
+      titleDescription(preNeo864Inputs(inputsBefore)),
+    ]);
   if (swapped === undefined) return generated();
   // NEO-904: words the hand edit carries on must not add a second autograph
   // word to the title; the first in reading order stays.

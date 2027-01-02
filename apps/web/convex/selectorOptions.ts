@@ -466,7 +466,7 @@ import {
   CARD_PLAYER_TEAM_MAX_CARDS,
   CARD_PLAYER_TEAM_MAX_PLAYERS_PER_CARD,
 } from "./lib/teamRow";
-import { setLeagueLoader } from "./lib/selectorLeagues";
+import { effectiveSplitSeason, setLeagueLoader } from "./lib/selectorLeagues";
 import {
   // NEO-331: names resolve link-only; only a New League answer (which carries
   // its level) creates. The sport default is never applied here: an
@@ -8835,6 +8835,8 @@ export const previewListingTitle = query({
       // NEO-742 — the players' names as the card printed them.
       printedPlayerNames: v.optional(v.array(v.string())),
       year: v.optional(v.string()),
+      // NEO-1099 — the title prints `year` as "2026-27"; `year` is unchanged.
+      splitSeason: v.optional(v.boolean()),
       manufacturer: v.optional(v.string()),
       // NEO-272: reaches the client so the operator-facing "Maker" source chip
       // can be suppressed for a set whose brand NB has not identified. The
@@ -24737,7 +24739,13 @@ export const commitCardChecklistPrelude = internalMutation({
         cursorId = node.parentId;
       }
     }
-    const chainFacts = titleChainFacts(titleChain);
+    // NEO-1099 — and the split season, off the leaf's effective leagues.
+    const chainFacts: TitleChainFacts = {
+      ...titleChainFacts(titleChain),
+      ...((await effectiveSplitSeason(ctx, args.selectorOptionId, titleChain))
+        ? { splitSeason: true }
+        : {}),
+    };
     // Fetched once for the whole batch (not per-card) — used only for
     // listing-title/description generation on newly-inserted rows.
     const setNameNode = setNameAncestorId

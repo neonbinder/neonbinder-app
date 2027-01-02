@@ -7,8 +7,8 @@
  * in either field, gets the same two answers here instead of repeating them
  * at every insert:
  *
- *   - `listingTitle`: `#<cardNumber>`, which is how every generated title
- *     ends (`assessListingTitle`), so it is never blank.
+ *   - `listingTitle`: `#<cardNumber>`, a stand-in for the generated title
+ *     (`assessListingTitle`) that is never blank.
  *   - `sportId`: the root of the card's selector chain, the walk
  *     `findSportForSelectorOption` does. A chain that reaches no sport row
  *     THROWS: the app refuses such a card (`requireCardSport`), so a fixture

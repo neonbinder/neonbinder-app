@@ -15,7 +15,7 @@
  *    singular (`captionSingular`; caption only, never the set).
  *  - Number: "#" + the card number, the title's number token. A card whose
  *    number is NNO has no number piece (NEO-929; Jason, 2026-12-21: "if the
- *    number is NNO skip it"); the title still says it.
+ *    number is NNO skip it"); the title does not say it either (NEO-1075).
  *  - Last Name: `titleSurnames` joined with the title's " & ".
  *  - Print Run: the title's tokens, "/N" and/or "PR N". On a sticker for a copy
  *    whose serial number is known, "146/200" stands in for the "/200"
@@ -591,7 +591,7 @@ function withoutDroppable(piece: Piece, droppable: ReadonlySet<string>): Piece |
  */
 function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, words: CaptionWords): Piece | undefined {
   if (!name || words.playerShortNames.size === 0) return undefined;
-  const { subject, people } = titleSubjectParts(inputs);
+  const { subject, people } = titleSubjectParts(inputs, { asTyped: true });
   if (subject) return undefined;
   const surnames = titleSurnames(inputs);
   let swapped = false;
@@ -611,7 +611,7 @@ function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, word
  * never does.
  */
 function closedNamePiece(inputs: ListingCardInputs, name: Piece | undefined): Piece | undefined {
-  if (!name || titleSubjectParts(inputs).subject) return undefined;
+  if (!name || titleSubjectParts(inputs, { asTyped: true }).subject) return undefined;
   const closed = titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, ""));
   return { ...name, text: closed.join(" & "), of: name };
 }

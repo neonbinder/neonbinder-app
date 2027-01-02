@@ -3218,9 +3218,10 @@ export default defineSchema({
     //
     // NEO-363: REQUIRED, and never blank (Jason: a card's title is required).
     // Every insert writes one: `insertCardRow` and `addCustomCard` generate it
-    // (`assessListingTitle` always ends in `#<cardNumber>`, so it cannot come
-    // out empty) unless the operator's own pre-save title rides on the card.
-    // After insert only `updateCard` writes it, and it refuses a blank one
+    // (`assessListingTitle` always says the year and set words, so it cannot
+    // come out empty, with or without a card number: NEO-1075) unless the
+    // operator's own pre-save title rides on the card. After insert only
+    // `updateCard` writes it, and it refuses a blank one
     // (`BLANK_LISTING_TITLE_REFUSAL`). The NEO-358 backfill filled every
     // older row before this flipped.
     listingTitle: v.string(),
@@ -3759,10 +3760,15 @@ export default defineSchema({
       v.literal("major"),
       v.literal("minor"),
       v.literal("college"),
+      // NEO-1099: a high school league. Its team names shorten to the school.
+      v.literal("highSchool"),
       v.literal("international"),
       v.literal("independent"),
       v.literal("other"),
     ),
+    // NEO-1099: this league's season spans two calendar years ("2026-27").
+    // Absent means no. Set on the NBA and NHL rows.
+    splitSeason: v.optional(v.boolean()),
     // NEO-240: the league's own lifespan, mirroring `teams.yearsActive`.
     //
     // Vintage sets reference leagues that no longer exist (the Federal League,
@@ -7551,7 +7557,9 @@ export default defineSchema({
     // Connect's "does NB still have a slab out on this account" check (live, posting or pending).
     .index("by_owner_status", ["ownerId", "status"])
     // NEO-982 — the dashboard's stuck listings, oldest first (`stuck.at > 0`).
-    .index("by_owner_stuck", ["ownerId", "stuck.at"]),
+    .index("by_owner_stuck", ["ownerId", "stuck.at"])
+    // NEO-1075 — whether any owner has a slab of this card up (`backfillNoNumberTitles`).
+    .index("by_card", ["cardId"]),
 
   /**
    * ── NEO-415: NB's link to one listing it made on a card-level platform ──
@@ -7649,7 +7657,9 @@ export default defineSchema({
     // upsert too (`.unique()`).
     .index("by_owner_platform_sku", ["ownerId", "platform", "sku"])
     // NEO-982 — the dashboard's stuck listings, oldest first (`stuck.at > 0`).
-    .index("by_owner_platform_stuck", ["ownerId", "platform", "stuck.at"]),
+    .index("by_owner_platform_stuck", ["ownerId", "platform", "stuck.at"])
+    // NEO-1075 — whether any owner has a listing of this card up (`backfillNoNumberTitles`).
+    .index("by_card", ["cardId"]),
 
   // ── NEO-496: the set's publisher checklist ───────────────────────────────
   // One READY checklist per set (the header), its sections in file order,

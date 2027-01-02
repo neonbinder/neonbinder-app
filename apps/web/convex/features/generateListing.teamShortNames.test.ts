@@ -1,5 +1,5 @@
 /**
- * NEO-852 — a team row's ordered `titleShortNames` at title step 13.
+ * NEO-852 — a team row's ordered `titleShortNames` at title step 12.
  *
  * A non-empty list REPLACES the automatic short form (the nickname, or a
  * college team's school): the cut sets the shortest listed name, the refill
@@ -68,12 +68,12 @@ describe("Nishiguchi — an NPB team with no Location", () => {
     expect(leftOutOfTitle(inputs, a.title)).toEqual([]);
   });
 
-  test("with no list the team goes at step 19 and the title falls back to the sport word", () => {
+  test("with no list the team goes at step 16 and the title falls back to the sport word", () => {
     const a = assessListingTitle(eagles());
     expect(a.title).toBe(`${NISHIGUCHI} Baseball`);
     expect(a.dropped).toEqual([EAGLES]);
     expect(a.tidyUp).toBe(true);
-    expect(a.tidyUpSteps).toEqual([19]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
   test("an unsplit team with no list entry in teamSplits behaves as no list", () => {
@@ -166,11 +166,11 @@ describe("the operator's order, never the length", () => {
 describe("an unsplit team that has a list", () => {
   const giants: ListingCardInputs = { ...base, sport: "Baseball", teamNames: [GIANTS] };
 
-  test("unsplit Yomiuri Giants with no list is dropped at step 19", () => {
+  test("unsplit Yomiuri Giants with no list is dropped at step 16", () => {
     const a = assessListingTitle(giants);
     expect(a.title).toBe(`${NISHIGUCHI} Baseball`);
     expect(a.dropped).toEqual([GIANTS]);
-    expect(a.tidyUpSteps).toEqual([19]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
   test("with the list [Giants] it ends on Giants", () => {
@@ -203,17 +203,17 @@ describe("two teams on one card", () => {
     const a = assessListingTitle(two());
     expect(a.title).toBe("2026 Bandai Fan Stars League Naoto Nishiguchi #BBP01-074 Yomiuri Giants");
     expect(a.dropped).toEqual([EAGLES]);
-    expect(a.tidyUpSteps).toEqual([19]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
-  test("when only one team's short form fits, the other goes at step 19 and is reported", () => {
+  test("when only one team's short form fits, the other goes at step 16 and is reported", () => {
     const a = assessListingTitle({
       ...two([listed(EAGLES, ["Rakuten Eagles", "Eagles"]), listed(GIANTS, ["Giants"])]),
       setName: base.setName,
     });
     expect(a.title).toBe(`${NISHIGUCHI} Eagles`);
     expect(a.dropped).toEqual([GIANTS]);
-    expect(a.tidyUpSteps).toEqual([19]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 });
 
@@ -243,13 +243,13 @@ describe("a college team with a list", () => {
 });
 
 describe("no listed name fits", () => {
-  test("the team goes at step 19 exactly as it does without a list", () => {
+  test("the team goes at step 16 exactly as it does without a list", () => {
     // "Rakuten Golden Eagles" is shorter than the whole name but 90 long here.
     const a = assessListingTitle(eagles([listed(EAGLES, ["Rakuten Golden Eagles"])]));
     expect(a.title).toBe(`${NISHIGUCHI} Baseball`);
     expect(a.dropped).toEqual([EAGLES]);
     expect(a.tidyUp).toBe(true);
-    expect(a.tidyUpSteps).toEqual([19]);
+    expect(a.tidyUpSteps).toEqual([16]);
     expect(a.title).toBe(assessListingTitle(eagles()).title);
   });
 });
@@ -287,8 +287,8 @@ describe("a team the variation already said (a latent team)", () => {
 });
 
 describe("repeats stay held back when a short name is restored", () => {
-  // A set that says "Autographs" and an AUTO chip: AUTO is a repeat (step 4)
-  // and goes before the team is touched. 88 over, the team gives up its name
+  // A set that says "Autographs" and an AUTO chip: before NEO-1099, AUTO is a
+  // repeat (old step 4) and goes before the team is touched. 88 over, the team gives up its name
   // and "Rakuten Eagles" comes back with room to spare for AUTO (69 + 5).
   const auto = (splits?: ListingTeamSplit[]) =>
     atFullLength(
@@ -299,8 +299,10 @@ describe("repeats stay held back when a short name is restored", () => {
         teamNames: [EAGLES],
         setTail: "Autographs",
         autographed: "On Card",
-        // NEO-904: built as the build before it (`preNeo864`), which cut a repeated AUTO.
+        // NEO-904: built as the build before it (`preNeo864`, which is also
+        // before NEO-1099), which cut a repeated AUTO.
         preNeo864: true,
+        preNeo1099: true,
         ...(splits ? { teamSplits: splits } : {}),
       },
       88,
@@ -316,7 +318,7 @@ describe("repeats stay held back when a short name is restored", () => {
     expect(a.fits).toBe(true);
   });
 
-  test("with no list the same card drops the team (step 19), and AUTO stays out with it", () => {
+  test("with no list the same card drops the team (old step 19), and AUTO stays out with it", () => {
     const a = assessListingTitle(auto());
     expect(a.title).toBe(`${head}`);
     expect(a.dropped).toEqual([EAGLES]);

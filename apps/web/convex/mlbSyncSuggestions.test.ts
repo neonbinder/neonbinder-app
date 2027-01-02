@@ -1334,6 +1334,85 @@ describe("testing.seedMyTestMlbFields", () => {
     expect(again?.externalIds?.mlbamId).toBe(900123);
   });
 
+  test("plants a league's split season alone, leaving its classes, and takes it off again (NEO-1099)", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const league = await seedLeague(t, sportId, "Two Year League");
+    const other = await seedLeague(t, sportId, "Two Year League North");
+    const classes = [{ class: "aaa" as const, fromYear: 1946 }];
+    await t.run(async (ctx) => ctx.db.patch(league, { minorLeagueClasses: classes }));
+    const admin = t.withIdentity(ADMIN);
+
+    await admin.mutation(api.testing.seedMyTestMlbFields, { league: { name: "Two Year League", splitSeason: true } });
+    expect(await t.run(async (ctx) => ctx.db.get(league))).toMatchObject({
+      splitSeason: true,
+      minorLeagueClasses: classes,
+    });
+    // By exact name: the league whose name only starts the same is untouched.
+    expect((await t.run(async (ctx) => ctx.db.get(other)))?.splitSeason).toBeUndefined();
+
+    // Classes alone leave the flag as it is.
+    await admin.mutation(api.testing.seedMyTestMlbFields, {
+      league: { name: "Two Year League North", splitSeason: true },
+    });
+    await admin.mutation(api.testing.seedMyTestMlbFields, {
+      league: { name: "Two Year League North", minorLeagueClasses: classes },
+    });
+    expect(await t.run(async (ctx) => ctx.db.get(other))).toMatchObject({
+      splitSeason: true,
+      minorLeagueClasses: classes,
+    });
+
+    await admin.mutation(api.testing.seedMyTestMlbFields, { league: { name: "Two Year League", splitSeason: false } });
+    expect(await t.run(async (ctx) => ctx.db.get(league))).not.toHaveProperty("splitSeason");
+  });
+
+  test("refuses a split season where testing is off, to a non-admin, and on an unknown league (NEO-1099)", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const league = await seedLeague(t, sportId, "Two Year League");
+    const seed = { league: { name: "Two Year League", splitSeason: true } };
+
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    await expect(t.withIdentity(ADMIN).mutation(api.testing.seedMyTestMlbFields, seed)).rejects.toThrow(/not enabled/);
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    await expect(t.mutation(api.testing.seedMyTestMlbFields, seed)).rejects.toThrow();
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.testing.seedMyTestMlbFields, {
+        league: { name: "Two Year", splitSeason: true },
+      }),
+    ).rejects.toThrow(/exactly one league/);
+    expect((await t.run(async (ctx) => ctx.db.get(league)))?.splitSeason).toBeUndefined();
+  });
+
+  test("never marks a real league's season: one with an outside id, or its sport's own league (NEO-1099)", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    await t.run(async (ctx) => ctx.db.patch(sportId, { sportConfig: { league: "HOME" } }));
+    const linked = await seedLeague(t, sportId, "Linked League");
+    await t.run(async (ctx) => ctx.db.patch(linked, { externalIds: { wikidataId: "Q1" } }));
+    const configured = await seedLeague(t, sportId, "HOME");
+    const admin = t.withIdentity(ADMIN);
+
+    for (const [id, name] of [
+      [linked, "Linked League"],
+      [configured, "HOME"],
+    ] as const) {
+      for (const splitSeason of [true, false]) {
+        await expect(
+          admin.mutation(api.testing.seedMyTestMlbFields, { league: { name, splitSeason } }),
+        ).rejects.toThrow(/never marks a real league/);
+      }
+      expect((await t.run(async (ctx) => ctx.db.get(id)))?.splitSeason).toBeUndefined();
+    }
+    // The class list has its own rule and is still allowed on them.
+    await admin.mutation(api.testing.seedMyTestMlbFields, {
+      league: { name: "HOME", minorLeagueClasses: [{ class: "aaa", fromYear: 1946 }] },
+    });
+  });
+
   test("refuses a bad date, a real-range MLB id, an unknown or ambiguous name, writing nothing", async () => {
     vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
     const t = convexTest(schema, modules);

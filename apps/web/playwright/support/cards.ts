@@ -146,9 +146,16 @@ export async function addCardViaForm(page: Page, card: CardFormInput): Promise<v
  * never hangs over the next control.
  *
  * Contract: ENTRY a card form or drawer is open and no team named `name`
- * exists. EXIT the card holds the team ("Remove team <name>" is up). 7 s each.
+ * exists. EXIT the card holds the team ("Remove team <full name>" is up). 7 s each.
+ * `location` (typed in the dialog) opens the full name; `league` is an existing
+ * league of the sport, picked by its exact name.
  */
-export async function createTeamInCardForm(page: Page, name: string): Promise<void> {
+export async function createTeamInCardForm(
+  page: Page,
+  name: string,
+  { location, league }: { location?: string; league?: string } = {},
+): Promise<void> {
+  const fullName = location ? `${location} ${name}` : name;
   await page.getByRole("button", { name: "Add team" }).click();
   const search = page.getByRole("textbox", { name: "Search teams" });
   await expect(search).toBeVisible();
@@ -163,8 +170,17 @@ export async function createTeamInCardForm(page: Page, name: string): Promise<vo
   const dialog = page.getByRole("dialog", { name: `New team: ${name}` });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "New team name" })).toHaveValue(name);
-  await dialog.getByRole("button", { name: `Create team ${name}` }).click();
-  await expect(page.getByRole("button", { name: `Remove team ${name}` })).toBeVisible();
+  if (location) {
+    await dialog.getByRole("textbox", { name: "New team location (optional)" }).fill(location);
+  }
+  if (league) {
+    const leagueField = dialog.getByRole("combobox", { name: "League", exact: true });
+    await leagueField.fill(league);
+    await dialog.getByRole("option", { name: new RegExp(`^${escapeRe(league)}\\b`) }).click();
+    await expect(leagueField).toHaveValue(league);
+  }
+  await dialog.getByRole("button", { name: `Create team ${fullName}` }).click();
+  await expect(page.getByRole("button", { name: `Remove team ${fullName}` })).toBeVisible();
   // Leaving the picker closes its search.
   await page.getByRole("textbox", { name: "Card name", exact: true }).click();
   await expect(search).toBeHidden();

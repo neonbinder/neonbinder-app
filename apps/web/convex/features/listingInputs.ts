@@ -115,6 +115,11 @@ export type ListingSetContext = {
    */
   titleLevels?: TitleLevelFact[];
   /**
+   * NEO-1099 (NEO-1080) — the set's effective leagues all run a split season:
+   * the title says "2026-27". The season feature itself stays "2026".
+   */
+  splitSeason?: boolean;
+  /**
    * NEO-743 — the card-tag vocabulary (`attributeTags`), whole: the ONE map
    * every title, description and eBay Features writer resolves a card's
    * non-code chips through (`attributeTags` on the inputs is the card's own
@@ -370,6 +375,7 @@ export function listingInputsForCard(
     // cameo builds exactly the inputs it did before.
     ...(names.cameoNames && names.cameoNames.length > 0 ? { cameoNames: names.cameoNames } : {}),
     year: mergedFeatures.season,
+    ...(set.splitSeason ? { splitSeason: true } : {}),
     manufacturer: mergedFeatures.manufacturer,
     manufacturerBrandUnknown: set.manufacturerBrandUnknown,
     setName: set.setNameValue,
@@ -712,6 +718,10 @@ export { leftOutOfTitle };
  * card, never a blank one. `card.parallelName` is that name when the caller
  * has the row; otherwise the parallel leaf's value (`parallelLeafValue`,
  * set only on a parallel role) stands in for it.
+ *
+ * NEO-1099 — the year is the plain one ("2026") on a split season too. A saved
+ * name is used as typed, so a "2026-27" saved from the prefill could never drop
+ * its "-27".
  */
 export function setDescriptionForTitles(
   set: ListingSetContext,
@@ -721,7 +731,7 @@ export function setDescriptionForTitles(
   return titleDescription(
     listingInputsForCard(
       { cardNumber: "", ...(parallelName ? { parallelName } : {}) },
-      { ...set, listingShortName: undefined },
+      { ...set, listingShortName: undefined, splitSeason: undefined },
       { playerNames: [] },
     ),
   );

@@ -103,11 +103,11 @@ describe("the worked example, end to end (a non-Insert type)", () => {
     expect(inputs().insertName).toBeUndefined();
   });
 
-  test("the title is cut to the example's: type name, team and first name go; the number comes back bare", () => {
+  test("the title is cut to the example's: type name, team and first name go; NNO is never said", () => {
     const a = assessListingTitle(inputs());
-    // NEO-713: the refill re-picks the fewest trims, so "Autographs" trims to
-    // "Autograph" and the number comes back bare ("NNO", no "#").
-    expect(a.title).toBe("2026 Leaf Vivid Animated Autograph Pre-Production Proofs Lazer Red Carlon NNO /1");
+    // NEO-1075: the card is NNO, so there is no number to fit and "Autographs"
+    // stands as it is.
+    expect(a.title).toBe("2026 Leaf Vivid Animated Autographs Pre-Production Proofs Lazer Red Carlon /1");
     expect(a.fits).toBe(true);
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);
@@ -602,14 +602,15 @@ describe("type names sit after their level and never repeat it", () => {
     );
   });
 
-  test("a level the set already says adds no words, but the top level keeps its type name", () => {
+  // NEO-1099 (ruling 12): the level's words come back into free room.
+  test("a level the set already says is printed when it fits, and the top level keeps its type name", () => {
     expect(
       assessListingTitle({
         ...base,
         setName: "Chrome Gold",
         titleLevels: [{ name: "Gold", typeName: "Inserts" }],
       }).title,
-    ).toBe("2001 Topps Chrome Gold Insert Ichiro #7");
+    ).toBe("2001 Topps Chrome Gold Gold Insert Ichiro #7");
   });
 
   test("levels that repeat each other say the repeated words once", () => {
@@ -633,18 +634,18 @@ describe("type names sit after their level and never repeat it", () => {
     );
   });
 
-  test("at exactly 80 the type names stay; at 81 the '#' goes (trim 1); at 82 the top level's goes first (step 7)", () => {
+  test("at exactly 80 the type names stay; at 81 the top level's goes first (step 7), and nothing is trimmed for it", () => {
     const levels = [
       { name: "Future Stars", typeName: "Inserts" },
       { name: "Gold", typeName: "Parallels" },
     ];
     const at80 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 80));
     expect(at80.title).toMatch(/Future Stars Insert Gold Parallel Ichiro #7$/);
-    // NEO-711: the "#" is trim 1. At 81 it was "Insert" cut (74); that is
-    // now the 82 case.
+    // NEO-1099 (ruling 13): the "#" would have gone to keep "Insert" (NEO-711);
+    // filler never costs, so "Insert" goes.
     const at81 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 81));
-    expect(at81.title).toMatch(/Future Stars Insert Gold Parallel Ichiro 7$/);
-    expect(at81.title.length).toBe(80);
+    expect(at81.title).toMatch(/Future Stars Gold Parallel Ichiro #7$/);
+    expect(at81.title.length).toBe(74);
     expect(at81.dropped).toEqual([]);
     const at82 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 82));
     expect(at82.title).toMatch(/Future Stars Gold Parallel Ichiro #7$/);
@@ -729,21 +730,20 @@ describe("the exact 80 / 81 boundary with levels and cameos", () => {
     ...extra,
   });
 
-  test("the full title at 80 changes nothing; at 81 and 82 the trims go before a type name or the cameo", () => {
+  test("the full title at 80 changes nothing; at 81 and 82 the top type name goes before anything is trimmed", () => {
     const full = assessListingTitle(card(1, { cameoNames: ["Ken Griffey Jr."] })).title;
     const grow = 80 - full.length;
     const at80 = assessListingTitle(card(1 + grow, { cameoNames: ["Ken Griffey Jr."] }));
     expect(at80.title.length).toBe(80);
     expect(at80.title).toContain("Insert");
     expect(at80.title).toContain("Parallel");
-    // NEO-711: the trims are tried before step 1. At 81 the "#" alone goes;
-    // NEO-713: at 82 one join goes (" & " -> " ", saves 2, one instance)
-    // rather than the "#" and the period. It was "Insert" cut (old row 5)
-    // with the cameo and "#7" kept.
+    // NEO-1099 (ruling 13): NEO-711/713 trimmed the "#" (81) or the join (82)
+    // to keep both type names; filler never costs, so "Insert" goes and
+    // nothing is trimmed. The cameo and "#7" stay.
     const at81 = assessListingTitle(card(2 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr. 7");
+    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Silver Parallel Ichiro & Ken Griffey Jr. #7");
     const at82 = assessListingTitle(card(3 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro Ken Griffey Jr. #7");
+    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Silver Parallel Ichiro & Ken Griffey Jr. #7");
   });
 });
 
@@ -805,5 +805,144 @@ describe("NEO-619: parallels name themselves, end to end", () => {
   test("switch off: the Gold card's title names the insert (the previous behaviour)", () => {
     const inputs = listingInputsForCard({ cardNumber: "7" }, setFor(goldChain(false)), names);
     expect(assessListingTitle(inputs).title).toContain("Purple");
+  });
+});
+
+/**
+ * NEO-1099 (rulings 11 and 12, amended: "Yes, before "Parallel""). The set's
+ * year stays inside a level's name; a level the set already says and a maker's
+ * word elsewhere in a name are held back, and go in only when nothing else
+ * pays for them but that level's own type name.
+ */
+describe("the set's year inside a name, and words held back", () => {
+  const card = (
+    manufacturer: string,
+    setName: string,
+    level: string,
+    typeName: string,
+    player: string,
+    cardNumber: string,
+    team?: [string, string],
+  ): ListingCardInputs => ({
+    year: "2026",
+    manufacturer,
+    setName,
+    sport: "Football",
+    titleLevels: [{ name: level, typeName }],
+    playerNames: [player],
+    cardNumber,
+    ...(team
+      ? { teamNames: [team.join(" ")], teamSplits: [{ location: team[0], name: team[1] }] }
+      : {}),
+  });
+  const inception = (player: string): ListingCardInputs => ({
+    ...card("Topps", "Topps Inception", "Inception", "Parallels", player, "4", ["Arizona", "Cardinals"]),
+    printRun: 1,
+  });
+  const chase = card("Finest", "Finest", "Team Finest", "Inserts", "Ja'Marr Chase", "TF-7", [
+    "Cincinnati",
+    "Bengals",
+  ]);
+
+  test("the year stays inside a name, and is said once when it opens one", () => {
+    const lonergan: ListingCardInputs = {
+      year: "2026",
+      manufacturer: "Bowman",
+      setName: "Bowman University Best",
+      sport: "Football",
+      titleLevels: [{ name: "Best of 2026 Autographs", typeName: "Inserts" }],
+      playerNames: ["Dylan Lonergan"],
+      cardNumber: "BOA-DL",
+      isAutograph: true,
+      teamNames: ["Rutgers Scarlet Knights"],
+      teamSplits: [{ location: "Rutgers", name: "Scarlet Knights", college: true }],
+    };
+    expect(assessListingTitle(lonergan).title).toBe(
+      "2026 Bowman University Best of 2026 Autographs Dylan Lonergan #BOA-DL Rutgers",
+    );
+    expect(
+      assessListingTitle(card("Topps", "Topps Chrome", "2026 Stars", "Inserts", "Bo Nix", "7")).title,
+    ).toBe("2026 Topps Chrome Stars Insert Bo Nix #7 Football");
+  });
+
+  test("a maker's word elsewhere comes back, beside its type name when both fit", () => {
+    const a = assessListingTitle(chase);
+    expect(a.title).toBe("2026 Finest Team Finest Insert Ja'Marr Chase #TF-7 Cincinnati Bengals Football");
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+  });
+
+  test("it takes the type name's place when only one fits", () => {
+    expect(assessListingTitle({ ...chase, isAutograph: true, printRun: 5 }).title).toBe(
+      "2026 Finest Team Finest Ja'Marr Chase #TF-7 AUTO /5 Cincinnati Bengals Football",
+    );
+  });
+
+  test("a level the set already says takes the type name's place, or keeps it when both fit", () => {
+    expect(assessListingTitle(inception("Trey McBride")).title).toBe(
+      "2026 Topps Inception Inception Trey McBride #4 /1 Arizona Cardinals Football",
+    );
+    expect(assessListingTitle(inception("Bo Nix")).title).toBe(
+      "2026 Topps Inception Inception Parallel Bo Nix #4 /1 Arizona Cardinals Football",
+    );
+  });
+
+  test("it never costs the number's \"#\": the type name stays and nothing is left out", () => {
+    const a = assessListingTitle(inception("Trey McBridexxxxx"));
+    expect(a.title).toBe(
+      "2026 Topps Inception Parallel Trey McBridexxxxx #4 /1 Arizona Cardinals Football",
+    );
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+  });
+
+  test("a lower level the set says comes back with its type name", () => {
+    const midnight: ListingCardInputs = {
+      ...card("Topps", "Topps Midnight", "Calligraphy", "Inserts", "Bo Nix", "1"),
+      titleLevels: [
+        { name: "Calligraphy", typeName: "Inserts" },
+        { name: "Midnight", typeName: "Parallels" },
+      ],
+    };
+    expect(assessListingTitle(midnight).title).toBe(
+      "2026 Topps Midnight Calligraphy Insert Midnight Parallel Bo Nix #1 Football",
+    );
+    expect(titleDescriptionForms(midnight)).toContain("2026 Topps Midnight Calligraphy Insert Midnight");
+  });
+
+  test("a maker's year-led name gets the maker's word back", () => {
+    const arquette: ListingCardInputs = {
+      year: "2026",
+      manufacturer: "Leaf",
+      setName: "Leaf Metal",
+      sport: "Baseball",
+      titleLevels: [{ name: "1991 Gold Leaf Prospects", typeName: "Inserts" }],
+      playerNames: ["Aiva Arquette"],
+      cardNumber: "91-AA",
+    };
+    expect(assessListingTitle(arquette).title).toBe(
+      "2026 Leaf Metal 1991 Gold Leaf Prospects Insert Aiva Arquette #91-AA Baseball",
+    );
+  });
+
+  test("words opening the name beside the set are still said once", () => {
+    const forces = card("Finest", "Finest", "Finest Forces", "Inserts", "Patrick Mahomes II", "FFO-13");
+    expect(assessListingTitle(forces).title).toBe(
+      "2026 Finest Forces Insert Patrick Mahomes II #FFO-13 Football",
+    );
+    const reserve = card("Stadium Club", "Stadium Club", "Club Reserve", "Inserts", "Bo Nix", "T-1");
+    expect(assessListingTitle(reserve).title).toBe(
+      "2026 Stadium Club Reserve Insert Bo Nix #T-1 Football",
+    );
+    // Under another level it opens the name all the same, and is said once.
+    expect(
+      assessListingTitle({
+        ...reserve,
+        titleLevels: [
+          { name: "Triumvirates", typeName: "Inserts" },
+          { name: "Club Reserve", typeName: "Parallels" },
+        ],
+      }).title,
+    ).toBe("2026 Stadium Club Triumvirates Insert Reserve Parallel Bo Nix #T-1 Football");
   });
 });
