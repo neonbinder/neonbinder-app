@@ -23,6 +23,9 @@ import {
   takeOutbox,
   type ClerkReportBatch,
 } from "./reporting";
+import { ConvexError } from "convex/values";
+import { NOTHING_TO_BUILD } from "../setUp";
+import { NOT_ADMIN_TEXT, TIMED_OUT_TEXT, TOOL_FAILED_TEXT, TOO_LARGE_TEXT } from "./toolError";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -1279,7 +1282,7 @@ describe("the Set Up tools (NEO-940)", () => {
     expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
   });
 
-  test("set_build answers the constant tool error when Build it is refused, and says nothing of why", async () => {
+  test("set_build answers the fixed tool error when go throws a plain Error, and says nothing of why", async () => {
     stubClerk();
     const deps = fakeDeps(async (name) => {
       if (name === "setUp:go") throw new Error("There is nothing to build: SENTINEL_REFUSAL");
@@ -1426,15 +1429,146 @@ describe("scope refusal per tool", () => {
   });
 });
 
+describe("a failed tool call says why (NEO-1188)", () => {
+  /** One call of `tool` whose Convex function throws `error`: the answer and the audit line. */
+  async function failed(
+    error: unknown,
+    opts: Parameters<typeof fakeDeps>[1] = {},
+    tool = "sets_to_build",
+    args: Record<string, unknown> = {},
+  ) {
+    stubClerk();
+    const logs = captureLogs();
+    const deps = fakeDeps(async () => {
+      throw error;
+    }, opts);
+    const { res, json, text } = await callTool(tool, args, deps);
+    logs.restore();
+    const lines = logs.lines.filter((l) => l.includes("mcp_tool_call"));
+    expect(res.status).toBe(200);
+    expect(json?.result.isError).toBe(true);
+    expect(lines).toHaveLength(1);
+    return {
+      said: json?.result.content[0].text as string,
+      line: JSON.parse(lines[0]) as Record<string, unknown>,
+      wire: text,
+      logged: logs.lines.join("\n"),
+      deps,
+    };
+  }
+
+  test("a refusal NB wrote reaches the agent; the log holds its code and none of its words", async () => {
+    const out = await failed(new ConvexError(NOTHING_TO_BUILD), {}, "set_build", { setId: SET });
+    expect(out.said).toBe(NOTHING_TO_BUILD);
+    expect(out.line).toMatchObject({ tool: "set_build", ok: false, reason: "refused" });
+    expect(out.logged).not.toContain(NOTHING_TO_BUILD);
+    expect(out.logged).not.toContain(SET);
+    // The event is what it was: no reason, no words.
+    expect(Object.keys(out.deps.usage[0].event).sort()).toEqual(
+      ["credentialId", "dryRun", "ms", "ok", "tool", "via"],
+    );
+  });
+
+  test.each([
+    ["a URL", new ConvexError("Could not reach https://internal.example/SENTINEL.")],
+    ["a request id", new ConvexError("[Request ID: SENTINEL] Server Error")],
+    ["a stack", new ConvexError("SENTINEL broke\n    at handler (convex/setUp.ts:12:3)")],
+    ["a machine code", new ConvexError("NAME_TAKEN:SENTINEL")],
+    ["an unknown shape", new ConvexError({ SENTINEL: "some private thing" })],
+    ["a plain Error", new Error("SENTINEL is a sentence of upstream text.")],
+  ])("%s never reaches the agent or the log", async (_label, error) => {
+    const out = await failed(error);
+    expect(out.said).toBe(TOOL_FAILED_TEXT);
+    expect(out.line).toMatchObject({ reason: "failed" });
+    expect(out.wire).not.toContain("SENTINEL");
+    expect(out.logged).not.toContain("SENTINEL");
+  });
+
+  test("an object with extra fields gives up its message alone", async () => {
+    const out = await failed(
+      new ConvexError({ code: "X", message: "Pick that player.", matches: ["SENTINEL"] }),
+    );
+    expect(out.said).toBe("Pick that player.");
+    expect(out.wire).not.toContain("SENTINEL");
+  });
+
+  test("a very long refusal is cut to 500 characters", async () => {
+    const out = await failed(new ConvexError("word ".repeat(10_000)));
+    expect(out.said.length).toBeLessThanOrEqual(500);
+    expect(out.line).toMatchObject({ reason: "refused" });
+  });
+
+  test.each([
+    ["too_large", "Too many bytes read in a single function execution (limit: 8 bytes). SENTINEL", TOO_LARGE_TEXT],
+    ["timed_out", "Your request timed out performing too many system operations. SENTINEL", TIMED_OUT_TEXT],
+  ])("%s has its own sentence", async (reason, message, sentence) => {
+    const out = await failed(new Error(message));
+    expect(out.said).toBe(sentence);
+    expect(out.line).toMatchObject({ reason });
+    expect(out.wire).not.toContain("SENTINEL");
+  });
+
+  test("a signed-in non-admin is told so, whatever production left of the error", async () => {
+    const out = await failed(new Error("[Request ID: 1] Server Error"), { isAdmin: false });
+    expect(out.said).toBe(NOT_ADMIN_TEXT);
+    expect(out.line).toMatchObject({ reason: "not_admin" });
+  });
+
+  test("an admin probe that fails leaves the fixed sentence", async () => {
+    const out = await failed(new Error("down"), { isAdmin: "throws" });
+    expect(out.said).toBe(TOOL_FAILED_TEXT);
+    expect(out.line).toMatchObject({ reason: "failed" });
+  });
+
+  test("no session: the fixed sentence, logged as no_session", async () => {
+    stubClerk({ mint: { status: 500, body: {} } });
+    const logs = captureLogs();
+    const deps = fakeDeps();
+    const { json } = await callTool("sets_to_build", {}, deps);
+    logs.restore();
+    expect(json?.result.content[0].text).toBe(TOOL_FAILED_TEXT);
+    const line = logs.lines.find((l) => l.includes("mcp_tool_call"))!;
+    expect(JSON.parse(line)).toMatchObject({ ok: false, reason: "no_session" });
+    expect(deps.query).not.toHaveBeenCalled();
+  });
+
+  test("a failure before the tool reached Convex opens no session to ask who called", async () => {
+    const calls = stubClerk();
+    const deps = fakeDeps();
+    deps.takeCall = async (_who, budget) => {
+      if (budget === "writes") throw new Error("component unavailable");
+      return { ok: true };
+    };
+    const { json } = await callTool("set_answer", { setId: SET, answers: [NAME_ANSWER] }, deps);
+    expect(json?.result.content[0].text).toBe(TOOL_FAILED_TEXT);
+    expect(deps.sessionsTaken).toEqual([]);
+    expect(deps.query).not.toHaveBeenCalled();
+    expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
+  });
+
+  test("the report to Clerk does not carry the refusal's words", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps(
+      fakeDeps(async () => {
+        throw new ConvexError("SENTINEL_NAME is already on that card.");
+      }),
+    );
+    const { json } = await callTool("player_search", { query: "x" }, deps);
+    expect(json?.result.content[0].text).toBe("SENTINEL_NAME is already on that card.");
+    expect(eventsOf(reports)[0]).toMatchObject({ tool_name: "player_search", status: "error" });
+    expect(reports.map((r) => r.batch).join("")).not.toContain("SENTINEL_NAME");
+  });
+});
+
 describe("a caller who is not an admin", () => {
   const REFUSAL = "Admin access required: internal detail do-not-echo";
 
-  test.each(HAPPY.map((h) => h.tool))("%s answers the constant tool error, never Convex's text", async (tool) => {
+  test.each(HAPPY.map((h) => h.tool))("%s says the account is not an admin, never Convex's text", async (tool) => {
     stubClerk();
     const happy = HAPPY.find((h) => h.tool === tool)!;
     const deps = fakeDeps(async () => {
       throw new Error(REFUSAL);
-    });
+    }, { isAdmin: false });
     const { res, json } = await callTool(tool, happy.args, deps);
     expect(res.status).toBe(200);
     expect(json?.result.isError).toBe(true);
@@ -1442,7 +1576,7 @@ describe("a caller who is not an admin", () => {
     expect(text).not.toContain("do-not-echo");
     expect(text).not.toContain("Admin access required");
     // The same words for every tool.
-    expect(json?.result.content[0].text).toMatch(/could not run this tool/);
+    expect(json?.result.content[0].text).toBe(NOT_ADMIN_TEXT);
   });
 
   test("tools/list is empty for a signed-in non-admin, and the call is still refused by Convex", async () => {
@@ -2318,12 +2452,12 @@ describe("submit_feedback: a read tool like the others", () => {
     ]);
   });
 
-  test("a non-admin who calls it anyway gets the constant refusal and nothing reaches Clerk", async () => {
+  test("a non-admin who calls it anyway is told so and nothing reaches Clerk", async () => {
     stubClerk();
     const deps = fakeDeps(undefined, { isAdmin: false, reporting: true });
     const { json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
     expect(json?.result.isError).toBe(true);
-    expect(json?.result.content[0].text).toMatch(/could not run this tool/);
+    expect(json?.result.content[0].text).toBe(NOT_ADMIN_TEXT);
     expect(feedbackPosts).toEqual([]);
     expect(deps.usage[0]?.event).toMatchObject({ tool: FEEDBACK_TOOL, ok: false });
   });
