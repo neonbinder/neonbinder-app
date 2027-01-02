@@ -40,15 +40,28 @@ import {
   typedTitleTooLongRefusal,
 } from "./lib/cardEdits/rules";
 
-/** The card editor's writer, made to throw what a test hands it. Off by default. */
-const writer = vi.hoisted(() => ({ throws: null as Error | null }));
+/** The card editor's writer, made to throw what a test hands it, for one card or for all. Off by default. */
+const writer = vi.hoisted(() => ({ throws: null as Error | null, only: null as string | null }));
 vi.mock("./selectorOptions", async (importOriginal) => {
   const real = await importOriginal<typeof import("./selectorOptions")>();
   return {
     ...real,
     updateCardImpl: (...args: Parameters<typeof real.updateCardImpl>) => {
-      if (writer.throws) throw writer.throws;
+      if (writer.throws && (writer.only === null || writer.only === args[2].id)) throw writer.throws;
       return real.updateCardImpl(...args);
+    },
+  };
+});
+
+/** A swap's pager, made to throw once it has answered `throwsAfter` pages. Off by default. */
+const pager = vi.hoisted(() => ({ throwsAfter: null as number | null, error: null as Error | null }));
+vi.mock("./cardPlayerLinks", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./cardPlayerLinks")>();
+  return {
+    ...real,
+    pageCardPlayerLinksForPlayer: (...args: Parameters<typeof real.pageCardPlayerLinksForPlayer>) => {
+      if (pager.throwsAfter !== null && pager.throwsAfter-- <= 0) throw pager.error;
+      return real.pageCardPlayerLinksForPlayer(...args);
     },
   };
 });
@@ -84,6 +97,8 @@ afterEach(async () => {
   for (const t of live.splice(0)) await cancelScheduled(t);
   Object.assign(CARD_EDIT_LIMITS, limits);
   writer.throws = null;
+  writer.only = null;
+  pager.throwsAfter = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -1410,6 +1425,23 @@ describe("edit: another sport", () => {
     expect(out.counts).toMatchObject({ applied: 5, otherSport: 4 });
     expect(out.cards.map((c) => c.cardId)).toEqual([...marked.slice(0, 2), ...unmarked]);
     expect(out.cardsMore).toBe(2);
+  });
+
+  test("a call refused part way still counts the marked cards and lists them first", async () => {
+    CARD_EDIT_LIMITS.swapLinks = 3;
+    const t = harness();
+    const w = await world(t);
+    const f = await football(t);
+    const ids: CardId[] = [];
+    for (let i = 0; i < 4; i++) ids.push(await card(t, w, { players: [{ id: w.rose }], teams: [w.padres] }));
+    writer.throws = new ConvexError("That card is locked. Try again.");
+    writer.only = ids[0];
+    pager.error = new ConvexError("That team is gone. Refresh and pick again.");
+    pager.throwsAfter = 1;
+    const out = await edit(t, w, { swap: { kind: "team", playerId: w.rose, fromTeamId: w.padres, toTeamId: f.chargers } });
+    expect(out).toMatchObject({ ok: false, message: "That team is gone. Refresh and pick again.", complete: false });
+    expect(out.counts).toMatchObject({ applied: 2, refused: 1, otherSport: 2 });
+    expect(out.cards.map((c) => c.cardId)).toEqual([ids[1], ids[2], ids[0]]);
   });
 });
 

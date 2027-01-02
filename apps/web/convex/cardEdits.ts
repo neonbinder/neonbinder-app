@@ -1127,6 +1127,10 @@ function gatherer(out: EditResult) {
     }
     (m.several ? row.several : row.none).push(m.number);
   };
+  /** For every answer that carries cards, a call refused part way included. */
+  const listMarkedFirst = () => {
+    out.cards.sort((a, b) => Number(marked(b)) - Number(marked(a)));
+  };
   /**
    * The repeat report, worked out over the whole call: each page sees only what
    * is stored, and a dry run's earlier pages are rolled back.
@@ -1145,9 +1149,9 @@ function gatherer(out: EditResult) {
         listed.sameNumberCards = [...holders].sort().slice(0, SAME_NUMBER_LISTED);
       }
     }
-    out.cards.sort((a, b) => Number(marked(b)) - Number(marked(a)));
+    listMarkedFirst();
   };
-  return { add, miss, finish, touchedRows: () => [...new Set(renumbered.map((r) => r.rowId))] };
+  return { add, miss, finish, listMarkedFirst, touchedRows: () => [...new Set(renumbered.map((r) => r.rowId))] };
 }
 
 type Gatherer = ReturnType<typeof gatherer>;
@@ -1327,6 +1331,7 @@ export const edit = action({
     } catch (error) {
       const ours = ownSentenceOf(error);
       if (ours === null) throw error;
+      gathered.listMarkedFirst();
       return refused(ours);
     } finally {
       // A number that moved leaves its row's order stale: once per row, whatever happened after.
