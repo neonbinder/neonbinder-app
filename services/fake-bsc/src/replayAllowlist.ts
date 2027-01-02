@@ -19,11 +19,17 @@
  * (adapters/buysportscards.ts: `{filters}` and `{condition: "all", page: 0,
  * size: 5000, sort: "default", filters}`; bscSeller.ts card-listing ids).
  *
- * eBay (NEO-555, CONTRACT.md "Fake eBay"): exactly the two reads NB makes,
+ * eBay (NEO-555, CONTRACT.md "Fake eBay"): exactly three reads NB makes
+ * (261330 from NEO-1182's app PR on),
  * pinned whole (path and query), so a miss can name nothing else:
  *
  *   GET ebay/api/sell/metadata/v1/shipping/marketplace/EBAY_US/get_shipping_services
  *   GET ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category?category_id=261328
+ *   GET ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category?category_id=261330
+ *
+ * 261328 is eBay's sports card singles category, 261330 sports card sets
+ * (NEO-1182). The two aspect reads share a path, so a request is matched on
+ * path AND query (`ebayPinnedFor`), never on the path alone.
  */
 import type { CanonicalRequest } from "./requestKey";
 import { CARD_LISTING_RE, catalogueEndpointFor, isEbayCatalogueEndpoint } from "./sanitise";
@@ -82,22 +88,34 @@ export function replayRefusal(req: CanonicalRequest): string | null {
   return null;
 }
 
+export const EBAY_SINGLES_CATEGORY_ID = "261328";
+export const EBAY_SETS_CATEGORY_ID = "261330";
+
+export interface EbayPinnedRequest {
+  endpoint: "ebayShippingServices" | "ebayItemAspects";
+  method: "GET";
+  path: string;
+  query: Array<[string, string]>;
+}
+
+const ASPECTS_PATH = "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category";
+
 /** The eBay reads the eBay recorder may replay (CONTRACT.md, "Fake eBay"), as canonical requests. */
-export const EBAY_PINNED_REQUESTS: ReadonlyArray<{ endpoint: "ebayShippingServices" | "ebayItemAspects"; method: "GET"; path: string; query: Array<[string, string]> }> = [
+export const EBAY_PINNED_REQUESTS: ReadonlyArray<EbayPinnedRequest> = [
   { endpoint: "ebayShippingServices", method: "GET", path: "ebay/api/sell/metadata/v1/shipping/marketplace/EBAY_US/get_shipping_services", query: [] },
-  {
-    endpoint: "ebayItemAspects",
-    method: "GET",
-    path: "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category",
-    query: [["category_id", "261328"]],
-  },
+  { endpoint: "ebayItemAspects", method: "GET", path: ASPECTS_PATH, query: [["category_id", EBAY_SINGLES_CATEGORY_ID]] },
+  { endpoint: "ebayItemAspects", method: "GET", path: ASPECTS_PATH, query: [["category_id", EBAY_SETS_CATEGORY_ID]] },
 ];
 
-/** Null when the eBay request is one of the two pinned reads, else why not (never a value). */
+/** The pinned read this request is, matched on method, path and whole query. */
+export function ebayPinnedFor(req: { method: string; path: string; query: ReadonlyArray<readonly [string, string]> }): EbayPinnedRequest | undefined {
+  const query = JSON.stringify(req.query);
+  return EBAY_PINNED_REQUESTS.find((p) => p.method === req.method && p.path === req.path && JSON.stringify(p.query) === query);
+}
+
+/** Null when the eBay request is one of the pinned reads, else why not (never a value). */
 export function ebayReplayRefusal(req: CanonicalRequest): string | null {
   if (req.body !== undefined) return "body_on_get";
-  const pinned = EBAY_PINNED_REQUESTS.find((p) => p.method === req.method && p.path === req.path);
-  if (!pinned) return "ebay_not_pinned";
-  if (JSON.stringify(req.query) !== JSON.stringify(pinned.query)) return "ebay_query_not_pinned";
-  return null;
+  if (ebayPinnedFor(req)) return null;
+  return EBAY_PINNED_REQUESTS.some((p) => p.method === req.method && p.path === req.path) ? "ebay_query_not_pinned" : "ebay_not_pinned";
 }

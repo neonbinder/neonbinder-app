@@ -386,6 +386,20 @@ crons.interval(
 );
 
 /**
+ * NEO-1185 — end the Clerk sessions the MCP opened and no one is claiming. A user keeps ONE session
+ * (`mcpSessions`) for every MCP request that echoes none; this daily sweep revokes the ones not
+ * claimed for 24 hours (a deleted account's included: Clerk answers "gone" and the row is dropped),
+ * by exact, owner-checked session id, never "all of a user's sessions". A client that only echoes its
+ * session never claims, so it gets a new one about once a day. See `mcpSessions.ts`.
+ */
+crons.daily(
+  "end idle MCP sessions",
+  { hourUTC: 8, minuteUTC: 23 },
+  internal.mcpSessions.sweep,
+  {},
+);
+
+/**
  * NEO-1118 — subscribe every connected eBay seller to order notices, or turn
  * a disabled subscription back on: covers a Connect whose subscribe failed.
  * Daily at 14:07 UTC. A no-op without `EBAY_ORDER_NOTICE_DESTINATION_ID` (a

@@ -1,20 +1,20 @@
 /**
  * `ebay-record` (CONTRACT.md, "Recorder: eBay"): reads rows 5 and 7 from the
- * eBay sandbox, the two pinned requests only, sanitises them with the fake's
+ * eBay sandbox, the three pinned requests only, sanitises them with the fake's
  * allowlists and uploads them as recordings. `--misses <prefix>` sends only
  * the pinned requests the fake lists as misses for that prefix.
  */
-import { EBAY_PINNED_REQUESTS, ebayReplayRefusal } from "../src/replayAllowlist";
+import { EBAY_PINNED_REQUESTS, ebayPinnedFor, ebayReplayRefusal, type EbayPinnedRequest as Pinned } from "../src/replayAllowlist";
 import { SANITISE_ALLOWLIST_VERSION, sanitiseCatalogue } from "../src/sanitise";
 import type { EbayApi, EbayCall } from "./ebay-api";
 import type { MissEntry } from "./fake-client";
 
-type Pinned = (typeof EBAY_PINNED_REQUESTS)[number];
-
 /** The real eBay request a pinned fake request is: the fake path minus its `ebay/api/` prefix. */
 export function ebayCallFor(p: Pinned): EbayCall {
   const path = `/${p.path.replace(/^ebay\/api\//, "")}`;
-  return { label: `GET ${p.path.replace(/^ebay\/api\//, "")}`, method: "GET", host: "api", path, query: Object.fromEntries(p.query), token: "user" };
+  // The query is in the label: the two aspect reads share a path.
+  const query = p.query.length > 0 ? `?${p.query.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+  return { label: `GET ${p.path.replace(/^ebay\/api\//, "")}${query}`, method: "GET", host: "api", path, query: Object.fromEntries(p.query), token: "user" };
 }
 
 /** Which pinned requests a run sends: all, or those missed under `prefix` (plus anonymous). */
@@ -24,12 +24,13 @@ export function ebayRecordPlan(misses: MissEntry[] | null): { todo: Pinned[]; re
   const refused: string[] = [];
   for (const m of misses) {
     if (m.kind !== "catalogue" || !m.request || !m.path.startsWith("ebay/")) continue;
-    const reason = ebayReplayRefusal({ method: m.request.method, path: m.request.path, query: m.request.query ?? [], body: m.request.body });
+    const request = { method: m.request.method, path: m.request.path, query: m.request.query ?? [], body: m.request.body };
+    const reason = ebayReplayRefusal(request);
     if (reason) {
       refused.push(`${m.method} ${m.path} (${reason})`);
       continue;
     }
-    const pinned = EBAY_PINNED_REQUESTS.find((p) => p.path === m.request!.path);
+    const pinned = ebayPinnedFor(request);
     if (pinned) todo.add(pinned);
   }
   return { todo: [...todo], refused };

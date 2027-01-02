@@ -989,11 +989,15 @@ the endpoint names that write captures and drift use.
   user token's namespace, else the `x-nb-fake-ns` scope, else nobody. Adding
   these two allowlists changed no BSC spec, so `SANITISE_ALLOWLIST_VERSION`
   did not move. Both accept a user token or an app token.
-- The recorder may replay exactly two eBay requests (`src/replayAllowlist.ts`),
+- The recorder may replay exactly three eBay requests (`src/replayAllowlist.ts`),
   so only these are kept durably: `get_shipping_services` for `EBAY_US` with
   no query, and `get_item_aspects_for_category` on tree `0` with the query
-  exactly `category_id=261328`. The BSC recorder refuses every eBay miss
-  (`not_a_bsc_request`), and the eBay recorder every BSC one.
+  exactly `category_id=261328` (sports card singles) or exactly
+  `category_id=261330` (sports card sets, NEO-1182). The two aspect reads are
+  separate recordings, each with its own key: until one is recorded it answers
+  501 and is listed as a miss, whatever the other holds. The BSC recorder
+  refuses every eBay miss (`not_a_bsc_request`), and the eBay recorder every
+  BSC one.
 - Any other eBay request the fake has no model for answers 501
   `x-nb-fake: unrecorded` and is listed as `needs-model` with its method and
   template only. Never forwarded anywhere. The order list answers only the
@@ -1203,10 +1207,16 @@ extracted from eBay's OpenAPI contracts). Every error answer is eBay's
   payment or return missing: 25002) and its location exists and is enabled
   (else 25002). Publish also refuses, 400 errorId 25101 "Invalid
   <ShippingPackage>.", an item whose `packageWeightAndSize.packageType` is
-  `PADDED_BAGS` when the offer's fulfillment policy is CALCULATED with a USPS
-  service: eBay's sandbox gave exactly that (NEO-798, 2026-12-11) and
-  published the same item as `PACKAGE_THICK_ENVELOPE`. Nothing else about the
-  package is checked (other types, FLAT_RATE policies: UNVERIFIED).
+  `PADDED_BAGS` or `MAILING_BOX` when the offer's fulfillment policy is
+  CALCULATED with a USPS service. eBay's sandbox gave exactly that for each:
+  `PADDED_BAGS` (NEO-798, 2026-12-11; the same item published as
+  `PACKAGE_THICK_ENVELOPE`) and `MAILING_BOX` (NEO-1182, 2027-01-01; the same
+  item published with weight and dimensions and no `packageType`). A missing
+  `packageType` is accepted. Nothing else about the package is checked (other
+  types, FLAT_RATE policies: UNVERIFIED). Publish does not look at the offer's
+  `categoryId` or the item's `condition`: a set offer (261330) with `NEW` or
+  `USED_EXCELLENT` and no `conditionDescriptors` publishes, and an item keeps
+  up to 24 `imageUrls`.
   `POST offer/:offerId/withdraw` ends the listing (200
   `{listingId}`, no `warnings`: production's answer); an offer that is not live answers 404 errorId
   25713, which NB reads as already ended (UNVERIFIED). `DELETE offer/:offerId`
@@ -1521,14 +1531,20 @@ GET ebay/api/sell/fulfillment/v1/order
 GET ebay/apiz/commerce/identity/v1/user
 ```
 
+Row 7 has a second name the compare accepts, for the sets category (NEO-1182):
+`GET ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category #sets`,
+compared against the `category_id=261330` recording. The prod probe does not
+send it yet (it is not in the list above), so it is compared only when a
+payload carries it.
+
 - The two hashes: for row 5 the `shippingServices[].shippingService` codes,
   for row 7 the `aspects[].localizedAspectName` names; each list made unique
   (non-empty strings only), sorted with JavaScript's default sort (UTF-16
   code units), then `sha256_hex(utf8(JSON.stringify(list)))`.
   `ebayCatalogueHash` in `src/ebay/drift.ts` is the one definition.
-- Rows 5 and 7 compare allowlisted paths against the recording of NB's own
-  request (the pinned requests above); no recording is `unrecorded pinned
-  key`, as on BSC. A hash that differs from the recording's is a **warning**,
+- Rows 5 and 7 (both row 7 names) compare allowlisted paths against the
+  recording of NB's own request (the pinned requests above); no recording is
+  `unrecorded pinned key`, as on BSC. A hash that differs from the recording's is a **warning**,
   never drift (the recordings come from the sandbox, whose metadata differs
   from production's). The other rows compare the paths NB reads against the
   fake's synthesis; a path missing from the probe is drift only when its
@@ -1585,9 +1601,14 @@ access token per run, plus one app token where row 16 needs it.
   `--token` are refused.
 - **`ebay-record --fake <url> [--creds-file <path>] [--misses <prefix>] [--yes]`**: reads rows 5
   and 7 from `api.sandbox.ebay.com`, sanitises them with the allowlists and
-  uploads them as recordings. `--misses <prefix>` sends only those of the two
-  that the fake lists as misses for that prefix (or anonymously).
+  uploads them as recordings (row 7 once per pinned category, so three reads).
+  `--misses <prefix>` sends only those of the three that the fake lists as
+  misses for that prefix (or anonymously).
 - **`ebay-capture --fake <url> [--creds-file <path>] [--public-key-id <kid>] [--yes]`** (sandbox):
+  the offer uses the seller's first fulfillment policy whose name does not
+  start `NBCAPTURE-` (a probe's leftover policy cannot be deleted on the
+  sandbox, so it is passed over; with no other policy the offer, publish and
+  PUT steps are skipped). It stores
   read captures (rows 1, 3 ×3, 6, 10 GET, 13 with `limit=1`, 15, 16 when a
   key id is given, both token grants) and write captures (opt_in, payment and
   return policy create, location create, update and enable, one bulk item,

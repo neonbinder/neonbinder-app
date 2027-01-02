@@ -373,7 +373,8 @@ compares the prod eBay probe (`services/browser`) instead: see CONTRACT.md
 
 ## eBay recorder (local only)
 
-The fake's two recorded eBay reads (shipping services, item aspects) and the
+The fake's three recorded eBay reads (shipping services, and item aspects for
+the singles and sets categories) and the
 eBay capture shapes come from these commands. Each one dry-runs unless given
 `--yes`. Uploads need `FAKE_BSC_CALLER_KEY`, `FAKE_BSC_ADMIN_KEY` and the same
 ID token source as `record` (`FAKE_BSC_ID_TOKEN_FILE`, or ADC if unset).
