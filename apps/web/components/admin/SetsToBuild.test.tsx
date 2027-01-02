@@ -740,3 +740,174 @@ describe("the Oldest year select (NEO-1159)", () => {
     expect(el.getAttribute("aria-disabled")).toBeNull();
   });
 });
+
+describe("the Sets to Build page: Show more (NEO-1142)", () => {
+  const SPORTS = [{ sportId: "sp-b", label: "Baseball" }];
+  const row = (n: number) => ({ setId: `s${n}`, label: `2026 Set ${n}`, sportLabel: "Baseball" });
+  const page = (ns: number[], nextCursor?: string, over: Partial<Answer> = {}) => ({
+    ...list({ sets: ns.map(row), total: 5, sports: SPORTS, ...over }),
+    ...(nextCursor ? { nextCursor } : {}),
+  });
+  const PAGES: Record<string, ReturnType<typeof page>> = {
+    "": page([1, 2], "after-2"),
+    "after-2": page([3, 4], "after-4"),
+    "after-4": page([5]),
+  };
+
+  type ReadArgs = { sportId?: string; cursor?: string };
+  /** The list answers by cursor; `held` answers one cursor itself. Every door says "sync". */
+  function paged(held: Partial<Record<string, () => Promise<unknown>>> = {}) {
+    mocks.call.mockImplementation((ref: string, args: ReadArgs) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("sync");
+      const cursor = args.cursor ?? "";
+      // A fresh object per read, as a real action's answer is.
+      return held[cursor]?.() ?? Promise.resolve({ ...PAGES[cursor] });
+    });
+  }
+
+  function Where() {
+    return <output data-testid="where">{useLocation().search}</output>;
+  }
+  const drawPaged = (url = "/catalog/sets-to-build") =>
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <SetsToBuild />
+        <Where />
+      </MemoryRouter>,
+    );
+
+  const showMore = () => screen.getByRole("button", { name: "Show more" });
+  const press = async () => {
+    showMore().focus();
+    await act(async () => {
+      fireEvent.click(showMore());
+    });
+  };
+  const labels = () => screen.getAllByRole("listitem").map((li) => li.querySelector("p")!.textContent);
+  const linesSay = (text: string) => statusLines().some((line) => line.textContent === text);
+  const listReads = () => mocks.call.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
+
+  it("is not offered when the list fits one page", async () => {
+    answer(list());
+    draw();
+    await screen.findByRole("link", { name: "Sync 2026 Prizm Draft Picks" });
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("adds the next page below, keeps focus, says the new count and leaves the URL alone", async () => {
+    paged();
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    expect(linesSay("Showing 2 sets")).toBe(true);
+
+    await press();
+
+    expect(labels()).toEqual(["2026 Set 1", "2026 Set 2", "2026 Set 3", "2026 Set 4"]);
+    expect(listReads().at(-1)![1]).toEqual({ cursor: "after-2" });
+    expect(document.activeElement).toBe(showMore());
+    expect(linesSay("Showing 4 sets")).toBe(true);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Sets to Build,5");
+    expect(screen.getByTestId("where").textContent).toBe("");
+  });
+
+  it("goes with the last page, and the keyboard moves to the first row it added", async () => {
+    paged();
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    await press();
+    await press();
+
+    expect(labels()).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getAllByRole("listitem")[4]);
+    expect(linesSay("Showing 5 sets")).toBe(true);
+  });
+
+  it("is held while its read is out, and reads once for two presses", async () => {
+    let land: (value: unknown) => void = () => {};
+    paged({ "after-2": () => new Promise((resolve) => (land = resolve)) });
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+
+    await press();
+    expect(showMore().getAttribute("aria-busy")).toBe("true");
+    expect(showMore().getAttribute("aria-disabled")).toBe("true");
+    await press();
+    expect(listReads()).toHaveLength(2);
+
+    await act(async () => land(PAGES["after-2"]));
+    expect(showMore().hasAttribute("aria-busy")).toBe(false);
+    expect(labels()).toHaveLength(4);
+  });
+
+  it("keeps the rows and says so when a page fails, and reads it again on the next press", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let failures = 1;
+    paged({
+      "after-2": () => (failures-- > 0 ? Promise.reject(new Error("nope")) : Promise.resolve(PAGES["after-2"])),
+    });
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+
+    await press();
+    expect(linesSay("Couldn\u2019t load more sets. Try again.")).toBe(true);
+    expect(labels()).toHaveLength(2);
+
+    await press();
+    expect(linesSay("Couldn\u2019t load more sets. Try again.")).toBe(false);
+    expect(labels()).toHaveLength(4);
+  });
+
+  it("starts again at the first page for another sport", async () => {
+    paged();
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    await press();
+    expect(labels()).toHaveLength(4);
+
+    await act(async () => {
+      fireEvent.change(screen.getByRole("combobox", { name: "Sport" }), { target: { value: "sp-b" } });
+    });
+
+    expect(labels()).toHaveLength(2);
+    expect(listReads().at(-1)![1]).toEqual({ sportId: "sp-b" });
+    await press();
+    expect(listReads().at(-1)![1]).toEqual({ sportId: "sp-b", cursor: "after-2" });
+  });
+
+  it("drops a page that lands after the sport changed", async () => {
+    let land: (value: unknown) => void = () => {};
+    paged({ "after-2": () => new Promise((resolve) => (land = resolve)) });
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    await press();
+
+    await act(async () => {
+      fireEvent.change(screen.getByRole("combobox", { name: "Sport" }), { target: { value: "sp-b" } });
+    });
+    await act(async () => land(PAGES["after-2"]));
+
+    expect(labels()).toHaveLength(2);
+    expect(showMore().hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it("starts again at the first page once a new oldest year is saved", async () => {
+    const years = { oldest: 2026, newest: 2027, options: [2027, 2026] };
+    mocks.mutate.mockResolvedValue(null);
+    mocks.call.mockImplementation((ref: string, args: ReadArgs) =>
+      ref === "setsToBuild:setsToBuild"
+        ? Promise.resolve({ ...PAGES[args.cursor ?? ""], years })
+        : Promise.resolve("sync"),
+    );
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    await press();
+    expect(labels()).toHaveLength(4);
+
+    await act(async () => {
+      fireEvent.change(screen.getByRole("combobox", { name: "Oldest year" }), { target: { value: "2027" } });
+    });
+
+    await waitFor(() => expect(labels()).toHaveLength(2));
+  });
+});

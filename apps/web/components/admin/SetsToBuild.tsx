@@ -37,7 +37,16 @@ export function setsToBuildHref(setId: string, door: SetsToBuildDoor, sportId?: 
  * line when the list is empty or the read failed, otherwise the rows.
  * The link's name leads with its visible word and never says "Set Builder".
  */
-function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: string; sportLabel: string }; sportId?: string }) {
+function SetRow({
+  set,
+  sportId,
+  land,
+}: {
+  set: { setId: Id<"selectorOptions">; label: string; sportLabel: string };
+  sportId?: string;
+  /** The keyboard moves to this row: "Show more" added it and its button is gone. */
+  land: boolean;
+}) {
   const convex = useConvex();
   const [door, setDoor] = useState<SetsToBuildDoor | undefined>(undefined);
   useEffect(() => {
@@ -56,7 +65,11 @@ function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: 
     };
   }, [convex, set.setId]);
   return (
-    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+    <li
+      ref={land ? takeFocus : undefined}
+      tabIndex={land ? -1 : undefined}
+      className="focus-outline flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
+    >
       <div className="min-w-0 flex-1 basis-56">
         <p className="font-semibold text-foreground [overflow-wrap:anywhere]">{set.label}</p>
         <p id={`${HEADING_ID}-sport-${set.setId}`} className="text-sm text-ink-3 [overflow-wrap:anywhere]">
@@ -83,6 +96,88 @@ function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: 
       )}
     </li>
   );
+}
+
+/** A callback ref, one identity, so it runs only when a row takes it on. */
+function takeFocus(element: HTMLElement | null) {
+  element?.focus();
+}
+
+/** The pages read after `first`, the answer they follow. */
+type MorePages = {
+  first: SetsToBuildList;
+  sets: SetsToBuildList["sets"];
+  total: number;
+  truncated: boolean;
+  nextCursor?: string;
+  /** The row the keyboard moves to when the last page takes the button away. */
+  landOn?: Id<"selectorOptions">;
+};
+
+/**
+ * NEO-1142 — "Show more": each press reads the next page and adds it below.
+ * The pages belong to one answer of the list, so a new one (another sport, a
+ * saved oldest year) starts again at the first page; nothing goes in the URL.
+ * One read at a time. A read that fails leaves the rows and the button, so it
+ * can be pressed again.
+ */
+function useMorePages(list: SetsToBuildList | undefined, sportId: string | undefined) {
+  const convex = useConvex();
+  const [more, setMore] = useState<MorePages | undefined>(undefined);
+  // The answers a read is out for, or failed for; each counts only while it is the list.
+  const [asking, setAsking] = useState<SetsToBuildList | undefined>(undefined);
+  const [failedFor, setFailedFor] = useState<SetsToBuildList | undefined>(undefined);
+  const inFlight = useRef<SetsToBuildList | undefined>(undefined);
+  const current = useRef(list);
+  useEffect(() => {
+    current.current = list;
+  }, [list]);
+
+  const mine = list && more?.first === list ? more : undefined;
+  const sets = list ? (mine ? [...list.sets, ...mine.sets] : list.sets) : undefined;
+  const cursor = mine ? mine.nextCursor : list?.nextCursor;
+  const showMore = async (button: HTMLElement) => {
+    if (!list || !cursor || inFlight.current === list) return;
+    inFlight.current = list;
+    setAsking(list);
+    setFailedFor(undefined);
+    try {
+      const next = await convex.action(api.setsToBuild.setsToBuild, {
+        ...(sportId ? { sportId } : {}),
+        cursor,
+      });
+      if (current.current !== list) return;
+      const added = mine?.sets ?? [];
+      const last = next.sets[0] ?? sets?.[sets.length - 1];
+      setMore({
+        first: list,
+        sets: [...added, ...next.sets],
+        total: next.total,
+        truncated: next.truncated,
+        nextCursor: next.nextCursor,
+        landOn: !next.nextCursor && document.activeElement === button ? last?.setId : undefined,
+      });
+    } catch (error) {
+      console.warn("sets to build: a page read failed", error);
+      setFailedFor(list);
+    } finally {
+      if (inFlight.current === list) inFlight.current = undefined;
+      setAsking((prev) => (prev === list ? undefined : prev));
+    }
+  };
+
+  return {
+    /** Every row read so far for `list`. */
+    sets,
+    total: mine ? mine.total : list?.total,
+    truncated: mine ? mine.truncated : list?.truncated,
+    hasMore: cursor !== undefined,
+    loading: list !== undefined && asking === list,
+    failed: list !== undefined && failedFor === list,
+    landOn: mine?.landOn,
+    showMore,
+    reset: () => setMore(undefined),
+  };
 }
 
 /**
@@ -168,6 +263,7 @@ export default function SetsToBuild() {
   const { list, shown, pending, sports, years, reread, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
   const oldestYearId = useId();
   const oldest = useOldestYearSave(list, pending, reread);
+  const pages = useMorePages(list, sportParam || undefined);
   const dimmed = pending || oldest.saving;
   const known = sports?.some((sport) => sport.sportId === sportParam) ?? false;
   const stale = sportParam !== "" && sports !== undefined && !known;
@@ -183,6 +279,7 @@ export default function SetsToBuild() {
     );
   }, [stale, setParams]);
   const pickSport = (next: string) => {
+    pages.reset();
     setParams(
       (prev) => {
         const p = new URLSearchParams(prev);
@@ -197,14 +294,19 @@ export default function SetsToBuild() {
   // The one polite region: the empty line when nothing is left to build (visible),
   // else "Showing N sets" (screen readers only). Blank while a read is out, so a
   // finished read is always a change of text.
+  const rows = shown && shown === list ? (pages.sets ?? shown.sets) : (shown?.sets ?? []);
+  const shownCount = pages.sets?.length ?? 0;
   const resultText = !list || oldest.superseded
     ? ""
     : list.sets.length === 0
       ? sportLabel
         ? `Nothing to build in ${sportLabel}. Totally caught up.`
         : "Nothing to build. Totally caught up."
-      : `Showing ${list.sets.length} ${list.sets.length === 1 ? "set" : "sets"}${sportLabel ? ` in ${sportLabel}` : ""}`;
-  const count = list && list.sets.length > 0 ? `${list.total.toLocaleString("en-US")}${list.truncated ? "+" : ""}` : null;
+      : `Showing ${shownCount} ${shownCount === 1 ? "set" : "sets"}${sportLabel ? ` in ${sportLabel}` : ""}`;
+  const count =
+    list && list.sets.length > 0
+      ? `${(pages.total ?? list.total).toLocaleString("en-US")}${pages.truncated ? "+" : ""}`
+      : null;
   return (
     <section aria-labelledby={HEADING_ID} className="space-y-3">
       <h2 id={HEADING_ID} className="flex flex-wrap items-baseline gap-x-2 text-2xl font-semibold text-foreground">
@@ -274,10 +376,33 @@ export default function SetsToBuild() {
           aria-busy={dimmed ? "true" : "false"}
           className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${dimmed ? "opacity-60" : ""}`}
         >
-          {shown.sets.map((set) => (
-            <SetRow key={set.setId} set={set} sportId={known ? sportParam : undefined} />
+          {rows.map((set) => (
+            <SetRow
+              key={set.setId}
+              set={set}
+              sportId={known ? sportParam : undefined}
+              land={set.setId === pages.landOn}
+            />
           ))}
         </ul>
+      )}
+      {pages.hasMore && (
+        <>
+          <NeonButton
+            type="button"
+            variant="secondary"
+            outline
+            aria-disabled={pages.loading || undefined}
+            aria-busy={pages.loading || undefined}
+            onClick={(e) => void pages.showMore(e.currentTarget)}
+            className="w-full max-sm:min-h-11 sm:w-auto"
+          >
+            Show more
+          </NeonButton>
+          <p role="status" className={pages.failed ? "text-sm text-ink-3" : "sr-only"}>
+            {pages.failed && <>Couldn&rsquo;t load more sets. Try again.</>}
+          </p>
+        </>
       )}
     </section>
   );

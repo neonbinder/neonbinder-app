@@ -6,6 +6,15 @@
  * Jason, verbatim: "For every set that is already linked check to see if the
  * first card in Base is linked to BSC, if it is not then add it to the list."
  *
+ * ## Pages (NEO-1142)
+ *
+ * The list is newest-created set first, `SETS_TO_BUILD_CAP` a page; sets created
+ * at the same instant go by id. `nextCursor` is the last row's place in that
+ * order, present while more follow, and `cursor` asks for the rows after it. It
+ * is a position, not a row: a set built between two pages (the cursor's own
+ * included) repeats or skips nothing. `total` is every set found, whatever the
+ * page. `search` is the other way in: any set by name, built or not.
+ *
  * ## Live, nothing stored
  *
  * Read from the catalogue every time (the admin screens and the MCP call the
@@ -36,6 +45,9 @@
  *   - A Base with no cards has no linked card, so it is listed. A set with
  *     SEVERAL Base rows has no single Base to read and is not listed (nothing
  *     is guessed).
+ *   - NEO-1138: an empty Base that the parallels pass over
+ *     (`baseCountsForParallels`: nothing to build it from, beside a Parallel
+ *     type that holds a list) is no Base, and the next rule decides.
  *   - A set with no Base (NEO-791, Jason, 2026-12-10: "yes the wizard should
  *     accept them", and any ONE card is enough) is listed unless one card
  *     under it carries a BSC ref: the probe is the first card of the first
@@ -64,7 +76,8 @@
  *   - `listPlan` (one query): the range, the sports, the "Oldest year" options
  *     and the year rows of each calendar year to read.
  *   - `setsInYear` (one query per calendar year, its own limits): that year's
- *     sets, at most `SETS_TO_BUILD_CAP` of them plus the year's total.
+ *     sets, at most `SETS_TO_BUILD_CAP` of those after the cursor, plus the
+ *     year's total and how many follow the cursor.
  *   - the action merges them (`newestSets`), so every client still gets one
  *     answer and none holds the rule.
  *
@@ -93,8 +106,12 @@ import { internal } from "./_generated/api";
 import { action, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
+import { baseCountsForParallels } from "./baseForParallels";
 import { mapBounded, settleAll } from "./lib/boundedConcurrency";
 import { parseYear } from "./lib/selectorAncestry";
+import { MIN_QUERY_CHARS } from "./collectionCatalog";
+import { CatalogReader } from "./lib/catalogView";
+import { clampSearchQuery } from "./lib/searchQueryClamp";
 import {
   BLOCKED_NO_BASE,
   MAX_VARIANT_TYPES_PER_SET,
@@ -102,9 +119,19 @@ import {
 } from "./parallelChecklistBuild";
 import { slotIds } from "./platformSlots";
 import { setUpStateOf } from "./setUp";
+import { variantTypeKind } from "./variantRole";
 
-/** The most sets the list returns. `total` still counts every set found. */
+/** The most sets one page of the list returns. `total` still counts every set found. */
 export const SETS_TO_BUILD_CAP = 50;
+
+/** NEO-1142 — the most sets `search` returns. */
+export const SET_SEARCH_LIMIT = 50;
+/**
+ * The name matches `search` reads before the sport, brand and year words narrow
+ * them. Each costs at most four index ranges (set, brand, year, sport), so this
+ * stays inside one query's 4,096.
+ */
+const SET_SEARCH_SCAN = 500;
 
 /** Years under one sport, brands under one year, sets under one brand. */
 const MAX_YEARS_PER_SPORT = 200;
@@ -130,6 +157,12 @@ let noBaseProbeBudget = NO_BASE_PROBE_BUDGET;
 export function setNoBaseProbeBudgetForTest(budget: number = NO_BASE_PROBE_BUDGET): void {
   noBaseProbeBudget = budget;
 }
+
+/**
+ * NEO-1138 — the index ranges `baseCountsForParallels` costs for one empty Base:
+ * its card, its checklist links, the ready checklist, the section and its job.
+ */
+const EMPTY_BASE_CHECK_RANGES = 5;
 
 /**
  * NEO-1159 — the index ranges one year's query (`setsInYear`) may read, of
@@ -436,7 +469,9 @@ async function stillToBuild(
   );
 
   const isListed: boolean[] = paid.map(() => false);
-  const baseProbes: { index: number; baseId: Id<"selectorOptions"> }[] = [];
+  const baseProbes: { index: number; base: Row; variantTypes: Row[] }[] = [];
+  // Empty Bases beside a Parallel type that may hold cards (NEO-1138).
+  const emptyBases: { index: number; base: Row; variantTypes: Row[] }[] = [];
   const noBase: { index: number; variantTypes: Row[] }[] = [];
   paid.forEach((_candidate, index) => {
     const variantTypes = variantTypesOf[index];
@@ -451,16 +486,22 @@ async function stillToBuild(
       return;
     }
     // Jason, 2026-12-10: any one card from the Base is enough.
-    baseProbes.push({ index, baseId: picked.base._id });
+    baseProbes.push({ index, base: picked.base, variantTypes });
   });
   walk.ranges -= baseProbes.length;
   await settleAll([
-    mapBounded(baseProbes, async ({ index, baseId }) => {
+    mapBounded(baseProbes, async ({ index, base, variantTypes }) => {
       const probe = await ctx.db
         .query("cardChecklist")
-        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", baseId))
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", base._id))
         .first();
       isListed[index] = probe === null || !cardIsBscLinked(probe);
+      // NEO-1138: only an empty Base beside a Parallel type that holds (or may
+      // hold) cards can be passed over; no other set costs a read.
+      const parallelsMayHoldCards = variantTypes.some(
+        (type) => variantTypeKind(type) === "parallel" && type.subtreeCardCount !== 0,
+      );
+      if (probe === null && parallelsMayHoldCards) emptyBases.push({ index, base, variantTypes });
     }),
     (async () => {
       for (const { index, variantTypes } of noBase) {
@@ -468,6 +509,14 @@ async function stillToBuild(
       }
     })(),
   ]);
+  // One after another, in candidate order: they share the budgets, so which
+  // sets a spent budget leaves listed never depends on which read finished first.
+  for (const { index, base, variantTypes } of emptyBases.sort((a, b) => a.index - b.index)) {
+    if (walk.ranges < EMPTY_BASE_CHECK_RANGES) break;
+    walk.ranges -= EMPTY_BASE_CHECK_RANGES;
+    if (await baseCountsForParallels(ctx, base, variantTypes)) continue;
+    isListed[index] = !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget, walk));
+  }
   return paid.filter((_candidate, index) => isListed[index]);
 }
 
@@ -480,14 +529,45 @@ const listedSetFields = {
 /** A listed set with its creation time, which the merge orders by and the answer drops. */
 const datedSetValidator = v.object({ ...listedSetFields, createdAt: v.number() });
 
+/** A row's place in the list's order. */
+const positionFields = { createdAt: v.number(), setId: v.id("selectorOptions") };
+type ListPosition = { createdAt: number; setId: string };
+
 /**
- * The list's order and cap: the newest-created set first, across every year, at
- * most `SETS_TO_BUILD_CAP` rows. A year's query applies it to its own rows, so
- * it sends no more than could ever be listed, and the action to the merge. Rows
- * created at the same instant keep the order they came in.
+ * The list's order: the newest-created set first, across every year. Two rows
+ * created at the same instant go by id, so every row has one place and a cursor
+ * can name it.
  */
-function newestSets<T extends { createdAt: number }>(rows: readonly T[]): T[] {
-  return [...rows].sort((a, b) => b.createdAt - a.createdAt).slice(0, SETS_TO_BUILD_CAP);
+function listOrder(a: ListPosition, b: ListPosition): number {
+  if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+  if (a.setId === b.setId) return 0;
+  return a.setId < b.setId ? -1 : 1;
+}
+
+/**
+ * One page in the list's order: at most `SETS_TO_BUILD_CAP` rows. A year's query
+ * applies it to its own rows, so it sends no more than could ever be on the
+ * page, and the action to the merge.
+ */
+function newestSets<T extends ListPosition>(rows: readonly T[]): T[] {
+  return [...rows].sort(listOrder).slice(0, SETS_TO_BUILD_CAP);
+}
+
+const CURSOR_SEPARATOR = "|";
+
+function encodeCursor(row: ListPosition): string {
+  return `${row.createdAt}${CURSOR_SEPARATOR}${row.setId}`;
+}
+
+/** The position a cursor names. Anything that is not a position is refused. */
+function decodeCursor(cursor: string): { createdAt: number; setId: Id<"selectorOptions"> } {
+  const at = cursor.indexOf(CURSOR_SEPARATOR);
+  const createdAt = Number(cursor.slice(0, at));
+  const setId = cursor.slice(at + 1);
+  if (at <= 0 || !Number.isFinite(createdAt) || setId === "") {
+    throw new ConvexError("That page cursor isn't from this list. Start again without one.");
+  }
+  return { createdAt, setId: setId as Id<"selectorOptions"> };
 }
 
 const sportsValidator = v.array(
@@ -555,17 +635,22 @@ export const listPlan = internalQuery({
 });
 
 const yearSetsValidator = v.object({
-  /** The year's newest sets, at most `SETS_TO_BUILD_CAP`. */
+  /** The year's newest sets after the cursor, at most `SETS_TO_BUILD_CAP`. */
   sets: v.array(datedSetValidator),
   /** Every set of the year found, listed or not. */
   total: v.number(),
+  /** The year's sets after the cursor (all of them with no cursor). */
+  remaining: v.number(),
   truncated: v.boolean(),
 });
 type YearSets = Infer<typeof yearSetsValidator>;
 
 /** One calendar year's sets still to build, under its own query limits (NEO-1159). */
 export const setsInYear = internalQuery({
-  args: { yearRows: v.array(yearRowValidator) },
+  args: {
+    yearRows: v.array(yearRowValidator),
+    after: v.optional(v.object(positionFields)),
+  },
   returns: yearSetsValidator,
   handler: async (ctx, args): Promise<YearSets> => {
     const walk: WalkBudget = { ranges: walkRangeBudget, truncated: false };
@@ -576,16 +661,18 @@ export const setsInYear = internalQuery({
     };
     const found = await bscSetsInYear(ctx, args.yearRows, walk);
     const listed = await stillToBuild(ctx, found.candidates, probeBudget, walk);
+    const rows = listed.map((entry) => ({
+      setId: entry.set._id,
+      label: entry.label,
+      sportLabel: entry.sportLabel,
+      createdAt: entry.set._creationTime,
+    }));
+    const { after } = args;
+    const following = after ? rows.filter((row) => listOrder(row, after) > 0) : rows;
     return {
-      sets: newestSets(
-        listed.map((entry) => ({
-          setId: entry.set._id,
-          label: entry.label,
-          sportLabel: entry.sportLabel,
-          createdAt: entry.set._creationTime,
-        })),
-      ),
+      sets: newestSets(following),
       total: listed.length,
+      remaining: following.length,
       truncated: found.truncated || walk.truncated || probeBudget.truncated,
     };
   },
@@ -594,8 +681,10 @@ export const setsInYear = internalQuery({
 const setsToBuildValidator = v.object({
   sets: v.array(v.object(listedSetFields)),
   total: v.number(),
-  // More sets are listed than the rows returned (the cap).
+  // More sets follow the rows returned (the cap).
   capped: v.boolean(),
+  // NEO-1142: pass it back as `cursor` for the rows that follow; absent on the last page.
+  nextCursor: v.optional(v.string()),
   // A walk bound stopped the read early, so `total` is a floor.
   truncated: v.boolean(),
   // Every BSC-carrying sport, A-Z, whatever the filter (NEO-791).
@@ -611,17 +700,25 @@ export const setsToBuild = action({
     // NEO-791: one sport's sets. A string, not `v.id`, so an id from a stale or
     // pasted link answers with an empty list instead of a validator throw.
     sportId: v.optional(v.string()),
+    // NEO-1142: an earlier answer's `nextCursor`; omitted, the first page.
+    cursor: v.optional(v.string()),
   },
   returns: setsToBuildValidator,
   handler: async (ctx, args): Promise<Infer<typeof setsToBuildValidator>> => {
     await requireAdmin(ctx);
 
-    const plan: ListPlan = await ctx.runQuery(internal.setsToBuild.listPlan, args);
+    const after = args.cursor === undefined ? undefined : decodeCursor(args.cursor);
+    const plan: ListPlan = await ctx.runQuery(internal.setsToBuild.listPlan, {
+      sportId: args.sportId,
+    });
     // `mapBounded` keeps the plan's order (newest year first), whatever order the queries finish in.
     const failures: unknown[] = [];
     const parts: YearSets[] = await mapBounded(plan.calendarYears, async (yearRows) => {
       try {
-        return await ctx.runQuery(internal.setsToBuild.setsInYear, { yearRows });
+        return await ctx.runQuery(internal.setsToBuild.setsInYear, {
+          yearRows,
+          ...(after ? { after } : {}),
+        });
       } catch (e) {
         // One year that cannot be read does not cost the others their rows.
         // The year and the error's name only: Convex's message names rows.
@@ -633,22 +730,95 @@ export const setsToBuild = action({
           }),
         );
         failures.push(e);
-        return { sets: [], total: 0, truncated: true };
+        return { sets: [], total: 0, remaining: 0, truncated: true };
       }
     });
     const total = parts.reduce((sum, part) => sum + part.total, 0);
     // An empty list means "nothing to build", which an unread year cannot say.
     if (total === 0 && failures.length > 0) throw failures[0];
+    const remaining = parts.reduce((sum, part) => sum + part.remaining, 0);
+    const page = newestSets(parts.flatMap((part) => part.sets));
+    const more = remaining > page.length;
     return {
-      sets: newestSets(parts.flatMap((part) => part.sets)).map(
-        ({ setId, label, sportLabel }) => ({ setId, label, sportLabel }),
-      ),
+      sets: page.map(({ setId, label, sportLabel }) => ({ setId, label, sportLabel })),
       total,
-      capped: total > SETS_TO_BUILD_CAP,
+      capped: more,
+      ...(more ? { nextCursor: encodeCursor(page[page.length - 1]) } : {}),
       truncated: plan.truncated || parts.some((part) => part.truncated),
       sports: plan.sports,
       years: plan.years,
     };
+  },
+});
+
+/** A year word in a search: "2024", "2026-27". The collection search's own. */
+const YEAR_WORD = /^\d{4}(-\d{2}|-\d{4})?$/;
+
+/**
+ * NEO-1142 — find a set by name, built or not, with or without marketplace ids.
+ * Matched as the collection's set search matches (`collectionCatalog.suggest`):
+ * the set-name index on the words that are no year, then every word held by the
+ * brand, set name or sport (never the brand-unknown row's name), and every year
+ * word naming the set's year or season. It keeps the sets with no cards, which
+ * that search hides. Names only; no marketplace id is returned.
+ *
+ * `truncated`: more may match than were returned, so add words to narrow it.
+ * One read on demand; nothing subscribes.
+ */
+export const search = query({
+  args: {
+    query: v.string(),
+    // A string, not `v.id`, as `setsToBuild`'s: an id that names no sport finds nothing.
+    sportId: v.optional(v.string()),
+  },
+  returns: v.object({
+    sets: v.array(v.object(listedSetFields)),
+    truncated: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const text = clampSearchQuery(args.query).replace(/["\u201c\u201d]/g, " ").trim();
+    const tokens = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const years = tokens.filter((token) => YEAR_WORD.test(token));
+    const words = tokens.filter((token) => !YEAR_WORD.test(token));
+    if (text.length < MIN_QUERY_CHARS || words.length === 0) return { sets: [], truncated: false };
+
+    const hits = await ctx.db
+      .query("selectorOptions")
+      .withSearchIndex("search_value", (q) =>
+        q.search("value", words.join(" ")).eq("level", "setName"),
+      )
+      .take(SET_SEARCH_SCAN);
+
+    const reader = new CatalogReader(ctx);
+    const sets: { setId: Id<"selectorOptions">; label: string; sportLabel: string }[] = [];
+    let truncated = hits.length === SET_SEARCH_SCAN;
+    for (const hit of hits) {
+      const ref = await reader.setRef(hit._id);
+      const chain = await reader.chain(hit._id);
+      if (!ref || !chain) continue;
+      if (args.sportId !== undefined && ref.sport?._id !== args.sportId) continue;
+      const brand = ref.manufacturerBrandUnknown ? "" : (ref.manufacturer?.name ?? "");
+      const haystack = [brand, ref.name, ref.sport?.name ?? ""].join(" ").toLowerCase();
+      if (!words.every((word) => haystack.includes(word))) continue;
+      const season = ref.season.toLowerCase();
+      const yearName = ref.year?.name.toLowerCase() ?? "";
+      if (!years.every((y) => y === yearName || y === season || season.startsWith(y))) continue;
+      if (sets.length === SET_SEARCH_LIMIT) {
+        truncated = true;
+        break;
+      }
+      sets.push({
+        setId: hit._id,
+        // The list's own label: the Set Builder's year, brand, set name.
+        label: ["year", "manufacturer", "setName"]
+          .map((level) => chain.get(level as "year" | "manufacturer" | "setName")?.value)
+          .filter(Boolean)
+          .join(" "),
+        sportLabel: ref.sport?.name ?? "",
+      });
+    }
+    return { sets, truncated };
   },
 });
 
