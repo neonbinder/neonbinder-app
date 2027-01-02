@@ -167,6 +167,7 @@ import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 // `MAX_CARD_TEAMS` are already imported below.)
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
 import { cleanCardNameForWrite } from "./lib/cardNameWrite";
+import { cleanCardNumberForWrite } from "./lib/cardEdits/cardNumber";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
 import {
   CROSS_LISTING_LINKS_PER_CALL,
@@ -8198,6 +8199,10 @@ export async function updateCardImpl(
   if (typeof filtered.cardName === "string") {
     filtered.cardName = cleanCardNameForWrite(filtered.cardName);
   }
+  // NEO-1029 — a card number is trimmed, never blank, never over the cap.
+  if (typeof filtered.cardNumber === "string") {
+    filtered.cardNumber = cleanCardNumberForWrite(filtered.cardNumber);
+  }
 
   // NEO-217 — clearing a NUMBER.
   //
@@ -14956,7 +14961,8 @@ const CHECKLIST_KIND_TITLES: Array<{ kind: "base" | "insert" | "parallel"; title
  * NEO-496 (D16) — the variant types a set's ready checklist calls for that
  * the set does not have yet: Base when it has a base section, Inserts when
  * it has another root section, Parallels when a section extends the base
- * (`classifySections`, from the publisher's own section names). A kind is
+ * (`classifySections`, from the publisher's own section names). Base is also
+ * left out when the Parallel type holds a built list (NEO-1138). A kind is
  * left out when a sibling or an incoming marketplace option already has it,
  * by its word (`sameTitleWord`) or its kind. Additive and id-less: the store
  * inserts each as a plain row. `[]` with no ready checklist.
@@ -14977,6 +14983,11 @@ async function checklistVariantTypeOptions(
   if (base !== null) wanted.add("base");
   if (sections.some((s) => s.kind === "other" && s.parent === undefined)) wanted.add("insert");
   if (sections.some((s) => s.kind === "base-child")) wanted.add("parallel");
+  // NEO-1138 — a set whose Parallel type already holds a built list has no use for an empty Base,
+  // so one the admin renamed or never had does not come back.
+  if (wanted.has("base") && (await ctx.runQuery(internal.baseForParallels.setParallelsHoldCards, { setId }))) {
+    wanted.delete("base");
+  }
   if (wanted.size === 0) return [];
 
   const siblings = await readOptionsList(ctx, actor, {

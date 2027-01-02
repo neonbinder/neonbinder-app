@@ -792,6 +792,58 @@ describe("pickSource", () => {
     expect(out).toMatchObject({ status: "refused", cards: { refused: [{ cardId: f.open, reason: "That isn't one of the values the sources gave." }] } });
     expect((await get(t, f.open))!.sourceDisagreements).toEqual([entry]);
   });
+
+  // NEO-1020 — with no disagreement open, the value is read, not assumed.
+  const REFUSAL = "The sources don't disagree on this card. Use card_edit to change it.";
+  const closed = async (ctx: Ctx, w: TidyWorld) => {
+    const judge = await addPlayer(ctx, w, "Aaron Judge");
+    const soto = await addPlayer(ctx, w, "Juan Soto");
+    return {
+      teamed: await printCard(ctx, w, { number: "1", extra: { teamOnCardIds: [w.padres, w.mets] } }),
+      players: await printCard(ctx, w, {
+        number: "2",
+        pendingPlayerNames: ["Waiting Person"],
+        extra: {
+          playerIds: [judge, soto],
+          playerLinks: [
+            { playerId: judge, nameOnCard: "A. Judge" },
+            { playerId: soto, nameOnCard: "Juan Soto" },
+          ],
+        },
+      }),
+      stamped: await printCard(ctx, w, { number: "3", extra: { teamNoneConfirmedAt: 1 } }),
+      bare: await printCard(ctx, w, { number: "4" }),
+    };
+  };
+  const ask = async (cardKey: "teamed" | "players" | "stamped" | "bare", field: "players" | "teams", value: string[]) => {
+    const t = newT();
+    const f = await seed(t, closed);
+    const cardId = f[cardKey];
+    const before = await world(t);
+    const out = await one(t, f.w.set, { kind: "pickSource", key: "k", cardId, cardIds: [cardId], field, value });
+    expect(await world(t)).toEqual(before);
+    return out;
+  };
+
+  test.each([
+    ["the card's own teams, in any order", "teamed", "teams", ["New York Mets", "San Diego Padres"]],
+    ["players as printed or as NB spells them", "players", "players", ["Juan Soto", "Waiting Person", "Aaron Judge"]],
+    ["players as the card prints them", "players", "players", ["a. judge", "juan soto", "waiting person"]],
+    ["no team on a card stamped No Team", "stamped", "teams", []],
+  ] as const)("%s is alreadySo", async (_label, card, field, value) => {
+    expect(await ask(card, field, [...value])).toMatchObject({ status: "alreadySo", cards: { alreadySo: 1 } });
+  });
+
+  test.each([
+    ["a made-up team", "teamed", "teams", ["Gotham Knights"]],
+    ["one of the card's two teams", "teamed", "teams", ["San Diego Padres"]],
+    ["a player short", "players", "players", ["Aaron Judge", "Juan Soto"]],
+    ["no team on a card nobody ruled on", "bare", "teams", []],
+  ] as const)("%s is refused", async (_label, card, field, value) => {
+    const out = await ask(card, field, [...value]);
+    expect(out).toMatchObject({ status: "refused" });
+    expect(out.cards.refused).toMatchObject([{ reason: REFUSAL }]);
+  });
 });
 
 describe("cardName", () => {
