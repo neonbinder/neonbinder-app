@@ -27,24 +27,26 @@
 // Re-runnable without a re-seed.
 //
 // AN EMPTY BASE COUNTS AS NO BASE (NEO-1138), on a second set, `sne<token>`: a Base type with no card
-// and nothing to fill it, beside a Parallel type with Gold, Blue and Red. While no parallel holds a
-// card the Base is still the one to copy from: Build it is free, asks nothing, and ends "Base: Built 0
-// cards" with the three parallels failed on "Base has no cards yet". Gold then gets a card by hand in
+// and nothing to fill it, beside a Parallel type with Gold, Blue, Red and Green. While no parallel
+// holds a card the Base is still the one to copy from: Build it is free, asks nothing, and ends "Base:
+// Built 0 cards" with the four parallels failed on "Base has no cards yet". Gold then gets a card by hand in
 // the Set Builder (on no team, so nothing holds its copies). Back through "Continue set up", the Build
 // step asks the same question beside the failed rows, each Try again described by it; "Copy from
 // Gold" parks focus on the step's heading and says "Copying from Gold", and Gold's Try again reads it
-// built with the card it has, leaving Blue and Red failed.
+// built with the card it has; Blue's own Try again then builds Blue with Gold's card, leaving Red and
+// Green failed.
 //
 // RETRY ALL (NEO-1115), on those rows: offered beside the ledger's headline once two rows have failed;
 // held while the pick is owed, described by the visible "Pick a parallel to copy from first."; free
-// after it. One press says "Trying 2 rows again.", builds Blue and Red with Gold's card (the Set
-// Builder then lists it in each), and takes the button away with focus on the headline. Same sport,
-// year and brand as the first set, all by hand, no marketplace id; nothing is deleted.
+// after it. One press says "Trying 2 rows again.", builds Red and Green with Gold's card (the
+// Set Builder then lists it in each of the three copies), and takes the button away with focus on the
+// headline. Same sport, year and brand as the first set, all by hand, no marketplace id; nothing is
+// deleted.
 //
 // Planted breaks: `convex/baseForParallels.ts` counting every Base reds where the question should come
 // back; `convex/setUp.ts` `takeUpChosenSources` skipping the picked row reds at Gold's "Built 1 card".
 // Retry all's: not held while the pick is owed (BuildStep.tsx; "toBeDisabled"), its focus hand-off gone
-// (BuildStep.tsx; "toBeFocused"), only the first failed row put back (setUp.ts; "Red: Built 1 card").
+// (BuildStep.tsx; "toBeFocused"), only the first failed row put back (setUp.ts; the last copy's "Built 1 card").
 //
 // Every wait is 7 s (R5): nothing here reaches a marketplace.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -72,8 +74,9 @@ const BY_HAND = ["Gold", "Blue"] as const;
 const SOURCE = "Silver";
 const SECTION = "SILVER";
 /** NEO-1138: the parallel of the empty-Base set that holds a list, and its one card. */
-const EMPTY_BASE_PARALLELS = [...BY_HAND, "Red"] as const;
-const [PICKED, ...COPIES] = EMPTY_BASE_PARALLELS;
+const EMPTY_BASE_PARALLELS = [...BY_HAND, "Red", "Green"] as const;
+/** The source, the copy built by its own Try again, and the two Retry all builds. */
+const [PICKED, COPY, ...RETRIED] = EMPTY_BASE_PARALLELS;
 const CARD = { number: "1", name: "Patch" } as const;
 // BaseParallelsBuildSection: PICK_SOURCE_QUESTION; BuildStep: PICK_PARALLEL_FIRST_TEXT.
 const QUESTION = "Which parallel do the others copy from?";
@@ -215,10 +218,10 @@ test(
     for (const name of EMPTY_BASE_PARALLELS) await expect(row(name)).toHaveText(/Didn't finish\. .*Base has no cards yet/);
     await expect(picker).toHaveCount(0);
     // Two or more failed rows and no pick owed: Retry all is offered, free, beside the headline.
-    const ledger = page.getByRole("region", { name: /^Buil(ding|t) \d of 4\b/ });
-    const headline = ledger.getByRole("paragraph").filter({ hasText: /^Buil(ding|t) \d of 4\b/ });
+    const ledger = page.getByRole("region", { name: /^Buil(ding|t) \d of 5\b/ });
+    const headline = ledger.getByRole("paragraph").filter({ hasText: /^Buil(ding|t) \d of 5\b/ });
     const retryAll = ledger.getByRole("button", { name: "Retry all", exact: true });
-    await expect(headline).toHaveText("Building 1 of 4 · 3 need you");
+    await expect(headline).toHaveText("Building 1 of 5 · 4 need you");
     await expect(retryAll).toBeEnabled();
 
     // One parallel gets its list: a card added to Gold by hand, on no team, so nothing holds its copies.
@@ -254,7 +257,7 @@ test(
     await expect(ledger.getByText(PICK_FIRST, { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Set Up Build step: an empty Base, the pick above the failed rows" });
 
-    // ══ THE PICK: the picked row's Try again reads it built, and its two copies are still failed ══
+    // ══ THE PICK: the picked row's Try again reads it built, and its copies are still failed ══
     await picker.getByRole("radio", { name: PICKED, exact: true }).click();
     await page.getByRole("button", { name: `Copy from ${PICKED}`, exact: true, disabled: false }).click();
     await expect(page.getByRole("status").filter({ hasText: `Copying from ${PICKED}` })).toBeVisible();
@@ -262,10 +265,16 @@ test(
     await expect(picker).toHaveCount(0);
     await tryAgain(PICKED).click();
     await expect(row(PICKED)).toHaveText(`${PICKED}: Built 1 card`);
-    for (const name of COPIES) await expect(row(name)).toHaveText(/Didn't finish/);
-    await expect(headline).toHaveText("Building 2 of 4 · 2 need you");
+    for (const name of [COPY, ...RETRIED]) await expect(row(name)).toHaveText(/Didn't finish/);
+    await expect(headline).toHaveText("Building 2 of 5 · 3 need you");
 
-    // ══ RETRY ALL (NEO-1115): free once the pick is made; one press builds both copies from it ══
+    // ══ ONE COPY'S OWN TRY AGAIN builds it from the pick, and no other row ══
+    await tryAgain(COPY).click();
+    await expect(row(COPY)).toHaveText(`${COPY}: Built 1 card`);
+    for (const name of RETRIED) await expect(row(name)).toHaveText(/Didn't finish/);
+    await expect(headline).toHaveText("Building 3 of 5 · 2 need you");
+
+    // ══ RETRY ALL (NEO-1115): free once the pick is made; one press builds the two still failed ══
     await expect(ledger.getByText(PICK_FIRST, { exact: true })).toHaveCount(0);
     await expect(retryAll).toBeEnabled();
     await expect(retryAll).toHaveAccessibleDescription("");
@@ -276,15 +285,15 @@ test(
     await expect(retryAll).toHaveCount(0);
     await expect(headline).toBeFocused();
     // R5: each copy is one built row, its own 7 s.
-    for (const name of COPIES) await expect(row(name)).toHaveText(`${name}: Built 1 card`);
-    await expect(row(PICKED)).toHaveText(`${PICKED}: Built 1 card`);
-    await expect(headline).toHaveText("Built 4 of 4");
+    for (const name of RETRIED) await expect(row(name)).toHaveText(`${name}: Built 1 card`);
+    for (const name of [PICKED, COPY]) await expect(row(name)).toHaveText(`${name}: Built 1 card`);
+    await expect(headline).toHaveText("Built 5 of 5");
     await expectAccessible(page, { label: "Set Up Build step: an empty Base, the copies built from the picked parallel" });
 
     // Each copy holds the picked parallel's card, in the Set Builder.
     await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
     await expect(setBuilderReady(page)).toBeVisible();
-    for (const name of COPIES) {
+    for (const name of [COPY, ...RETRIED]) {
       await drillToCustom(page, { ...emptyBaseSet, variantType: "Parallel", variant: name });
       await expect(page.getByRole("button", { name: `Edit card ${CARD.number}, ${CARD.name}`, exact: true })).toBeVisible();
     }
