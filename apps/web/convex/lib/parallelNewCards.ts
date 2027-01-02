@@ -430,24 +430,20 @@ export type RebuildCopyFacts = {
  * pairing and for "is it already here". Only a card still on the number a build
  * lettered it with (`letteredNumber`) is read differently: as the marketplace's
  * number in `sourceNumbers` (`preferCardNumber` across the two), else the
- * checklist's. In the capitals of the letter itself, which are the parallel's
- * (`sectionSpelling`), so it never reads as another spelling of its regular
- * card's number. The stored `cardNumber` never changes.
+ * checklist's. The stored `cardNumber` never changes.
  */
 export function heldAsPrinted<
   C extends LinkableNbCard & { sourceNumbers?: SourceNumbers; letteredNumber?: string },
 >(cards: readonly C[]): C[] {
   return cards.map((card) => {
-    if (card.letteredNumber === undefined || card.letteredNumber !== card.cardNumber) return card;
+    if (card.letteredNumber !== card.cardNumber) return card;
     const { bsc, sportlots, checklist } = card.sourceNumbers ?? {};
     const market =
       bsc !== undefined && sportlots !== undefined
         ? preferCardNumber(bsc, sportlots)
         : (bsc ?? sportlots);
     const number = (market ?? checklist)?.trim();
-    if (!number) return card;
-    const sameStart = card.letteredNumber.toLowerCase().startsWith(number.toLowerCase());
-    return { ...card, cardNumber: sameStart ? card.letteredNumber.slice(0, number.length) : number };
+    return number ? { ...card, cardNumber: number } : card;
   });
 }
 

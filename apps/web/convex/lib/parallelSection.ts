@@ -10,7 +10,6 @@ import {
   fetchedIsVariation,
   linkCardsToSide,
   rowAsCard,
-  sameWhoFinder,
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./parallelCardLink";
@@ -74,39 +73,6 @@ export function sectionRowsAsCards(
       ...(row.chips?.length ? { attributes: row.chips } : {}),
     };
   });
-}
-
-/**
- * NEO-1109 — how the section spells a card's number: its rows of that number,
- * capitals aside, with the same player(s), regular or variation. Undefined when
- * there is none, or when they are spelled two ways. By player, because numbers
- * made of initials ("SA-JD", "SA-Jd") can be two people's cards.
- */
-export function sectionSpelling(
-  section: readonly SectionCard[],
-  nameTags: NameTagSet,
-): (card: FetchedParallelCard) => string | undefined {
-  const byNumber = new Map<string, SectionCard[]>();
-  for (const row of section) {
-    if (isNoNumber(row.cardNumber)) continue;
-    const key = row.cardNumber.trim().toLowerCase();
-    const on = byNumber.get(key);
-    if (on) on.push(row);
-    else byNumber.set(key, [row]);
-  }
-  const finders = new Map<string, ReturnType<typeof sameWhoFinder>>();
-  return (card) => {
-    const key = card.cardNumber.trim().toLowerCase();
-    const on = byNumber.get(key);
-    if (!on) return undefined;
-    let sameWhoAs = finders.get(key);
-    if (!sameWhoAs) {
-      sameWhoAs = sameWhoFinder(on.map((row) => rowAsCard(row, row.ref)), nameTags);
-      finders.set(key, sameWhoAs);
-    }
-    const spellings = new Set(sameWhoAs(card).flat().map((i) => on[i].cardNumber.trim()));
-    return spellings.size === 1 ? [...spellings][0] : undefined;
-  };
 }
 
 export type SectionPairs = {

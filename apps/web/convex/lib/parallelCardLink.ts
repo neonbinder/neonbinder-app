@@ -24,9 +24,11 @@
  *      in one set. The case-folded tiers (folded, stem) are used for a number
  *      only when it has no case-only twin on EITHER side, i.e. no other
  *      spelling of it that differs only by case among the insert's NB cards
- *      or among the fetched cards. With a twin, only the case-kept tiers
+ *      or among the fetched cards, a regular card's number and a variation's
+ *      never being each other's twin (NEO-1107). With a twin, only the case-kept tiers
  *      apply, so "1A" still links to "1A" and "1a" is left for the operator,
- *      never folded onto its twin's card.
+ *      never folded onto its twin's card; unless the one row of that number
+ *      with the same player(s) is the one NB card's of theirs (NEO-1107).
  *   2. WHO is on the card — `playersKey` of the names printed on it
  *      (`playerLinks[].nameOnCard` plus any still-pending names), else
  *      `nameKey(cardName)`. A team card (no names, a team on it) is keyed on
@@ -637,16 +639,47 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else map.set(key, [value]);
 }
 
-/** The NB side's case-only twins, as printed and as this side lists them. */
+/**
+ * `caseTwins`, read among the regular cards and among the variations apart: no
+ * tier pairs one with the other, so "Ab-402" and its variation "AB-402" are not
+ * twins (NEO-1107). Keyed by `twinKey`.
+ */
+function twinKeys(cards: readonly { number: string; isVariation: boolean }[]): Set<string> {
+  return new Set(
+    [false, true].flatMap((isVariation) =>
+      [
+        ...caseTwins(cards.filter((c) => c.isVariation === isVariation).map((c) => c.number)),
+      ].map((folded) => twinKey(folded, isVariation)),
+    ),
+  );
+}
+
+function twinKey(folded: string, isVariation: boolean): string {
+  return `${isVariation ? "v" : "r"}:${folded}`;
+}
+
+/** The NB side's case-only twins, as printed and as this side lists them (`twinKeys`). */
 function nbTwinNumbers(
   nbCards: readonly LinkableNbCard[],
   nbPrefix: string | undefined,
 ): Set<string> {
   return new Set([
-    ...caseTwins(nbCards.map((c) => stripPrefixKeepCase(c.cardNumber, nbPrefix))),
-    ...caseTwins(
+    ...twinKeys(
+      nbCards.map((c) => ({
+        number: stripPrefixKeepCase(c.cardNumber, nbPrefix),
+        isVariation: c.isVariation,
+      })),
+    ),
+    ...twinKeys(
       nbCards.flatMap((c) =>
-        c.asListed ? [stripPrefixKeepCase(c.asListed.cardNumber, nbPrefix)] : [],
+        c.asListed
+          ? [
+              {
+                number: stripPrefixKeepCase(c.asListed.cardNumber, nbPrefix),
+                isVariation: fetchedIsVariation(c.asListed),
+              },
+            ]
+          : [],
       ),
     ),
   ]);
@@ -764,7 +797,7 @@ function link(
   const strippedKept = new Map<string, number[]>();
   const stripped = new Map<string, number[]>();
   const stem = new Map<string, number[]>();
-  const fetchedSpellings: string[] = [];
+  const fetchedSpellings: Array<{ number: string; isVariation: boolean }> = [];
   // NEO-1107 — a card with no number is in none of the number indexes.
   const unnumbered: number[] = [];
   fetched.forEach((f, i) => {
@@ -774,7 +807,7 @@ function link(
     }
     push(exact, f.cardNumber.trim(), i);
     const kept = stripPrefixKeepCase(f.cardNumber, prefixes.fetched);
-    fetchedSpellings.push(kept);
+    fetchedSpellings.push({ number: kept, isVariation: fetchedIsVariation(f) });
     push(strippedKept, kept, i);
     const s = kept.toUpperCase();
     push(stripped, s, i);
@@ -783,7 +816,7 @@ function link(
   // NEO-489 — a folded number with a case-only twin on either side ("1a"
   // and "1A") never uses the folded tiers: folding would merge two printed
   // numbers. Its cards link by a case-kept tier or not at all.
-  const fetchedTwins = caseTwins(fetchedSpellings);
+  const fetchedTwins = twinKeys(fetchedSpellings);
 
   // Each row's keys and each reading's identity, computed once: a row or a
   // card is looked up by them, never compared with every other one.
@@ -801,12 +834,23 @@ function link(
     return who;
   };
   const unnumberedByWho = rowsByWho(unnumbered, whoOfRow, (i) => rowVariation[i]);
+  /** The NB cards by folded number, for `foldedByWho`. */
+  const nbByFolded = new Map<string, LinkableNbCard[]>();
+  for (const card of nbCards) {
+    const numbers = [card.cardNumber, ...(card.asListed ? [card.asListed.cardNumber] : [])];
+    for (const s of new Set(
+      numbers.map((n) => stripPrefixKeepCase(n, prefixes.nb).toUpperCase()),
+    )) {
+      push(nbByFolded, s, card);
+    }
+  }
 
   const numberTiers = (card: Reading): Array<readonly number[] | undefined> => {
     if (isNoNumber(card.cardNumber)) return [];
     const kept = stripPrefixKeepCase(card.cardNumber, prefixes.nb);
     const s = kept.toUpperCase();
-    if (fetchedTwins.has(s) || nbTwins.has(s)) {
+    const twin = twinKey(s, card.isVariation);
+    if (fetchedTwins.has(twin) || nbTwins.has(twin)) {
       return [exact.get(card.cardNumber.trim()), strippedKept.get(kept)];
     }
     return [
@@ -864,7 +908,25 @@ function link(
       }
       return hits;
     }
-    return [];
+    return foldedByWho(card, accept);
+  };
+
+  /**
+   * NEO-1107 — a number with a case-only twin, folded for its own player(s):
+   * "SA-Jd" Jim Dodd is the list's "SA-JD" Jim Dodd though "SA-JD" is also Jo
+   * Dane's. Only when that is the one row, and the one NB card, of theirs.
+   */
+  const foldedByWho = (card: Reading, accept: (i: number) => boolean): number[] => {
+    if (isNoNumber(card.cardNumber) || identify(card).kind !== "players") return [];
+    const s = stripPrefixKeepCase(card.cardNumber, prefixes.nb).toUpperCase();
+    const hits = (stripped.get(s) ?? []).filter(accept);
+    if (hits.length !== 1) return [];
+    const theirs = (nbByFolded.get(s) ?? []).filter((c) =>
+      readingsOf(c).some(
+        (r) => r.isVariation === card.isVariation && sameWho(identify(r), whoOfRow(hits[0])),
+      ),
+    );
+    return theirs.length === 1 ? hits : [];
   };
 
   /** The number alone (variation-aware): the first tier with any hit. */

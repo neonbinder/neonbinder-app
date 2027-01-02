@@ -1538,8 +1538,9 @@ describe("bornVariationNumbers", () => {
 
 /**
  * NEO-1109 — BSC and SportLots print "AB-402" where the checklist prints
- * "Ab-402". A player's regular card and variation take one spelling, so a later
- * list finds both and adds neither again.
+ * "Ab-402". Only a card on the checklist takes its spelling, so a player's
+ * regular card and variation can differ in capitals; a later list still finds
+ * both and adds neither again.
  */
 describe.each<"addNew" | "link">(["addNew", "link"])(
   "a number the checklist spells in other capitals (%s)",
@@ -1551,12 +1552,17 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
       rows: SectionRow[];
       own: StubCard[];
       sl: StubCard[];
+      /** Cards the parallel already holds, from before the checklist. */
+      held?: CardOptions[];
+      /** BSC's id for AB-401. */
+      ownOfFirst?: string;
     }) {
       const t = convexTest(schema, modules);
       const { set, source, parallel } = await seed(t, "addNew", { sportlots: true });
       await addCard(t, source, { number: "AB-401", who: "Aaron Able", ref: "s-1" });
+      for (const card of options.held ?? []) await addCard(t, parallel, card);
       bsc.source = [listed("s-1", "AB-401", "Aaron Able")];
-      bsc.own = [listed("p-1", "AB-401", "Aaron Able"), ...options.own];
+      bsc.own = [listed(options.ownOfFirst ?? "p-1", "AB-401", "Aaron Able"), ...options.own];
       await section(t, set, parallel, options.rows);
       if (mode === "link") await linking(t, set);
       const run = mode === "link" ? linkBuild : build;
@@ -1580,9 +1586,9 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
       });
 
       expect(cards).toEqual([
+        "AB-402 Bo Baker Image Variation p-v",
         "Ab-401 Aaron Able - p-1",
         "Ab-402 Bo Baker - p-2",
-        "Ab-402 Bo Baker Image Variation p-v",
       ]);
       const regular = first.find((c) => c.cardName === "Bo Baker" && !c.cardVariation)!;
       expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(regular._id);
@@ -1601,6 +1607,27 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
       ]);
     });
 
+    test.each([
+      ["AB-401", "Aaron Able", "AB-401b"],
+      ["AB-402", "Bo Baker", "AB-402"],
+    ])("%s held from before the checklist, and its new variation", async (number, who, expected) => {
+      const { first, cards } = await thenSportLots({
+        held: [{ number, who, ref: "p-h" }],
+        rows: [row("Ab-401", "Aaron Able"), row("Ab-402", "Bo Baker")],
+        own: [
+          ...(who === "Bo Baker" ? [listed("p-h", number, who)] : []),
+          variation("p-v", number, who),
+        ],
+        sl: [listed("o-1", number, who), variation("o-v", number, who)],
+        ownOfFirst: who === "Aaron Able" ? "p-h" : "p-1",
+      });
+
+      expect(cards).toContain(`${number} ${who} - p-h`);
+      expect(cards).toContain(`${expected} ${who} Image Variation p-v`);
+      const regular = first.find((c) => c.cardName === who && !c.cardVariation)!;
+      expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(regular._id);
+    });
+
     test("a copied card and a variation the checklist doesn't list", async () => {
       const { first, cards } = await thenSportLots({
         rows: [row("Ab-401", "Aaron Able")],
@@ -1609,11 +1636,25 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
       });
 
       expect(cards).toEqual([
+        "AB-401b Aaron Able Image Variation p-v",
         "Ab-401 Aaron Able - p-1",
-        "Ab-401b Aaron Able Image Variation p-v",
       ]);
       const regular = first.find((c) => !c.cardVariation)!;
       expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(regular._id);
+    });
+
+    test("two players both marketplaces print under one spelling", async () => {
+      const { cards } = await thenSportLots({
+        rows: [row("Ab-401", "Aaron Able"), row("SA-JD", "Jo Dane"), row("SA-Jd", "Jim Dodd")],
+        own: [listed("p-2", "SA-JD", "Jo Dane"), listed("p-3", "SA-JD", "Jim Dodd")],
+        sl: [listed("o-2", "SA-JD", "Jo Dane"), listed("o-3", "SA-JD", "Jim Dodd")],
+      });
+
+      expect(cards).toEqual([
+        "Ab-401 Aaron Able - p-1",
+        "SA-JD Jo Dane - p-2",
+        "SA-Jd Jim Dodd - p-3",
+      ]);
     });
 
     test("two players whose initials differ only in capitals keep their own numbers", async () => {

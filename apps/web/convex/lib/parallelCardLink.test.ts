@@ -1259,3 +1259,53 @@ describe("linkCardsToSide — NEO-1109: a tag written after a comma on the fetch
     expect(result.outcomes.get("n1")).toEqual({ kind: "linked", card: fetchedCards[0], via: "key" });
   });
 });
+
+describe("linkCardsToSide — NEO-1107: numbers that differ only in capitals", () => {
+  const link = (cards: LinkableNbCard[], rows: FetchedParallelCard[]) => {
+    const { outcomes } = linkCardsToSide(cards, rows);
+    return cards.map((c) => {
+      const outcome = outcomes.get(c.id);
+      return outcome?.kind === "linked" ? outcome.card.ref : outcome?.kind;
+    });
+  };
+  const card = (id: string, cardNumber: string, who: string, isVariation = false) =>
+    nb({ id, cardNumber, cardName: who, namesOnCard: [who], isVariation });
+  const listedRow = (ref: string, cardNumber: string, who: string, isVariation = false) =>
+    fetched({ ref, cardNumber, cardName: who, players: [who], isVariation });
+
+  test("a regular card's number is not its variation's twin", () => {
+    expect(
+      link(
+        [card("n1", "Ab-402", "Bo Baker"), card("n2", "AB-402", "Bo Baker", true)],
+        [listedRow("o1", "AB-402", "Bo Baker")],
+      ),
+    ).toEqual(["o1", "none"]);
+  });
+
+  test("two players on twin numbers each take their own row, whatever its capitals", () => {
+    expect(
+      link(
+        [card("n1", "SA-JD", "Jo Dane"), card("n2", "SA-Jd", "Jim Dodd")],
+        [listedRow("o1", "SA-JD", "Jo Dane"), listedRow("o2", "SA-JD", "Jim Dodd")],
+      ),
+    ).toEqual(["o1", "o2"]);
+  });
+
+  test("one player's cards 1a and 1A are never folded together", () => {
+    const both = [card("n1", "1a", "Bo Baker"), card("n2", "1A", "Bo Baker")];
+
+    expect(link(both, [listedRow("o1", "1A", "Bo Baker")])).toEqual(["none", "o1"]);
+    expect(
+      link([both[0]], [listedRow("o1", "1A", "Bo Baker"), listedRow("o2", "1A", "Jo Dane")]),
+    ).toEqual(["o1"]);
+  });
+
+  test("a card takes neither of its player's two twin rows", () => {
+    expect(
+      link(
+        [card("n1", "Ab-1", "Bo Baker")],
+        [listedRow("o1", "AB-1", "Bo Baker"), listedRow("o2", "aB-1", "Bo Baker")],
+      ),
+    ).toEqual(["none"]);
+  });
+});
