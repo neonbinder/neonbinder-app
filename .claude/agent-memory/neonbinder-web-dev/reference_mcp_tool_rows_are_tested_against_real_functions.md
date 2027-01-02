@@ -17,3 +17,7 @@ metadata:
   `["calls","writes"]` for a write and `["calls"]` for a read, never `["writes"]`.
 - A follow-up call a tool makes after its own (set_answer's `setUp.kick`) shows up in the fake's `ran` list; give the
   HAPPY table an `after` list rather than loosening the equality.
+- `row.run` SKIPS the zod input schema: parse through `z.object(tool.inputSchema)` first, or a round trip passes
+  while the server would refuse the value. A zod cap on a value the tool itself handed out (question key, cursor that
+  carries its whole input) must be at least what the backend can emit; NEO-1115 needed a 4096 cursor cap where the
+  shared one was 200.

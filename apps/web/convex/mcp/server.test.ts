@@ -14,9 +14,13 @@ import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
 import { MAX_PRESENTED_KEY_CHARS } from "../lib/clerkMachine";
+import { z } from "zod";
+import { SEARCH_TEXT_MAX } from "../cardEdits";
+import { UPDATE_CARDS_MAX_ROWS } from "../cardFeaturesResolve";
+import { cardEditSetValidator, cardEditValidator, cardSwapValidator } from "../lib/cardEdits/shapes";
 import { mcpGuide } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { MCP_TOOLS, NOT_A_PARALLEL_REASON, PARALLEL_NOT_OFFERED_REASON } from "./registry";
+import { MCP_TOOLS, NOT_A_PARALLEL_REASON, PARALLEL_NOT_OFFERED_REASON, cardEditInput } from "./registry";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
 import {
   REPORT_WAIT_CAP_MS,
@@ -84,6 +88,8 @@ const WRITE_TOOLS = [
   "match_cards_confirm",
   "set_autolink",
   "set_answer",
+  "card_edit",
+  "set_update_cards",
 ];
 const ALL_TOOLS = [
   "guide",
@@ -104,6 +110,10 @@ const ALL_TOOLS = [
   "set_questions",
   "set_answer_preview",
   "set_answer",
+  "set_cards",
+  "card_edit_preview",
+  "card_edit",
+  "set_update_cards",
   "player_search",
   "team_search",
   "league_list",
@@ -890,6 +900,28 @@ const NAME_ANSWER = {
   playerId: PLAYER,
 };
 
+const CARD_EDIT = { setId: SET, edits: [{ cardIds: [CARD], set: { rookie: true } }] };
+const editResult = (dryRun: boolean, applied = 1) => ({
+  ok: true,
+  dryRun,
+  complete: true,
+  continueCursor: null,
+  counts: { applied, alreadySo: 0, refused: 0, typedTitleKept: 0 },
+  cards: [{ cardId: CARD, status: "applied" }],
+  cardsMore: 0,
+  notCarried: [],
+});
+const updateResult = (applied: boolean) => ({
+  ok: true,
+  applied,
+  complete: true,
+  continueCursor: null,
+  rows: [{ rowId: ROW, name: "Aces" }],
+  titles: [],
+  countTruncated: false,
+  walkTruncated: false,
+});
+
 /** Each tool: what it sends, the Convex function it must reach and the arguments it must pass. */
 const HAPPY: Array<{
   tool: string;
@@ -1063,7 +1095,7 @@ const HAPPY: Array<{
     tool: "set_questions",
     args: { setId: SET },
     fn: "tidyWorklist:setWorklist",
-    expectArgs: { setId: SET, budgetMs: 20_000 },
+    expectArgs: { setId: SET, budgetMs: 20_000, questionsMax: 100 },
     result: worklistResult([]),
   },
   {
@@ -1080,6 +1112,36 @@ const HAPPY: Array<{
     expectArgs: { setId: SET, answers: [NAME_ANSWER] },
     after: [["setUp:kick", { setId: SET }]],
     result: { dryRun: false, results: [{ key: NAME_ANSWER.key, status: "applied" }] },
+  },
+  {
+    tool: "set_cards",
+    args: { setId: SET, rowId: ROW, name: "Gwynn", flag: "RC", limit: 10, cursor: "c1" },
+    fn: "cardEdits:list",
+    expectArgs: { setId: SET, rowId: ROW, name: "Gwynn", flag: "RC", limit: 10, cursor: "c1" },
+    result: { ok: true, complete: true, continueCursor: null, scanned: 1, cards: [{ cardId: CARD, rowId: ROW, number: "1" }] },
+  },
+  {
+    tool: "card_edit_preview",
+    args: CARD_EDIT,
+    fn: "cardEdits:edit",
+    expectArgs: { ...CARD_EDIT, dryRun: true },
+    result: editResult(true),
+  },
+  {
+    tool: "card_edit",
+    args: CARD_EDIT,
+    fn: "cardEdits:edit",
+    expectArgs: { ...CARD_EDIT, dryRun: false },
+    after: [["setUp:kick", { setId: SET }]],
+    result: editResult(false),
+  },
+  {
+    tool: "set_update_cards",
+    args: { setId: SET, rowIds: [ROW], apply: true },
+    fn: "cardFeaturesResolve:updateCards",
+    expectArgs: { setId: SET, rowIds: [ROW], apply: true },
+    after: [["setUp:kick", { setId: SET }]],
+    result: updateResult(true),
   },
   {
     tool: "player_search",
@@ -1116,6 +1178,7 @@ function worklistResult(questions: Array<{ key: string; kind: string }>, over: R
       fix: questions.length,
       check: 0,
       awaitingTeamLookup: 0,
+      namesAwaitingLookup: 0,
       questions: questions.length,
       questionsMore: 0,
     },
@@ -1146,7 +1209,7 @@ describe("every set-building tool runs its public Convex function under the call
     const deps = fakeDeps(async () => worklistResult([]));
     await callTool("set_questions", { setId: SET, budgetMs: 1, role: "admin" } as never, deps);
     // Unknown properties are dropped by the schema; the budget is ours.
-    expect(deps.ran[0][1]).toEqual({ setId: SET, budgetMs: 20_000 });
+    expect(deps.ran[0][1]).toEqual({ setId: SET, budgetMs: 20_000, questionsMax: 100 });
   });
 
   test("player_search sends allNamesakes only with a sport", async () => {
@@ -1460,43 +1523,49 @@ describe("the Set Up tools (NEO-940)", () => {
   });
 });
 
-describe("set_questions: limit is presentation only", () => {
+describe("set_questions: the server cuts the page (NEO-1086)", () => {
   const many = Array.from({ length: 120 }, (_, i) => ({ key: `q${i}`, kind: "playerName" }));
 
-  test("lists 100 by default, in the server's order, and says it left some off and where to resume", async () => {
+  test("every question and the server's cursor come back as sent: nothing is cut here", async () => {
     stubClerk();
-    const deps = fakeDeps(async () =>
-      worklistResult(many, { complete: true, continueCursor: null }),
-    );
-    const { json } = await callTool("set_questions", { setId: SET, cursor: "c1" }, deps);
-    const out = json?.result.structuredContent;
-    expect(out.questions.map((q: { key: string }) => q.key)).toEqual(many.slice(0, 100).map((q) => q.key));
-    expect(out.questionsOmitted).toBe(20);
-    // Counts are the server's, untouched.
-    expect(out.counts.questions).toBe(120);
-    // The omitted questions must come back: ask again from this call's own place.
-    expect(out.complete).toBe(false);
-    expect(out.continueCursor).toBe("c1");
-  });
-
-  test("a limit past the questions changes nothing the server said", async () => {
-    stubClerk();
-    const server = worklistResult(many.slice(0, 3), { continueCursor: "leafX", complete: false });
+    const server = worklistResult(many, { complete: false, continueCursor: "leafX" });
     const deps = fakeDeps(async () => server);
-    const { json } = await callTool("set_questions", { setId: SET, limit: 500 }, deps);
-    expect(json?.result.structuredContent).toEqual({ ...server, questionsOmitted: 0 });
+    const { json } = await callTool("set_questions", { setId: SET, cursor: "c1", limit: 5 }, deps);
+    expect(json?.result.structuredContent).toEqual(server);
+    expect(deps.ran[0][1]).toEqual({ setId: SET, cursor: "c1", budgetMs: 20_000, questionsMax: 5 });
   });
 
-  test("limit 0 is the counts only: no questions, the server's counts and cursor", async () => {
+  test("limit 0 asks the server for the counts only", async () => {
     stubClerk();
-    const deps = fakeDeps(async () => worklistResult(many, { complete: false, continueCursor: "leafX" }));
-    const { json } = await callTool("set_questions", { setId: SET, limit: 0 }, deps);
-    const out = json?.result.structuredContent;
-    expect(out.questions).toEqual([]);
-    expect(out.questionsOmitted).toBe(120);
-    expect(out.counts.questions).toBe(120);
-    expect(out.continueCursor).toBe("leafX");
-    expect(out.complete).toBe(false);
+    const deps = fakeDeps(async () => worklistResult([]));
+    await callTool("set_questions", { setId: SET, limit: 0 }, deps);
+    expect(deps.ran[0][1]).toEqual({ setId: SET, budgetMs: 20_000, countsOnly: true });
+  });
+
+  test("mustFix, rowId, rows and includeWaiting are the server's mustFix, leafIds, withLeaves and includeWaiting", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => worklistResult([]));
+    await callTool("set_questions", { setId: SET, mustFix: true, rowId: ROW, rows: false, includeWaiting: true }, deps);
+    await callTool("set_questions", { setId: SET, mustFix: false, rows: true, includeWaiting: false }, deps);
+    expect(deps.ran.map(([, args]) => args)).toEqual([
+      {
+        setId: SET,
+        budgetMs: 20_000,
+        questionsMax: 100,
+        mustFix: true,
+        leafIds: [ROW],
+        withLeaves: false,
+        includeWaiting: true,
+      },
+      { setId: SET, budgetMs: 20_000, questionsMax: 100 },
+    ]);
+  });
+
+  test("the description says what a page covers and that a page with nothing can go on", () => {
+    const description = MCP_TOOLS.find((t) => t.name === "set_questions")!.description;
+    expect(description).toContain("cover only the checklists on that page");
+    expect(description).toContain("merge rows by `leafId` and questions by `key`");
+    expect(description).toContain("A page may list no question and still not be the last.");
   });
 
   test("a limit over 500 or below 0 is refused before any call", async () => {
@@ -1507,6 +1576,51 @@ describe("set_questions: limit is presentation only", () => {
       expect(json?.result?.isError ?? json?.error).toBeTruthy();
     }
     expect(deps.ran).toEqual([]);
+  });
+});
+
+describe("correcting built cards (NEO-1002, NEO-1020, NEO-1016)", () => {
+  test("card_edit_preview is always a dry run and card_edit never one, whatever the caller sends", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (_name, args) => editResult(args.dryRun as boolean));
+    await callTool("card_edit_preview", { ...CARD_EDIT, dryRun: false } as never, deps);
+    expect(deps.ran).toEqual([["cardEdits:edit", { ...CARD_EDIT, dryRun: true }]]);
+    expect(deps.mutation).not.toHaveBeenCalled();
+    deps.ran.length = 0;
+    await callTool("card_edit", { ...CARD_EDIT, dryRun: true } as never, deps);
+    expect(deps.ran[0]).toEqual(["cardEdits:edit", { ...CARD_EDIT, dryRun: false }]);
+  });
+
+  test("a swap and its cursor go through as sent; an edit that applied nothing wakes no build", async () => {
+    stubClerk();
+    const swap = { kind: "team", playerId: PLAYER, fromTeamId: "k1teama", toTeamId: "k1teamb", rowId: ROW };
+    const cursor = JSON.stringify({ c: "x".repeat(600), k: "a.b.c" });
+    const deps = fakeDeps(async () => editResult(false, 0));
+    await callTool("card_edit", { setId: SET, swap, replaceTypedTitles: true, cursor }, deps);
+    expect(deps.ran).toEqual([
+      ["cardEdits:edit", { setId: SET, swap, replaceTypedTitles: true, cursor, dryRun: false }],
+    ]);
+  });
+
+  test("set_update_cards previews unless apply is true, and a preview wakes no build", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => updateResult(false));
+    await callTool("set_update_cards", { setId: SET, rowIds: [ROW] }, deps);
+    expect(deps.ran).toEqual([["cardFeaturesResolve:updateCards", { setId: SET, rowIds: [ROW], apply: false }]]);
+  });
+
+  test("the inputs are cardEdits' own shapes, and the caps are the server's", () => {
+    const edit = cardEditInput.edits.unwrap().element;
+    expect(Object.keys(edit.shape).sort()).toEqual(Object.keys(cardEditValidator.fields).sort());
+    expect(Object.keys(edit.shape.set.shape).sort()).toEqual(Object.keys(cardEditSetValidator.fields).sort());
+    const swaps = cardEditInput.swap.unwrap().options.map((o) => Object.keys(o.shape).sort());
+    expect(swaps).toEqual(cardSwapValidator.members.map((m) => Object.keys(m.fields).sort()));
+    const rowIds = MCP_TOOLS.find((t) => t.name === "set_update_cards")!.inputSchema.rowIds as z.ZodTypeAny;
+    expect(rowIds.safeParse(Array.from({ length: UPDATE_CARDS_MAX_ROWS }, () => ROW)).success).toBe(true);
+    expect(rowIds.safeParse(Array.from({ length: UPDATE_CARDS_MAX_ROWS + 1 }, () => ROW)).success).toBe(false);
+    const name = MCP_TOOLS.find((t) => t.name === "set_cards")!.inputSchema.name as z.ZodTypeAny;
+    expect(name.safeParse("x".repeat(SEARCH_TEXT_MAX)).success).toBe(true);
+    expect(name.safeParse("x".repeat(SEARCH_TEXT_MAX + 1)).success).toBe(false);
   });
 });
 
@@ -1538,6 +1652,10 @@ describe("scope refusal per tool", () => {
     expect(preview.res.status).toBe(200);
     const real = await callTool("set_answer", { setId: SET, answers: [NAME_ANSWER] });
     expect(real.res.status).toBe(403);
+    const deps = fakeDeps(async () => editResult(true));
+    expect((await callTool("card_edit_preview", CARD_EDIT, deps)).res.status).toBe(200);
+    expect((await callTool("card_edit", CARD_EDIT, deps)).res.status).toBe(403);
+    expect(deps.ran).toEqual([["cardEdits:edit", { ...CARD_EDIT, dryRun: true }]]);
   });
 });
 
@@ -2117,6 +2235,7 @@ describe("tool inputs are capped", () => {
     ["set_answer", { setId: SET, answers: Array.from({ length: 26 }, () => NAME_ANSWER) }],
     ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, cardIds: Array.from({ length: 201 }, () => CARD) }] }],
     ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, printed: "x".repeat(301) }] }],
+    ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, key: "x".repeat(301) }] }],
     ["set_answer", { setId: SET, answers: [{ kind: "notAKind", key: "k", cardIds: [CARD] }] }],
     ["sets_to_build", { cursor: "x".repeat(201) }],
     ["set_search", { query: "x".repeat(201) }],
@@ -2124,6 +2243,15 @@ describe("tool inputs are capped", () => {
     ["set_variant_type_add", { setId: SET, type: "promo" }],
     ["set_build", { setId: SET, linkRemaining: "yes" }],
     ["set_setup", { setId: SET, compact: "yes" }],
+    ["set_cards", { setId: SET, limit: 201 }],
+    ["set_cards", { setId: SET, flag: "AUTO" }],
+    ["card_edit", { setId: SET, edits: [] }],
+    ["card_edit", { setId: SET, edits: Array.from({ length: 51 }, () => CARD_EDIT.edits[0]) }],
+    ["card_edit", { setId: SET, edits: [{ cardIds: Array.from({ length: 201 }, () => CARD), set: { relic: true } }] }],
+    ["card_edit", { setId: SET, swap: { kind: "name", fromPlayerId: PLAYER, toPlayerId: PLAYER } }],
+    ["card_edit_preview", { setId: SET, edits: [{ cardIds: [CARD], set: { autograph: "Cut" } }] }],
+    ["card_edit_preview", { ...CARD_EDIT, cursor: "x".repeat(4097) }],
+    ["set_update_cards", { setId: SET, rowIds: [] }],
   ])("%s refuses an oversize or malformed input before any call", async (tool, args) => {
     stubClerk();
     const deps = fakeDeps();
