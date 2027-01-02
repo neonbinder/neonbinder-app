@@ -17,6 +17,8 @@ import {
   titleDescription,
   titleWithPieceBack,
   type ListingCardInputs,
+  autographWordCount,
+  preNeo1099Inputs,
 } from "./generateListing";
 import { LISTING_TITLE_MAX } from "./listingLimits";
 import { carriedTitleRest, assessParallelCopyTitle } from "./carriedTitle";
@@ -250,9 +252,9 @@ describe("a variation's name that says the word means AUTO is never given", () =
     }
   });
 
-  test("a card with no autograph word anywhere is cut to Tidy Up at step 27 as on main", () => {
+  test("a card with no autograph word anywhere is cut to Tidy Up at step 26 (AUTO)", () => {
     const a = assessListingTitle(padded(CARD, 60));
-    expect(a.tidyUpSteps).toEqual([20, 24, 27]);
+    expect(a.tidyUpSteps).toEqual([18, 23, 26]);
     expect(a.dropped).toContain("AUTO");
     expect(a.title).toBe(assessListingTitle(preNeo864Inputs(padded(CARD, 60))).title);
   });
@@ -524,40 +526,40 @@ describe("every combination keeps to one autograph word, and a signed card still
   const boxes = [undefined, "2026 Topps Chrome Gold", "2026 Topps Chrome Autographs Gold AU Refractor"];
   const lengths = [undefined, 84, 100];
 
-  test("no title carries two, and a card whose names say none still gets AUTO under 80", () => {
+  // One test a set: all of them in one ran close to the time limit.
+  test.each(sets)("%s: no title carries two, and a card whose names say none still gets AUTO under 80", (setName) => {
     let checked = 0;
-    for (const setName of sets)
-      for (const titleLevels of levels)
-        for (const cardVariation of variations)
-          for (const subjectName of subjects)
-            for (const setShortName of boxes)
-              for (const length of lengths) {
-                const raw: ListingCardInputs = {
-                  ...CARD,
-                  setName,
-                  ...(titleLevels ? { titleLevels } : {}),
-                  ...(cardVariation ? { cardVariation } : {}),
-                  ...(subjectName ? { subjectName } : {}),
-                  ...(setShortName ? { setShortName } : {}),
-                };
-                const inputs = length ? atFullLength(raw, length) : raw;
-                const a = assessListingTitle(inputs);
-                const label = JSON.stringify({ setName, titleLevels, cardVariation, subjectName, setShortName, length });
-                const nameSays = autographWords(subjectName ?? "").length > 0;
-                const namesSay = autographWords(
-                  a.shortNameUsed ? titleBoxText(setShortName ?? "") : titleDescriptionOf(inputs),
-                ).length > 0;
-                const found = autographWords(a.title, ["Juan Brito"]);
-                // At most one, ever: the set, the names, the card's name, the type names and the variation.
-                expect(found.length, `${label} -> ${a.title}`).toBeLessThanOrEqual(1);
-                if (!length && !nameSays && !namesSay && !setShortName && a.title.length <= LISTING_TITLE_MAX) {
-                  // A type name yields: it never stops AUTO. Only the variation's name does.
-                  const varSays = !!cardVariation && autographWords(cardVariation).length > 0;
-                  if (!varSays) expect(found, `${label} -> ${a.title}`).toContain("auto");
-                }
-                checked += 1;
+    for (const titleLevels of levels)
+      for (const cardVariation of variations)
+        for (const subjectName of subjects)
+          for (const setShortName of boxes)
+            for (const length of lengths) {
+              const raw: ListingCardInputs = {
+                ...CARD,
+                setName,
+                ...(titleLevels ? { titleLevels } : {}),
+                ...(cardVariation ? { cardVariation } : {}),
+                ...(subjectName ? { subjectName } : {}),
+                ...(setShortName ? { setShortName } : {}),
+              };
+              const inputs = length ? atFullLength(raw, length) : raw;
+              const a = assessListingTitle(inputs);
+              const label = JSON.stringify({ setName, titleLevels, cardVariation, subjectName, setShortName, length });
+              const nameSays = autographWords(subjectName ?? "").length > 0;
+              const namesSay = autographWords(
+                a.shortNameUsed ? titleBoxText(setShortName ?? "") : titleDescriptionOf(inputs),
+              ).length > 0;
+              const found = autographWords(a.title, ["Juan Brito"]);
+              // At most one, ever: the set, the names, the card's name, the type names and the variation.
+              expect(found.length, `${label} -> ${a.title}`).toBeLessThanOrEqual(1);
+              if (!length && !nameSays && !namesSay && !setShortName && a.title.length <= LISTING_TITLE_MAX) {
+                // A type name yields: it never stops AUTO. Only the variation's name does.
+                const varSays = !!cardVariation && autographWords(cardVariation).length > 0;
+                if (!varSays) expect(found, `${label} -> ${a.title}`).toContain("auto");
               }
-    expect(checked).toBe(sets.length * levels.length * variations.length * subjects.length * boxes.length * lengths.length);
+              checked += 1;
+            }
+    expect(checked).toBe(levels.length * variations.length * subjects.length * boxes.length * lengths.length);
   });
 });
 
@@ -689,5 +691,66 @@ describe("old text and hand edits read as main reads them", () => {
       newShortName: box,
     });
     expect(out).toEqual({ kind: "swapped", title: "Signed 2024 Heritage Autos Black Vladimir Guerrero Jr." });
+  });
+});
+
+/**
+ * NEO-1099 (ruling 3b). Jason: "I'm fine with "Historic Autographs" couting as
+ * AUTO for cards that also have Signature in them" and "we shouldn't lose the
+ * Autographs from the insert name".
+ */
+describe("a maker's name is never the title's autograph word", () => {
+  const aaron: ListingCardInputs = {
+    year: "2026",
+    manufacturer: "Historic Autographs",
+    setName: "Historic Autographs 1963",
+    titleLevels: [{ name: "Cut Autographs", typeName: "Inserts" }],
+    playerNames: ["Hank Aaron"],
+    cardNumber: "NNO",
+    printRun: 3,
+    isAutograph: true,
+    sport: "Non Sport",
+  };
+  const inserted = (name: string): ListingCardInputs => ({
+    ...aaron,
+    titleLevels: [{ name, typeName: "Inserts" }],
+  });
+
+  test("the insert keeps its own Autographs", () => {
+    expect(title(aaron)).toBe(
+      "2026 Historic Autographs 1963 Cut Autographs Insert Hank Aaron /3 Non Sport",
+    );
+    expect(title(preNeo1099Inputs(aaron))).toBe(
+      "2026 Historic Autographs 1963 Cut Insert Hank Aaron /3 Non Sport",
+    );
+  });
+
+  test("a signed card whose words say neither gets AUTO", () => {
+    expect(title(inserted("Legends"))).toBe(
+      "2026 Historic Autographs 1963 Legends Insert Hank Aaron AUTO /3 Non Sport",
+    );
+    expect(leftOutOfTitle(inserted("Legends"), "2026 Historic Autographs 1963 Legends Hank Aaron /3")).toEqual([
+      "AUTO",
+    ]);
+    expect(
+      titleWithPieceBack(inserted("Legends"), "2026 Historic Autographs 1963 Legends Hank Aaron /3", "AUTO"),
+    ).toContain("AUTO");
+  });
+
+  test("beside Signature the maker counts as the AUTO, and none is added or left out", () => {
+    const signed = inserted("Cut Signatures");
+    const a = assessListingTitle(signed);
+    expect(a.title).toBe("2026 Historic Autographs 1963 Cut Signatures Insert Hank Aaron /3 Non Sport");
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+    expect(leftOutOfTitle(signed, a.title)).toEqual([]);
+  });
+
+  test("the box text and the word count pass over the maker's name", () => {
+    const box = "Historic Autographs Cut Autographs AUTO";
+    expect(titleBoxText(box, aaron)).toBe("Historic Autographs Cut Autographs");
+    expect(titleBoxText(box, preNeo1099Inputs(aaron))).toBe("Historic Autographs Cut");
+    expect(autographWordCount(aaron, "Historic Autographs Cut Autographs")).toBe(1);
+    expect(autographWordCount(aaron, "Historic Autographs Cuts")).toBe(0);
   });
 });

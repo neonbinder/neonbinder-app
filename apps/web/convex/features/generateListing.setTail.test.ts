@@ -208,8 +208,12 @@ describe("the title says the set's last words once", () => {
     expect(
       title({ ...CARD, titleLevels: [{ name: "Chrome Update Autographs Insert", typeName: "Inserts" }] }),
     ).toBe("2026 Topps Chrome Update Autographs Insert Juan Brito #AC-JB Baseball");
-    expect(title({ ...CARD, titleLevels: [{ name: "Chrome Update", typeName: "Inserts" }] })).toBe(
-      "2026 Topps Chrome Update Insert Juan Brito #AC-JB Baseball",
+    // NEO-1099 (ruling 12): a level that is wholly the set's words is printed
+    // when it fits, and takes the type name's place when both do not.
+    const whole = { ...CARD, titleLevels: [{ name: "Chrome Update", typeName: "Inserts" }] };
+    expect(title(whole)).toBe("2026 Topps Chrome Update Chrome Update Insert Juan Brito #AC-JB Baseball");
+    expect(title({ ...whole, playerNames: ["Juan Brito Hernandez"] })).toBe(
+      "2026 Topps Chrome Update Chrome Update Juan Brito Hernandez #AC-JB Baseball",
     );
   });
 });

@@ -35,6 +35,7 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { teamDefaultOf } from "./lib/selectorTeams";
+import { effectiveSplitSeason } from "./lib/selectorLeagues";
 import { teamFullName } from "../lib/teams/team-name";
 import {
   listingTeamSplitValidator,
@@ -260,6 +261,10 @@ export const titleSetFacts = internalQuery({
       ...(manufacturerBrandUnknown !== undefined ? { manufacturerBrandUnknown } : {}),
       ...(inheritedFeatures ? { inheritedFeatures } : {}),
       ...titleChainFacts(titleChain),
+      // NEO-1099 — off the leaf's effective leagues, as the prelude reads it.
+      ...((await effectiveSplitSeason(ctx, args.selectorOptionId, titleChain))
+        ? { splitSeason: true }
+        : {}),
       setTeamNames,
       ...(setTeamSplits.length > 0 ? { teamSplits: setTeamSplits } : {}),
       ...(teamForms.length > 0 ? { teamForms } : {}),

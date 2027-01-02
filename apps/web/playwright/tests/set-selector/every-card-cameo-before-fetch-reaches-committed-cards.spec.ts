@@ -22,16 +22,14 @@
 // - TP-4's and TP-3's drawers: their own player (Gunnar Henderson, Hank
 //   Aaron), Griffey under "Also on this card", "Cameo: Ken Griffey Jr." in the
 //   description, and the exact card title (NEO-535: a title names a cameo after
-//   the card's players; NEO-711: a name's "Jr" goes only at step 14 and a
-//   cameo only at step 18, the first Tidy Up step, after the labels, the
-//   sport and part of the team; NEO-713: the small trims are picked per title,
-//   fewest characters first, and a cut label comes back when trims make room).
-//   Both titles keep "Ken Griffey Jr." whole, joined by " & ", because no
-//   trims can bring a cut piece back: TP-3's (85 in full) fits once step 7
-//   takes its "Insert" label (78); TP-4's (94) needs step 7 and step 9, the
-//   sport, too (78). Nothing is left out of either. (TP-1, Shohei Ohtani, is
-//   not used: its "Insert" comes back at the cost of the "#", a period and the
-//   " & ", so its title would not show the join.)
+//   the card's players; NEO-711, renumbered by NEO-1099: a name's "Jr" goes
+//   only at step 13 and a cameo only at step 15, the first Tidy Up step, after
+//   the labels, the sport and part of the team; NEO-713: the small trims are
+//   picked per title, fewest characters first; NEO-1099: nothing is trimmed to
+//   keep "Insert"). Both titles keep "Ken Griffey Jr." whole, joined by " & ":
+//   TP-3's (85 in full) fits once step 7 takes its "Insert" label (78); TP-4's
+//   (94) needs step 7 and step 9, the sport, too (78), and no trims make room
+//   for the sport again. Nothing is left out of either.
 //   Back steps the drill out of Profiles.
 // - The collector holds TP-4 in Main. A new smart binder "Player = Griffey,
 //   and Set = 2026 Topps" with "Include cameos" on: Find cards offers TP-4
@@ -85,19 +83,20 @@ const CAMEO = "Ken Griffey Jr.";
 /**
  * Two cards and their own players, checked in the set builder. NEO-645 (Jason, 2026-11-23): a
  * card's own name is in its title whenever it adds something, but each Profiles card is named for
- * its player, so its name says nothing the title does not. NEO-711's cut order: a name's "Jr" goes
- * only at step 14 and the cameo at step 18 (the first Tidy Up step), after the "Insert" label
- * (step 7) and the sport (step 9). NEO-713: the small trims ("#", periods, " & " to ", " or " ",
- * plurals) are picked per title, the fewest characters that reach 80, and the final refill puts a
- * cut piece back whenever such trims fit it. Both cards below lose a piece no trims can return, so
- * their titles keep every "#", period and " & ". Computed offline with `assessListingTitle` (agent
+ * its player, so its name says nothing the title does not. The cut order (NEO-711, as NEO-1099
+ * numbers it): a name's "Jr" goes only at step 13 and the cameo at step 15 (the first Tidy Up
+ * step), after the "Insert" label (step 7) and the sport (step 9). NEO-713: the small trims ("#",
+ * periods, " & " to ", " or " ", plurals) are picked per title, the fewest characters that reach
+ * 80, and the final refill puts a cut piece back whenever such trims fit it, except "Insert", which
+ * nothing is trimmed for (NEO-1099). Neither card below can take its cut piece back, so their
+ * titles keep every "#", period and " & ". Computed offline with `assessListingTitle` (agent
  * memory: compute titles with tsx first); no minted name is in either title.
  */
 const OWN_CARDS = [
-  // 94 in full; step 7 cuts "Insert" (87) and step 9 the sport: 78. Putting either back (87, 85)
-  // needs more than every trim saves (4), so neither returns. Nothing is left out.
+  // 94 in full; step 7 cuts "Insert" (87) and step 9 the sport: 78. The sport back (87) needs more
+  // than every trim saves (4), and "Insert" back (85) does not fit untrimmed. Nothing is left out.
   { number: "TP-4", player: "Gunnar Henderson", title: "2026 Topps Profiles Gunnar Henderson & Ken Griffey Jr. #TP-4 Baltimore Orioles" },
-  // 85 in full; the trims reach only 81, so step 7 cuts "Insert": 78, and it cannot come back.
+  // 85 in full; step 7 cuts "Insert": 78, and it does not fit back.
   { number: "TP-3", player: "Hank Aaron", title: "2026 Topps Profiles Hank Aaron & Ken Griffey Jr. #TP-3 Atlanta Braves Baseball" },
 ] as const;
 const CARDS = 25;

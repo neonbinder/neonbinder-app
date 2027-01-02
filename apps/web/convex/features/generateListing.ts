@@ -19,7 +19,11 @@
  * NEO-714: "PR <N>" is a print run that is NOT serial numbered
  * (`unnumberedPrintRun`; Jason, 2026-12-01: '"PR #####" is the right format').
  * It sits where /N sits, right after it when a card has both, is cut at
- * step 12 and is listed as left out when cut. It is never /N.
+ * step 11 and is listed as left out when cut. It is never /N.
+ *
+ * NEO-1075: a card with no number (blank, or "NNO") has no "#<num>" at all
+ * (Jason: "NNO is never a valuable thing in a title"). It is not cut and not
+ * left out: the other pieces have the room. The description is unchanged.
  *
  * NEO-693: the traits come from the card's chips (`lib/cardAttributes`), and
  * a variation says "Variation: <name>" (or "Variation"), never "Base".
@@ -48,13 +52,13 @@
  *    2026-12-01: "What if for the trims we count how many of each type we
  *    have and then apply the minimal number of them to get to what we
  *    need."). When no combination reaches 80, none is applied. Nothing is
- *    tried after the last cut (step 27).
+ *    tried after the last cut (step 26).
  * 3. Otherwise make the next cut.
  * 4. Refill: put cut tokens back, most valuable first, wherever they still
  *    fit, skipping any that do not. A team that lost part of its name comes
  *    back as that short form first, whole only if that fits too (NEO-606). A
- *    REPEAT (steps 4-6) comes back only when no real token (steps 12-13,
- *    steps 15+) is still out. (NEO-852: a team whose row carries a list of
+ *    REPEAT (steps 5-6) comes back only when no real cut (steps 11-12,
+ *    14 on) is still out. (NEO-852: a team whose row carries a list of
  *    title short names comes back as the first of [its whole name, then the
  *    list in the operator's own order] that fits, so the operator's order
  *    decides, never the length.) The number may come back without its "#"
@@ -71,7 +75,7 @@
  * Never cut: year, maker, set words, insert name, parallel name, players'
  * surnames, `/N`. A trim (the "#" included) is never reported as left out,
  * and never sends a card to Tidy Up by itself; nor is a generational suffix
- * dropped at step 14 ever reported as left out.
+ * dropped at step 13 ever reported as left out.
  */
 
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./listingLimits";
@@ -88,6 +92,7 @@ import {
   type AttributeTagEntry,
 } from "../lib/attributeTags";
 import { variantTypeKindFromTitle } from "../variantRole";
+import { isNoNumber, saysNoNumber } from "../../lib/cards/card-number";
 import type { DescribedFeatureFacts } from "./deriveCardFeatures";
 import { singularTypeName, singularWord } from "../listingShortName";
 
@@ -111,22 +116,27 @@ import {
 /**
  * NEO-606 — a team row's Location / Name, as `ListingCardInputs.teamSplits`
  * carries it. NEO-711 — `college`: the team's league is a college league
- * (`leagues.level === "college"`, read by the caller). At step 13 a college
+ * (`leagues.level === "college"`, read by the caller). At step 12 a college
  * team keeps its location (the school) and drops its name (the mascot).
  *
  * NEO-852 — `titleShortNames`: the names the operator chose for the team in
  * titles, in the operator's order ("Rakuten Eagles", "Eagles"). A non-empty
- * list REPLACES the automatic short form at step 13: the full name is always
+ * list REPLACES the automatic short form at step 12: the full name is always
  * tried first and each listed name after it, in the order given, the first
  * that fits kept (the title never reorders them by length). A team with a list
  * and no Location carries `location: ""`; that split gives the title nothing
  * but the list (`teamTitleShortNames`). An absent or empty list changes
  * nothing.
+ *
+ * NEO-1099 (NEO-1039) — `highSchool`: the team's league is a high school
+ * league (`leagues.level === "highSchool"`). Shortened like a college team:
+ * the school stays, the mascot goes.
  */
 export type ListingTeamSplit = {
   location: string;
   name: string;
   college?: boolean;
+  highSchool?: boolean;
   titleShortNames?: string[];
 };
 
@@ -157,10 +167,9 @@ export type ListingCardInputs = {
    * NEO-528 + NEO-535 — the NB names of the people also pictured on the card
    * (its cameos), in stored order. The title names them
    * after the card's own players while there is room. NEO-711: they go at
-   * step 18, after the sport, the Rookie steps, the print run, part of the
-   * team, the names' generational suffixes, Case Hit, SP and RC, as the first
-   * step below the Tidy Up line
-   * (Jason, 2026-12-01: "Cameo goes into Tidy Up now"). The description
+   * step 15, after the sport, the second "Rookie", the print run, part of the
+   * team, the names' generational suffixes and Case Hit, as the first Tidy Up
+   * step (Jason, 2026-12-01: "Cameo goes into Tidy Up now"). The description
    * states them on a line of their own.
    */
   cameoNames?: string[];
@@ -173,7 +182,7 @@ export type ListingCardInputs = {
    * A team the name already says is not added, and neither is a tag (RC, AUTO
    * ...) it already says. A name made only of people (`isPeopleOnlyCardName`)
    * is shown as its own parts, each a person the cut steps treat as one: step
-   * 14 takes a part's Jr./Sr., step 24 its first name, and the " & " joins
+   * 13 takes a part's Jr./Sr., step 23 its first name, and the " & " joins
    * between parts trim. Any other name is never cut, like a surname. The
    * variant's word, Base included, stays whenever it fits and is the first
    * word the cut drops (Jason, 2026-11-23). A card with no name is titled by
@@ -190,6 +199,13 @@ export type ListingCardInputs = {
   printedPlayerNames?: string[];
   /** Mirrors the year node's value verbatim — same field `features.season` holds. */
   year?: string;
+  /**
+   * NEO-1099 (NEO-1080) — the set's season runs across two years: the
+   * builder's title prints the year "2026" as "2026-27", and the "-27" is cut
+   * at step 3. `year` itself is unchanged, and a saved "Set name in titles" is
+   * used as typed.
+   */
+  splitSeason?: boolean;
   manufacturer?: string;
   /**
    * NEO-272 — `selectorOptions.metadata.isBrandUnknown` on the ancestor
@@ -328,6 +344,31 @@ export type ListingCardInputs = {
    */
   preNeo864?: true;
   /**
+   * NEO-1075 (existing text is never rewritten): build the title as it was
+   * built before a card with no number stopped saying "#NNO". Set only by
+   * `preNeo1075Inputs`, to recognise a title written then as still the
+   * builder's own.
+   */
+  preNeo1075?: true;
+  /**
+   * NEO-1099 (existing text is never rewritten): the title with its "NNO" words
+   * taken out and nothing else changed, as the NEO-1075 repair writes an older
+   * title. Set only by `earlierBuildInputs`.
+   */
+  nnoWordsRemoved?: true;
+  /**
+   * NEO-1099 (existing text is never rewritten): build the title as it was
+   * built before NEO-1099's cut order and title rules: the frozen cut table
+   * (`CUT_TABLE_BEFORE_NEO1099`), initials trimmed one period at a time, "PR N"
+   * printed beside an equal /N, "Variation:" ahead of a name that already says
+   * it, a maker's name counting as the autograph word, the year and the
+   * maker's words stripped from anywhere in a level's name, the words the set
+   * already says never put back, and a card name spelled as typed. Set by
+   * `preNeo1099Inputs` (and so by `preNeo864Inputs`), to recognise a title
+   * written then as still the builder's own.
+   */
+  preNeo1099?: true;
+  /**
    * NEO-773 — the physical and event facts that are filled in and not at their
    * default (`describedFeatureFacts`): each gets a line in the description.
    * Absent when none qualifies. Not in the title. `preNeo773Inputs` drops it,
@@ -345,7 +386,7 @@ export type ListingCardInputs = {
    * NEO-714 — `cardChecklist.unnumberedPrintRun`: a known print run that is
    * NOT serial numbered (BSC's "Shohei Ohtani PR25812"). Never `/N`: the title
    * says "PR 25812" where `/N` sits (right after it when a card has both), and
-   * the description says it is not serial numbered. Cut at step 12.
+   * the description says it is not serial numbered. Cut at step 11.
    */
   unnumberedPrintRun?: number;
   /**
@@ -373,9 +414,9 @@ export type ListingCardInputs = {
    * `teamNames` is matched to its split by its whole name (`location + " " +
    * name`), so a split can ride in any order and a team with no split — a
    * typed name that has no row yet, a row with no location — simply has none.
-   * The title gives part of a team up before the team itself (step 13: the
+   * The title gives part of a team up before the team itself (step 12: the
    * location, or a college team's mascot); a team without a split can only
-   * be dropped whole (step 19).
+   * be dropped whole (step 16).
    */
   teamSplits?: ListingTeamSplit[];
   /**
@@ -398,7 +439,7 @@ export type ListingTitleAssessment = {
   /** `title.length <= LISTING_TITLE_MAX`: the title can be listed as it is. */
   fits: boolean;
   /**
-   * The title lost at least one player's first name (step 24) that the
+   * The title lost at least one player's first name (step 23) that the
    * refill could not put back.
    */
   firstNameLost: boolean;
@@ -406,7 +447,7 @@ export type ListingTitleAssessment = {
    * What the title leaves out that an operator should see ("Left out to
    * fit"): `leftOutOfTitle(inputs, title, { codes: false })`. Repeats, labels,
    * the sport and the second "Rookie" are never listed, nor a "#" dropped on
-   * its own, nor a trim, nor a generational suffix (step 14). NEO-693: the other chips cut at step 1 are not in this list (it
+   * its own, nor a trim, nor a generational suffix (step 13). NEO-693: the other chips cut at step 1 are not in this list (it
    * drives the box text and the cut-short flag, which they never do); the line
    * an operator reads lists them (`leftOutOfTitle` without `codes: false`).
    */
@@ -417,9 +458,9 @@ export type ListingTitleAssessment = {
    */
   shortNameUsed?: true;
   /**
-   * NEO-609 — a Tidy Up cut (steps 18-27: a cameo, a whole team, the card
-   * number, a variation's name, RELIC, a first name or AUTO) is still out after
-   * the refill. A trim (the "#" included) is never one. True for a title
+   * NEO-609 — a Tidy Up cut (steps 15, 16, 18 and 21-26: a cameo, a whole
+   * team, the card number, a variation's name, RELIC, a first name or AUTO)
+   * is still out after the refill. A trim (the "#" included) is never one. True for a title
    * built from the box too when the box version cut one. What a parallel
    * copy's "does the builder's title work" test reads
    * (`features/carriedTitle`). NEO-711 — a step the caller made quiet
@@ -427,10 +468,10 @@ export type ListingTitleAssessment = {
    */
   tidyUp: boolean;
   /**
-   * NEO-711 — every Tidy Up step (18-27) whose cut is still out after the
-   * refill, sorted, each once, whether or not the caller made it quiet. Step
-   * 18 is a cameo, 19 a whole team (`TIDY_UP_STEP_TEAM`), 20 the card number
-   * (`TIDY_UP_STEP_NUMBER`).
+   * NEO-711 — every Tidy Up step (15, 16, 18 and 21-26) whose cut is still out
+   * after the refill, sorted, each once, whether or not the caller made it
+   * quiet. Step 15 is a cameo, 16 a whole team (`TIDY_UP_STEP_TEAM`), 18 the
+   * card number (`TIDY_UP_STEP_NUMBER`).
    */
   tidyUpSteps: number[];
   /**
@@ -520,7 +561,7 @@ function endsWithTypeName(name: string, typeName: string): boolean {
 
 /**
  * NEO-335 — "Rookie" shortened to "RC" in a level's name ("Rookie Debut" →
- * "RC Debut"). Cut step 11 (NEO-609: every level, not only the insert). Exactly the old builder's replacement: the FIRST
+ * "RC Debut"). Cut step 17 (NEO-609: every level, not only the insert). Exactly the old builder's replacement: the FIRST
  * occurrence, case-sensitive, no word boundary — so "Rookies" reads "RCs" and
  * a lowercase "rookie" is left alone.
  */
@@ -606,13 +647,16 @@ function teamNicknames(splits: ReadonlyArray<ListingTeamSplit> | undefined): Map
 }
 
 /**
- * NEO-711 — each split team's whole name → what step 13 leaves of it: the
- * nickname ("New York Yankees" -> "Yankees"), or, for a college team, its
- * location, the school ("Michigan Wolverines" -> "Michigan"). Same keys and
- * same "no location or no nickname: nothing to cut" rule as `teamNicknames`.
+ * NEO-711 — each split team's whole name → what step 12 leaves of it: the
+ * nickname ("New York Yankees" -> "Yankees"), or, for a college or (NEO-1099)
+ * high school team, its location, the school ("Michigan Wolverines" ->
+ * "Michigan"). Same keys and same "no location or no nickname: nothing to
+ * cut" rule as `teamNicknames`.
  */
 function teamShortForms(splits: ReadonlyArray<ListingTeamSplit> | undefined): Map<string, string> {
-  return teamSplitWords(splits, (split) => (split.college ? split.location : split.name));
+  return teamSplitWords(splits, (split) =>
+    split.college || split.highSchool ? split.location : split.name,
+  );
 }
 
 /**
@@ -641,7 +685,7 @@ function shortestName(names: ReadonlyArray<string>): string {
 
 function teamSplitWords(
   splits: ReadonlyArray<ListingTeamSplit> | undefined,
-  pick: (split: { location: string; name: string; college?: boolean }) => string,
+  pick: (split: ListingTeamSplit) => string,
 ): Map<string, string> {
   const out = new Map<string, string>();
   for (const split of splits ?? []) {
@@ -650,13 +694,13 @@ function teamSplitWords(
     if (!location || !nickname) continue;
     out.set(
       teamFullName({ name: nickname, location }),
-      pick({ location, name: nickname, college: split.college }),
+      pick({ ...split, location, name: nickname }),
     );
   }
   return out;
 }
 
-/** The words that make AUTO, RC and RELIC repeats (steps 4-6, 19, 20). */
+/** The words that make AUTO, RC and RELIC repeats (steps 5-6). */
 const AUTO_WORDS_BEFORE_NEO904: ReadonlySet<string> = new Set([
   "auto",
   "autos",
@@ -676,9 +720,14 @@ function autoWordsOf(inputs: Pick<ListingCardInputs, "preNeo864">): ReadonlySet<
 }
 const ROOKIE_WORDS: ReadonlySet<string> = new Set(["rookie", "rookies", "rc", "rcs"]);
 const RELIC_WORDS: ReadonlySet<string> = new Set(["relic", "relics"]);
+/** NEO-1099 (NEO-1015): a variation name that says one of these needs no label. */
+const VARIATION_WORDS: ReadonlySet<string> = new Set(["variation", "variations"]);
 /** NEO-609 — a title that says "Memorabilia" lets RELIC go at step 22. */
 const MEMORABILIA_WORDS: ReadonlySet<string> = new Set(["memorabilia"]);
-/** NEO-609 — a title that says "Signature(s)" lets AUTO go at step 23. */
+/**
+ * NEO-609: before NEO-1099, a title that says "Signature(s)" lets AUTO go
+ * ahead of the first names.
+ */
 const SIGNATURE_WORDS: ReadonlySet<string> = new Set(["signature", "signatures"]);
 
 function says(text: string, words: ReadonlySet<string>): boolean {
@@ -712,9 +761,64 @@ function titleNameWords(
   return words;
 }
 
-/** NEO-904 — does `text` say an autograph word (AU, AUTO, Autograph ...) that is no person's own word? */
-function saysAutograph(text: string, people: ReadonlySet<string> = new Set()): boolean {
-  return bareWordsOf(text).some((w) => AUTO_WORDS.has(w) && !people.has(w));
+/** What the maker-name checks read of a card. */
+type MakerInputs = Pick<
+  ListingCardInputs,
+  "manufacturer" | "manufacturerBrandUnknown" | "preNeo1099"
+>;
+
+/**
+ * NEO-1099 (ruling 3b) — a maker's name never counts as the title's autograph
+ * word ("Historic Autographs"). The places in `words` that are that name, said
+ * as a run; none when the name carries no autograph word.
+ */
+function makerNameAt(words: readonly string[], inputs: MakerInputs): Set<number> {
+  const out = new Set<number>();
+  if (inputs.preNeo1099 === true) return out;
+  const named = knownMaker(inputs);
+  // Every autograph word holds "au"; this is asked often, so most makers stop here.
+  if (!named || !/au/i.test(named)) return out;
+  const maker = wordsOf(named).map(bareWord);
+  if (!maker.some((w) => AUTO_WORDS.has(w))) return out;
+  const bare = words.map(bareWord);
+  for (let i = 0; i + maker.length <= bare.length; i += 1) {
+    if (maker.every((w, j) => bare[i + j] === w)) maker.forEach((_, j) => out.add(i + j));
+  }
+  return out;
+}
+
+/** `text` without the maker's name, for reading what the rest of it says (`makerNameAt`). */
+function withoutMakerName(text: string, inputs: MakerInputs): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const maker = makerNameAt(words, inputs);
+  return words.filter((_, i) => !maker.has(i)).join(" ");
+}
+
+/**
+ * NEO-904 — does `text` say an autograph word (AU, AUTO, Autograph ...) that is
+ * no person's own word, and (NEO-1099, with `maker`) not the maker's name?
+ */
+function saysAutograph(
+  text: string,
+  people: ReadonlySet<string> = new Set(),
+  maker?: MakerInputs,
+): boolean {
+  const said = maker ? withoutMakerName(text, maker) : text;
+  return bareWordsOf(said).some((w) => AUTO_WORDS.has(w) && !people.has(w));
+}
+
+/**
+ * NEO-1099 (ruling 3b) — the maker's autograph name counts as the title's AUTO
+ * on a card whose own words say Signature: `title` holds that name, and the
+ * rest of it, or one of `own`, says "Signature(s)".
+ */
+function makerCountsAsAuto(
+  inputs: MakerInputs,
+  title: string,
+  own: ReadonlyArray<string | undefined>,
+): boolean {
+  if (makerNameAt(title.trim().split(/\s+/), inputs).size === 0) return false;
+  return [withoutMakerName(title, inputs), ...own].some((t) => !!t && says(t, SIGNATURE_WORDS));
 }
 
 /**
@@ -722,16 +826,20 @@ function saysAutograph(text: string, people: ReadonlySet<string> = new Set()): b
  * first in reading order stays ("Chrome Autographs" + "Gold AU Refractor" says
  * the first only). `seen`: an earlier piece of the title already said one, so
  * all of this text's go. Reports whether one has been said by the end of it.
+ * NEO-1099: the maker's name (with `maker`) is kept as it is and is not one.
  */
 function withoutLaterAutographWords(
   text: string,
   seen: boolean,
   people: ReadonlySet<string> = new Set(),
+  maker?: MakerInputs,
 ): { text: string; seen: boolean } {
   let said = seen;
   const kept: string[] = [];
-  for (const word of text.trim().split(/\s+/).filter(Boolean)) {
-    if (AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))) {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const makers = maker ? makerNameAt(words, maker) : undefined;
+  for (const [index, word] of words.entries()) {
+    if (!makers?.has(index) && AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))) {
       if (said) continue;
       said = true;
     }
@@ -744,11 +852,17 @@ function withoutLaterAutographWords(
  * NEO-904 — `text` with every autograph word dropped, except a word that is a
  * person's own ("Au" the surname). Empty when nothing else is left.
  */
-function withoutAutographWords(text: string, people: ReadonlySet<string>): string {
-  return text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word && !(AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))))
+function withoutAutographWords(
+  text: string,
+  people: ReadonlySet<string>,
+  maker: MakerInputs,
+): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const makers = makerNameAt(words, maker);
+  return words
+    .filter(
+      (word, i) => makers.has(i) || !AUTO_WORDS.has(bareWord(word)) || people.has(bareWord(word)),
+    )
     .join(" ");
 }
 
@@ -759,10 +873,12 @@ function withoutAutographWords(text: string, people: ReadonlySet<string>): strin
  */
 export function titleBoxText(
   box: string,
-  inputs: Pick<ListingCardInputs, "preNeo864"> = {},
+  inputs: Pick<ListingCardInputs, "preNeo864"> & MakerInputs = {},
 ): string {
   const text = box.trim();
-  return inputs.preNeo864 === true ? text : withoutLaterAutographWords(text, false).text;
+  return inputs.preNeo864 === true
+    ? text
+    : withoutLaterAutographWords(text, false, undefined, inputs).text;
 }
 
 /**
@@ -791,7 +907,9 @@ export function leavesDroppedAutographWord(
 /** NEO-904 — how many autograph words `text` carries (a person's own word aside). */
 export function autographWordCount(inputs: ListingCardInputs, text: string): number {
   const people = personWordsOf(inputs);
-  return bareWordsOf(text).filter((w) => AUTO_WORDS.has(w) && !people.has(w)).length;
+  return bareWordsOf(withoutMakerName(text, inputs)).filter(
+    (w) => AUTO_WORDS.has(w) && !people.has(w),
+  ).length;
 }
 
 /**
@@ -806,7 +924,7 @@ export function withOneAutographWord(
   seen: boolean,
 ): string {
   if (inputs.preNeo864 === true) return text;
-  return withoutLaterAutographWords(text, seen, personWordsOf(inputs)).text;
+  return withoutLaterAutographWords(text, seen, personWordsOf(inputs), inputs).text;
 }
 
 /** The words of the builder's description: the set, then each level's own name. */
@@ -829,8 +947,10 @@ function titleVariationName(
   const name = variationOf(inputs).name;
   if (!name || inputs.preNeo864 === true) return name;
   const people = personWordsOf(inputs);
-  const seen = saysAutograph(descriptionOf(parts)) || (!!subject && saysAutograph(subject, people));
-  return withoutLaterAutographWords(name, seen).text || undefined;
+  const seen =
+    saysAutograph(descriptionOf(parts), undefined, inputs) ||
+    (!!subject && saysAutograph(subject, people, inputs));
+  return withoutLaterAutographWords(name, seen, undefined, inputs).text || undefined;
 }
 
 const REPRINT_WORDS: ReadonlySet<string> = new Set(["reprint", "reprints"]);
@@ -936,7 +1056,49 @@ export function preNeo852Inputs(inputs: ListingCardInputs): ListingCardInputs {
  * the two, since they ship together.
  */
 export function preNeo864Inputs(inputs: ListingCardInputs): ListingCardInputs {
-  return { ...inputs, preNeo864: true };
+  return { ...preNeo1099Inputs(inputs), preNeo864: true };
+}
+
+/**
+ * NEO-1099 (existing text is never rewritten): `inputs` as the card's title
+ * was built before NEO-1099 (`ListingCardInputs.preNeo1099`), when there was
+ * no split season and no high school team. Every older form is built on top of
+ * it.
+ */
+export function preNeo1099Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  return { ...withoutLeagueFacts(inputs), preNeo1099: true };
+}
+
+/** NEO-1099: `inputs` as they were before the card's leagues said anything. */
+function withoutLeagueFacts(inputs: ListingCardInputs): ListingCardInputs {
+  const { splitSeason: _splitSeason, teamSplits, ...rest } = inputs;
+  return {
+    ...rest,
+    ...(teamSplits
+      ? { teamSplits: teamSplits.map(({ highSchool: _highSchool, ...split }) => split) }
+      : {}),
+  };
+}
+
+/**
+ * NEO-1075 (existing text is never rewritten): `inputs` as the card's title
+ * was built while a card with no number still said "#NNO"
+ * (`ListingCardInputs.preNeo1075`).
+ */
+export function preNeo1075Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  return { ...inputs, preNeo1075: true };
+}
+
+/**
+ * NEO-1075: the number a title says: the card's, trimmed. None when the card
+ * has no number (blank, or "NNO"), unless the build predates the rule.
+ */
+function titleNumberOf(
+  inputs: Pick<ListingCardInputs, "cardNumber" | "preNeo1075">,
+): string | undefined {
+  const number = inputs.cardNumber?.trim();
+  if (!number) return undefined;
+  return inputs.preNeo1075 !== true && isNoNumber(number) ? undefined : number;
 }
 
 /**
@@ -1116,20 +1278,42 @@ function olderBuildInputs(
  * change the text at all. NEO-915: and every one of them was built as well with
  * the chips as production read them before a tag had a chip
  * (`preNeo915Inputs`: the build production ran until then, then each older one
- * derived from it); a card with no such chip adds nothing. Today's build is the
- * caller's own `inputs`.
+ * derived from it); a card with no such chip adds nothing. NEO-1075: on a card
+ * numbered "NNO" every one of them said "#NNO", so each is derived with
+ * `preNeo1075`. NEO-1099: every one of them was built by the old cut order and
+ * title rules, so each is derived from `preNeo1099Inputs(current)`, and one
+ * more form is today's inputs with only that (NEO-1075 ships with NEO-1099, so
+ * on an "NNO" card that form has both: today's inputs with `preNeo1099` and
+ * `preNeo1075`; and an "NNO" card also has what the NEO-1075 repair writes,
+ * `preNeo1099` alone and each form with `nnoWordsRemoved`). NEO-1099: a league
+ * is flagged (`splitSeason`, high school) on its own day, so a title built by
+ * today's rules before that is one more form: today's inputs without those two
+ * facts, when either is set. Today's build is the caller's own `inputs`.
  */
 export function earlierBuildInputs(current: ListingCardInputs): ListingCardInputs[] {
   // NEO-915: every earlier build also predates the name of a tag whose chip is
   // RC being printed; the build with just that left out is one more form.
-  const inputs = preRookieTagNameInputs(current);
+  const production = preNeo1099Inputs(current);
+  const number = current.cardNumber?.trim();
+  const printed = number && isNoNumber(number) ? preNeo1075Inputs(production) : production;
+  const inputs = preRookieTagNameInputs(printed);
   const out = olderBuildInputs(inputs);
-  if (inputs !== current) out.push(inputs);
+  if (inputs !== printed) out.push(inputs);
+  out.push(printed);
   for (const base of preNeo915Inputs(inputs)) {
     // Its NEO-693 form is the one above (it drops the chips), and its NEO-743
     // form is too unless the chips' own tokens changed (an old alias).
     const sameTokens = otherAttributesOf(base).join("\n") === otherAttributesOf(inputs).join("\n");
     out.push(base, ...olderBuildInputs(base, { preNeo693: true, preNeo743: sameTokens }));
+  }
+  // NEO-1075: on a card numbered "NNO" the repair writes one of two things: the
+  // title as built just before NEO-1099, without the number, or an older title
+  // with only its "NNO" words taken out. Both are the builder's own.
+  if (printed !== production) {
+    out.push(production, ...out.map((build) => ({ ...build, nnoWordsRemoved: true as const })));
+  }
+  if (current.splitSeason === true || current.teamSplits?.some((s) => s.highSchool === true)) {
+    out.push(withoutLeagueFacts(current));
   }
   return out;
 }
@@ -1231,7 +1415,7 @@ function titleAttributeEntries(
 }
 
 /**
- * NEO-535 — a player's name with the first name cut (step 24), or undefined
+ * NEO-535 — a player's name with the first name cut (step 23), or undefined
  * when it may not be cut. One display name per player (`players.name`); the
  * first WORD goes, and only when the name has two or more words not counting
  * a trailing Jr./Sr./II/III/IV (the suffix list in
@@ -1253,7 +1437,8 @@ export function withoutFirstName(name: string): string | undefined {
  * NEO-535 — the builder's description strips the year and the
  * maker's words out of an insert's or a parallel's name, so the title does
  * not say them twice: "1991 Gold Leaf Prospects" under Leaf reads "1991 Gold
- * Prospects". Only whole words, compared case-insensitively.
+ * Prospects". Only whole words, compared case-insensitively. NEO-1099: only a
+ * build before it strips them from anywhere in the name.
  */
 function stripDoubledWords(name: string, inputs: ListingCardInputs): string {
   const doubled = new Set<string>();
@@ -1265,6 +1450,72 @@ function stripDoubledWords(name: string, inputs: ListingCardInputs): string {
     .split(/\s+/)
     .filter((word) => word && !doubled.has(word.toLowerCase()))
     .join(" ");
+}
+
+/** NEO-1099 — words a level's name keeps even when the maker's name says them too. */
+const LEVEL_KEEPS_WORDS: ReadonlySet<string> = new Set([...AUTO_WORDS, ...SIGNATURE_WORDS]);
+
+/**
+ * NEO-1099 (rulings 3b, 11) — how many words at the start of `words` the set
+ * says once for the level, at every level: the year and the maker's words. An
+ * autograph or signature word is one of them only as part of the maker's whole
+ * name said again.
+ */
+function openingRun(words: readonly string[], inputs: ListingCardInputs): number {
+  const year = inputs.year?.trim().toLowerCase();
+  const maker = wordsOf(knownMaker(inputs) ?? "");
+  const lower = words.map((word) => word.toLowerCase());
+  let at = 0;
+  while (at < lower.length) {
+    if (year && lower[at] === year) {
+      at += 1;
+    } else if (maker.length > 0 && maker.every((w, i) => lower[at + i] === w)) {
+      at += maker.length;
+    } else if (maker.includes(lower[at]) && !LEVEL_KEEPS_WORDS.has(bareWord(lower[at]))) {
+      at += 1;
+    } else {
+      break;
+    }
+  }
+  return at;
+}
+
+/**
+ * NEO-1099 — `name` without its opening words the set says (`openingRun`).
+ * Only a level whose own name (`raw`) opens with one loses any: the set's year
+ * inside a name stays (NEO-1023).
+ */
+function withoutOpeningWords(name: string, raw: string, inputs: ListingCardInputs): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (openingRun(raw.trim().split(/\s+/), inputs) === 0) return words.join(" ");
+  return words.slice(openingRun(words, inputs)).join(" ");
+}
+
+/**
+ * NEO-1099 (ruling 12) — `name` without the maker's words that do not open it
+ * ("Team Finest"), which are held back and offered back last. Autograph and
+ * signature words stay.
+ */
+function withoutMakerWords(name: string, inputs: ListingCardInputs): string {
+  const maker = new Set(wordsOf(knownMaker(inputs) ?? ""));
+  return name
+    .split(/\s+/)
+    .filter(
+      (word) =>
+        word && (!maker.has(word.toLowerCase()) || LEVEL_KEEPS_WORDS.has(bareWord(word))),
+    )
+    .join(" ");
+}
+
+/**
+ * NEO-1099 (ruling 3b) — do `words` (the set, and the levels above) already
+ * say every word of `name`? The maker's autograph word does not say a level's.
+ */
+function saidBefore(words: string, name: string, inputs: ListingCardInputs): boolean {
+  return alreadySaid(
+    says(name, LEVEL_KEEPS_WORDS) ? withoutMakerName(words, inputs) : words,
+    name,
+  );
 }
 
 /**
@@ -1292,6 +1543,17 @@ function typeNameAsSaid(typeName: string): string {
   return singularTypeName(typeName);
 }
 
+/**
+ * NEO-1099 (ruling 13) — "Insert" and "Parallel", singular or plural, are
+ * filler: they never cost a trim (`cutToFit`). Any other type name
+ * ("Autographs", "Relics") says something and is cut and trimmed for like any
+ * other word. Read through the role helper (NEO-334).
+ */
+function isFillerTypeName(typeName: string | undefined): boolean {
+  const kind = variantTypeKindFromTitle(typeName);
+  return kind === "insert" || kind === "parallel";
+}
+
 /** Is `text` the Base kind's word ("Base", "Bases"), read through the role helper? */
 function isBaseWord(text: string | undefined): boolean {
   return variantTypeKindFromTitle(text) === "base";
@@ -1309,10 +1571,18 @@ type LevelParts = {
   base?: true;
   /** The type name is the Base word: cut at step 2 rather than at step 7 or 8. */
   typeBase?: true;
-  /** The level's words with "Rookie" → "RC" (step 11), when that differs. */
+  /** The level's words with "Rookie" → "RC" (step 17), when that differs. */
   rc?: string;
   /** The variant type's name (steps 7-8). */
   typeName?: string;
+  /**
+   * NEO-1099 (ruling 12) — the level's words with what is held back in them:
+   * a level the set already says, or a maker's word elsewhere in its name.
+   * Offered to the finished title only (`cutToFit`).
+   */
+  held?: string;
+  /** The type name a lower level the set already says gets once its words are in. */
+  heldTypeName?: string;
 };
 
 /** The description half of a title: the builder's own, or the box text. */
@@ -1321,7 +1591,26 @@ type DescriptionParts = {
   head: string;
   /** Every level of the chain, top level first. Empty for the box text. */
   levels: LevelParts[];
+  /**
+   * NEO-1099 (ruling 7) — a split season: `head` opens with `year`, and the
+   * title says it with `end` ("2026-27") until step 3.
+   */
+  season?: { year: string; end: string };
 };
+
+/** NEO-1099 — `head` with the split season's end on its year. */
+function withSeason(head: string, season: DescriptionParts["season"]): string {
+  if (!season || (head !== season.year && !head.startsWith(`${season.year} `))) return head;
+  return `${season.year}${season.end}${head.slice(season.year.length)}`;
+}
+
+/** NEO-1099 — the split season the card's year is printed with, if it has one. */
+function seasonOf(inputs: ListingCardInputs): DescriptionParts["season"] {
+  const year = inputs.year?.trim();
+  if (inputs.preNeo1099 === true || inputs.splitSeason !== true || !year) return undefined;
+  if (!/^\d{4}$/.test(year)) return undefined;
+  return { year, end: `-${String((Number(year) + 1) % 100).padStart(2, "0")}` };
+}
 
 /**
  * The levels the title names (NEO-609): the caller's `titleLevels` when it
@@ -1382,6 +1671,11 @@ export function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] 
  * Base is a token of its own (cut first, Q1): it takes no part in any of that.
  * NEO-864: the top level also drops its leading words that are the set's last
  * words ("Topps Chrome Update" + "Chrome Update Autographs" → "Autographs").
+ *
+ * NEO-1099: the year and the maker's words that open a name are said once, at
+ * every level (`openingRun`). A level the set already says, and a maker's word
+ * that does not open its name, are held back (`LevelParts.held`). A maker's
+ * name is never the title's autograph word.
  */
 function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   const year = inputs.year?.trim();
@@ -1393,6 +1687,7 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   // NEO-904 — a title carries one autograph word: the first in reading order.
   const oneAutograph = inputs.preNeo864 !== true;
   let autographSeen = false;
+  const current = inputs.preNeo1099 !== true;
   let above: { raw: string; text?: string } | undefined;
   for (const level of effectiveLevels(inputs)) {
     if (level.base) {
@@ -1400,7 +1695,9 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       continue;
     }
     const raw = level.name;
+    const typeRaw = level.typeName?.trim();
     let text: string | undefined;
+    let held: string | undefined;
     if (above === undefined) {
       const joined = setTokens.join(" ");
       const last = setTokens[setTokens.length - 1];
@@ -1410,13 +1707,23 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       } else if (last && startsWithWord(raw, last)) {
         headTokens = setTokens.slice(0, -1);
         text = raw;
-      } else if (!alreadySaid(joined, raw)) {
+      } else if (!(current ? saidBefore(joined, raw, inputs) : alreadySaid(joined, raw))) {
         // NEO-864 — the set's last words, when they open the name, are said
         // once: on the name as it is, and again once the maker and year words
         // are stripped ("Topps Update Autographs" under "Topps Chrome Update").
         const once = (value: string) =>
-          inputs.preNeo864 === true ? value : afterSetTail(value, joined);
-        text = once(stripDoubledWords(once(raw), inputs)) || undefined;
+          inputs.preNeo864 === true
+            ? value
+            : afterSetTail(value, withoutMakerName(joined, inputs));
+        if (current) {
+          const whole = once(withoutOpeningWords(once(raw), raw, inputs));
+          text = withoutMakerWords(whole, inputs) || undefined;
+          if (whole && whole !== text) held = whole;
+        } else {
+          text = once(stripDoubledWords(once(raw), inputs)) || undefined;
+        }
+      } else if (current) {
+        held = raw;
       }
     } else {
       // NEO-535 — the leading words a level shares with the one above it are
@@ -1430,8 +1737,21 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       if (wordsOf(trimmed).length === wordsOf(raw).length && above.text !== undefined) {
         trimmed = parallelAfterInsert(raw, above.text);
       }
-      const stripped = stripDoubledWords(trimmed, inputs);
-      if (stripped && !alreadySaid([head(), ...said].filter(Boolean).join(" "), stripped)) {
+      const whole = current
+        ? withoutOpeningWords(trimmed, raw, inputs)
+        : stripDoubledWords(trimmed, inputs);
+      const stripped = current ? withoutMakerWords(whole, inputs) : whole;
+      const before = [head(), ...said].filter(Boolean).join(" ");
+      const saidAlready =
+        !stripped ||
+        (current ? saidBefore(before, stripped, inputs) : alreadySaid(before, stripped));
+      // Held back: a maker's word elsewhere in a name that is printed, or the
+      // whole of a level the set (not just the level above) already says.
+      if (current && whole !== stripped && !saidAlready) held = whole;
+      else if (current && whole && saidAlready && saidBefore(setTokens.join(" "), whole, inputs)) {
+        held = whole;
+      }
+      if (!saidAlready) {
         text = stripped;
         // A type name never lands inside a level's own name. When this level
         // opens with words the one above it says, the two read as one name
@@ -1455,16 +1775,19 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       }
     }
     if (oneAutograph) {
-      autographSeen = autographSeen || saysAutograph(head());
+      autographSeen = autographSeen || saysAutograph(head(), undefined, inputs);
+      if (held !== undefined) {
+        held =
+          withoutLaterAutographWords(held, autographSeen, undefined, inputs).text || undefined;
+      }
       if (text !== undefined) {
-        const once = withoutLaterAutographWords(text, autographSeen);
+        const once = withoutLaterAutographWords(text, autographSeen, undefined, inputs);
         text = once.text || undefined;
         autographSeen = once.seen;
       }
     }
     // The top level keeps its type name even when the set already says its
     // words ("2026 Topps Chrome Update Insert"); a lower level, only with them.
-    const typeRaw = level.typeName?.trim();
     const typeName =
       typeRaw &&
       !(leavesOutBase(inputs) && isBaseWord(typeRaw)) &&
@@ -1472,11 +1795,22 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       !endsWithTypeName(text ?? raw, typeRaw)
         ? typeNameAsSaid(typeRaw)
         : undefined;
+    const heldTypeName =
+      held !== undefined &&
+      text === undefined &&
+      above !== undefined &&
+      typeRaw &&
+      !isBaseWord(typeRaw) &&
+      !endsWithTypeName(held, typeRaw)
+        ? typeNameAsSaid(typeRaw)
+        : undefined;
     levels.push({
       text,
       rc: text && rookieAsRc(text) !== text ? rookieAsRc(text) : undefined,
       typeName,
       ...(typeName && isBaseWord(typeName) ? { typeBase: true as const } : {}),
+      ...(held !== undefined ? { held } : {}),
+      ...(heldTypeName ? { heldTypeName } : {}),
     });
     if (text) said.push(text);
     above = { raw, text };
@@ -1492,11 +1826,14 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
     const variation = variationOf(inputs);
     let said =
       isAutographed(inputs) ||
-      saysAutograph(head()) ||
-      levels.some((l) => !l.base && saysAutograph(l.text ?? "")) ||
-      (!!naming.subject && saysAutograph(naming.subject, people)) ||
-      (variation.is && saysAutograph(variation.name ?? "", people));
+      saysAutograph(head(), undefined, inputs) ||
+      levels.some((l) => !l.base && saysAutograph(l.text ?? "", undefined, inputs)) ||
+      (!!naming.subject && saysAutograph(naming.subject, people, inputs)) ||
+      (variation.is && saysAutograph(variation.name ?? "", people, inputs));
     for (const level of levels) {
+      if (level.heldTypeName && said && saysAutograph(level.heldTypeName)) {
+        level.heldTypeName = undefined;
+      }
       if (!level.typeName || !saysAutograph(level.typeName)) continue;
       if (said) {
         level.typeName = undefined;
@@ -1507,7 +1844,14 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
     }
   }
   // NEO-904 — a set name that carries two autograph words keeps the first.
-  return { head: oneAutograph ? withoutLaterAutographWords(head(), false).text : head(), levels };
+  const season = seasonOf(inputs);
+  return {
+    head: oneAutograph
+      ? withoutLaterAutographWords(head(), false, undefined, inputs).text
+      : head(),
+    levels,
+    ...(season ? { season } : {}),
+  };
 }
 
 /** The box text as a description: verbatim, no type names, nothing to shorten. */
@@ -1529,7 +1873,10 @@ function levelWords(name: string | undefined, typeName: string | undefined): str
  */
 export function titleDescription(inputs: ListingCardInputs): string {
   const parts = builderDescriptionParts(inputs);
-  return [parts.head, ...parts.levels.filter((l) => !l.base).map((l) => l.text)]
+  return [
+    withSeason(parts.head, parts.season),
+    ...parts.levels.filter((l) => !l.base).map((l) => l.text),
+  ]
     .filter(Boolean)
     .join(" ");
 }
@@ -1537,20 +1884,28 @@ export function titleDescription(inputs: ListingCardInputs): string {
 /**
  * NEO-535 — every form the builder's description can take in a title it
  * wrote, longest first: with and without each level's type name (steps
- * 7-8, or 2 for Base), with each level's "Rookie" read as "RC" (step 11),
- * and with or without the Base word (step 2). What `features/carriedTitle` looks for in a
+ * 7-8, or 2 for Base), with each level's "Rookie" read as "RC" (step 17),
+ * and with or without the Base word (step 2), a split season's end (step 3)
+ * and any words held back. What `features/carriedTitle` looks for in a
  * source card's hand-edited title to tell its description from the
  * operator's own words. Ignores `setShortName` (the caller adds the box text
  * as its own candidate).
  */
 export function titleDescriptionForms(inputs: ListingCardInputs): string[] {
   const parts = builderDescriptionParts(inputs);
-  let forms: string[][] = [[parts.head]];
+  let forms: string[][] = [...new Set([withSeason(parts.head, parts.season), parts.head])].map(
+    (head) => [head],
+  );
   for (const level of parts.levels) {
     const names = level.text
       ? [level.text, ...(level.rc ? [level.rc] : []), ...(level.base ? [undefined] : [])]
       : [undefined];
-    const types = level.typeName ? [level.typeName, undefined] : [undefined];
+    if (level.held) {
+      names.push(level.held);
+      if (rookieAsRc(level.held) !== level.held) names.push(rookieAsRc(level.held));
+    }
+    const typeName = level.typeName ?? level.heldTypeName;
+    const types = typeName ? [typeName, undefined] : [undefined];
     const next: string[][] = [];
     for (const form of forms) {
       for (const name of names) {
@@ -1566,6 +1921,19 @@ export function titleDescriptionForms(inputs: ListingCardInputs): string[] {
 /** NEO-714 — how the title and the left-out line read an unnumbered print run. */
 export function unnumberedPrintRunText(run: number): string {
   return `PR ${run}`;
+}
+
+/**
+ * NEO-1099 (NEO-1028): the unnumbered print run a title says, if any. One that
+ * equals the card's /N is said by the /N, so it is neither printed nor listed
+ * as left out.
+ */
+export function titleUnnumberedPrintRun(
+  inputs: Pick<ListingCardInputs, "printRun" | "unnumberedPrintRun" | "preNeo1099">,
+): number | undefined {
+  const run = inputs.unnumberedPrintRun;
+  if (!run) return undefined;
+  return inputs.preNeo1099 !== true && run === inputs.printRun ? undefined : run;
 }
 
 type TailKind =
@@ -1586,13 +1954,23 @@ type TailKind =
 
 /**
  * NEO-693 (Jason, 2026-11-29) — how a variation's token reads as it is cut
- * down: "Variation: Sliding" (or "Variation"), then "VAR: Sliding" (step 3,
+ * down: "Variation: Sliding" (or "Variation"), then "VAR: Sliding" (step 4,
  * quiet), then either "Variation" (step 21, Tidy Up, only when that cut alone
- * brings the title to the cap) or "VAR" (step 26, Tidy Up). "VAR" never goes.
+ * brings the title to the cap) or "VAR" (step 25, Tidy Up). "VAR" never goes.
+ *
+ * NEO-1099 (NEO-1015): a name that itself says "Variation(s)" is printed with
+ * no "Variation:" / "VAR:" label ("Image Variation"). Such a token starts at
+ * "var", so it has no step 4; steps 21 and 25 cut it as they do any other.
  */
 type VariationStage = "full" | "var" | "variation" | "varOnly";
 
-function variationTokenText(name: string | undefined, stage: VariationStage): string {
+function variationTokenText(
+  name: string | undefined,
+  stage: VariationStage,
+  unlabelled = false,
+): string {
+  // NEO-1099: a name that says "Variation" is its own label.
+  if (unlabelled && name && (stage === "full" || stage === "var")) return name;
   switch (stage) {
     case "full":
       return name ? `Variation: ${name}` : "Variation";
@@ -1622,7 +2000,7 @@ type TailToken = {
    */
   fromTag?: true;
   /**
-   * NEO-606 — what the title says of a team whose row is split once step 13
+   * NEO-606 — what the title says of a team whose row is split once step 12
    * has cut part of it (`shrunk`): its nickname, or (NEO-711) a college
    * team's location, the school.
    * NEO-852 — with a list of title short names it is the one the title says now.
@@ -1630,7 +2008,7 @@ type TailToken = {
   short?: string;
   /**
    * NEO-852 — the team row's listed short names that are shorter than the
-   * whole name, in the operator's order. Step 13 cuts to the shortest of them;
+   * whole name, in the operator's order. Step 12 cuts to the shortest of them;
    * the refill tries the whole name, then each in order. Replaces the automatic
    * short form.
    */
@@ -1639,22 +2017,35 @@ type TailToken = {
   /** NEO-693 — a variation token's name and where it is on its way down. */
   variationName?: string;
   stage?: VariationStage;
+  /** NEO-1099: the variation's name says "Variation", so it takes no label. */
+  unlabelled?: true;
 };
 
 /** One title under construction: what is in, what is cut. */
 type TitleState = {
   parts: DescriptionParts;
   /**
-   * Per level of `parts.levels`: its "Rookie" read as "RC" (step 11), its type
+   * Per level of `parts.levels`: its "Rookie" read as "RC" (step 17), its type
    * name in (steps 7-8), and its own words in (only a Base level's are ever
    * cut, step 2).
    */
-  levels: Array<{ abbreviated: boolean; typeIn: boolean; textIn: boolean }>;
+  levels: Array<{
+    abbreviated: boolean;
+    typeIn: boolean;
+    textIn: boolean;
+    /** NEO-1099: the level's held-back words are in (`LevelParts.held`). */
+    heldIn?: boolean;
+    heldTypeIn?: boolean;
+    /** NEO-1099: the level's type name is filler (`isFillerTypeName`). */
+    filler?: boolean;
+  }>;
+  /** NEO-1099: the split season's end is in (`DescriptionParts.season`). */
+  seasonIn: boolean;
   players: Array<{ full: string; short?: string; firstOut: boolean }>;
   /** NEO-528 — the cameos, after the players; each whole name in or out. */
   cameos: Array<{ name: string; in: boolean }>;
   /**
-   * NEO-711 — step 14: every generational suffix word is gone from the
+   * NEO-711, step 13: every generational suffix word is gone from the
    * players' and cameos' names (`withoutSuffixes`).
    */
   suffixesOut: boolean;
@@ -1678,6 +2069,8 @@ type TitleState = {
    * (`TrimSelection`); none unless the cut loop chose some (`chooseTrims`).
    */
   trims: TrimSelection;
+  /** NEO-1099: a run of initials is trimmed as one instance. */
+  initialsTogether: boolean;
 };
 
 /**
@@ -1699,14 +2092,17 @@ type TitleState = {
  * (see `chooseTrims`). No combination reaching 80 means none is applied. Mixed output ("A, B & C",
  * "J.T") is accepted.
  *
- * The old trim 5, "Jr", is step 14 now (it was 13 until NEO-714 put the
- * print run at 12), widened to every generational suffix
+ * The old trim 5, "Jr", is step 13 now (NEO-1099 moved "Rookie" -> "RC" from
+ * ahead of it to after the whole team), widened to every generational suffix
  * (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the new
  * step 13. And lets make it trim all postfixes (jr, sr, III)").
  *
+ *   initials  NEO-1099 (NEO-1046): every period of one run of initials at
+ *           once ("T.J." -> "TJ", never "TJ."), one instance (saves one per
+ *           period). A person's initials: never read in the card number
  *   hash    the card number's "#" (saves 1)
- *   period  one period that does not sit between two digits ("J.T." ->
- *           "JT", "St." -> "St", "1.5" stays) (saves 1)
+ *   period  one other period that does not sit between two digits ("St." ->
+ *           "St", "1.5" stays) (saves 1)
  *   join    one " & " the title puts between the card's people (its players
  *           and cameos): kept, ", " (saves 1) or " " (saves 2). Only that join
  *           (Jason, 2026-12-01: "The & rule should only apply to
@@ -1720,10 +2116,11 @@ type TitleState = {
  *           own names only (the insert and the parallel), never the set or
  *           the maker (saves the letters it drops)
  */
-type TrimKind = "plural" | "join" | "period" | "hash";
+type TrimKind = "initials" | "plural" | "join" | "period" | "hash";
 
 /** The trim instances that are on. Keys are `TrimInstance.key`s. */
 type TrimSelection = {
+  initials: ReadonlySet<string>;
   hash: boolean;
   periods: ReadonlySet<string>;
   /** person key -> 1 (", ") or 2 (" ") */
@@ -1735,6 +2132,7 @@ type TrimSelection = {
 type TrimInstance = { kind: TrimKind; key: string; savings: number[] };
 
 const NO_TRIMS: TrimSelection = {
+  initials: new Set(),
   hash: false,
   periods: new Set(),
   joins: new Map(),
@@ -1742,7 +2140,13 @@ const NO_TRIMS: TrimSelection = {
 };
 
 function hasTrims(trims: TrimSelection): boolean {
-  return trims.hash || trims.periods.size > 0 || trims.joins.size > 0 || trims.plurals.size > 0;
+  return (
+    trims.initials.size > 0 ||
+    trims.hash ||
+    trims.periods.size > 0 ||
+    trims.joins.size > 0 ||
+    trims.plurals.size > 0
+  );
 }
 
 /**
@@ -1807,6 +2211,14 @@ function pickedPlurals(text: string, pick: (n: number, saved: number) => boolean
 /** A period that does not sit between two digits. */
 const TRIM_PERIOD = /(?<!\d)\.|\.(?!\d)/g;
 
+/**
+ * NEO-1099: a run of initials, two or more single letters each with its period
+ * ("T.J.", "T. J.").
+ */
+const INITIALS_RUN = /(?<![\p{L}\p{N}])\p{L}\.(?: ?\p{L}\.)+/u;
+/** A run of initials, else a period (`TRIM_PERIOD`), in reading order. */
+const INITIALS_RUN_OR_PERIOD = new RegExp(`${INITIALS_RUN.source}|${TRIM_PERIOD.source}`, "gu");
+
 /** Every period that does not sit between two digits, gone. */
 function withoutPeriods(text: string): string {
   return text.replace(TRIM_PERIOD, "");
@@ -1831,7 +2243,7 @@ function dropSuffixWords(text: string): string {
 }
 
 /**
- * Step 14 (NEO-711) — a player's or cameo's name without its generational
+ * Step 13 (NEO-711) — a player's or cameo's name without its generational
  * suffixes ("Vladimir Guerrero Jr." -> "Vladimir Guerrero", "Cal Ripken Sr."
  * -> "Cal Ripken", "Ken Griffey III" -> "Ken Griffey"). A suffix is never
  * the only token (lib/players/name-fragment), so a name that is nothing but
@@ -1841,7 +2253,7 @@ function withoutSuffixes(name: string): string {
   return dropSuffixWords(name) || name;
 }
 
-/** Does step 14 change this name? */
+/** Does step 13 change this name? */
 function hasSuffix(name: string): boolean {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const kept = words.filter((word) => !isGenerationalSuffix(word));
@@ -1849,7 +2261,7 @@ function hasSuffix(name: string): boolean {
 }
 
 /**
- * NEO-711 — `text` read through every trim and step 14, for comparing a fact
+ * NEO-711 — `text` read through every trim and step 13, for comparing a fact
  * with a title that may have been trimmed (`leftOutOfTitle`): periods, a
  * comma at a word's end (the people's join, "Trout, Betts"), the generational
  * suffixes (Jr, Sr, II, III, IV) and the listed plurals all folded away. An
@@ -1872,10 +2284,22 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
   const trims = state.trims;
   // [period key (the piece it sits in), text], one per piece; periods are
   // trimmed piece by piece after the blank pieces are dropped.
-  const pieces: Array<[string, string]> = [["head", state.parts.head]];
+  const pieces: Array<[string, string]> = [
+    ["head", state.seasonIn ? withSeason(state.parts.head, state.parts.season) : state.parts.head],
+  ];
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
-    const raw = !now.textIn ? undefined : now.abbreviated && level.rc ? level.rc : level.text;
+    const held = now.heldIn ? level.held : undefined;
+    const raw =
+      held !== undefined
+        ? now.abbreviated
+          ? rookieAsRc(held)
+          : held
+        : !now.textIn
+          ? undefined
+          : now.abbreviated && level.rc
+            ? level.rc
+            : level.text;
     // The listed plurals, in a level's own name only.
     const name = raw
       ? pickedPlurals(raw, (n, saved) => {
@@ -1884,11 +2308,16 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
           return trims.plurals.has(key);
         })
       : raw;
-    for (const word of levelWords(name, now.typeIn ? level.typeName : undefined)) {
+    const typeName = now.typeIn
+      ? level.typeName
+      : now.heldTypeIn
+        ? level.heldTypeName
+        : undefined;
+    for (const word of levelWords(name, typeName)) {
       pieces.push([`level${index}`, word]);
     }
   });
-  // Step 14 (NEO-711) — the names' generational suffixes, once cut.
+  // Step 13 (NEO-711) — the names' generational suffixes, once cut.
   const named = (name: string) => (state.suffixesOut ? withoutSuffixes(name) : name);
   const people: Array<[string, string]> = state.players.map((p, i) => [
     `p${i}`,
@@ -1928,22 +2357,36 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
       if (alreadySaid(pieces.map(([, t]) => t).filter(Boolean).join(" "), token.short)) return;
       pieces.push([key, token.short]);
     } else if (token.kind === "variation" && token.stage) {
-      pieces.push([key, variationTokenText(token.variationName, token.stage)]);
+      pieces.push([key, variationTokenText(token.variationName, token.stage, token.unlabelled)]);
     } else {
       pieces.push([key, token.text]);
     }
   });
-  // Periods that do not sit between two digits, one instance at a time.
+  // Periods that do not sit between two digits, one instance at a time; since
+  // NEO-1099 a run of initials is one instance. Initials are a person's, so
+  // the card number ("P.P.9-12") is never read for them.
   const seen = new Map<string, number>();
+  const runs = new Map<string, number>();
+  const periodsIn = (piece: string) =>
+    state.initialsTogether && piece !== "number" ? INITIALS_RUN_OR_PERIOD : TRIM_PERIOD;
   const words = pieces
     .filter(([, text]) => Boolean(text))
     .map(([piece, text]) =>
-      text.replace(TRIM_PERIOD, (period: string) => {
+      // Rendered often: a piece with no period skips the search for one.
+      !text.includes(".") ? text : text.replace(periodsIn(piece), (match: string) => {
+        // More than the one character: a run of initials.
+        if (match.length > 1) {
+          const n = runs.get(piece) ?? 0;
+          runs.set(piece, n + 1);
+          const key = `${piece}:${n}`;
+          found?.push({ kind: "initials", key, savings: [match.split(".").length - 1] });
+          return trims.initials.has(key) ? withoutPeriods(match) : match;
+        }
         const n = seen.get(piece) ?? 0;
         seen.set(piece, n + 1);
         const key = `${piece}:${n}`;
         found?.push({ kind: "period", key, savings: [1] });
-        return trims.periods.has(key) ? "" : period;
+        return trims.periods.has(key) ? "" : match;
       }),
     );
   // NEO-363 — `listingTitle` is required and never blank. A card with nothing
@@ -1959,9 +2402,10 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
  * Among the combinations that save the same number of characters (Jason,
  * 2026-12-01): "Fewer changes win", the one that changes fewest instances; then
  * "Production order", the order NEO-711 tries the trims: "#", then periods,
- * then " & " -> ", ", then dropping that comma, then the plurals. The earlier
- * trim is preferred: more "#" wins, then more periods, then more ", " joins,
- * then more " " joins (comma dropped), the plurals last. Still tied, the
+ * then " & " -> ", ", then dropping that comma, then the plurals. NEO-1099
+ * (NEO-1046) puts the runs of initials ahead of them all. The earlier trim is
+ * preferred: more initials wins, then more "#", then more periods, then more
+ * ", " joins, then more " " joins (comma dropped), the plurals last. Still tied, the
  * earliest instance in the title. `undefined` when all of them together do not
  * save `need`.
  */
@@ -1970,7 +2414,17 @@ function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelectio
   type Best = { changed: number; kinds: number[]; picks: Pick[] };
   // Production order. A join is two trims: ", " saves 1, " " (comma dropped) saves 2.
   const orderOf = (kind: TrimKind, saves: number): number =>
-    kind === "hash" ? 0 : kind === "period" ? 1 : kind === "join" ? (saves === 2 ? 3 : 2) : 4;
+    kind === "initials"
+      ? 0
+      : kind === "hash"
+        ? 1
+        : kind === "period"
+          ? 2
+          : kind === "join"
+            ? saves === 2
+              ? 4
+              : 3
+            : 5;
   const more = (a: Best, b: Best): boolean => {
     if (a.changed !== b.changed) return a.changed < b.changed;
     for (let k = 0; k < a.kinds.length; k += 1) {
@@ -1982,7 +2436,7 @@ function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelectio
   if (need > most) return undefined;
   // best[s]: the best way to save exactly s characters with the instances so far.
   let best: Array<Best | undefined> = new Array(most + 1).fill(undefined);
-  best[0] = { changed: 0, kinds: [0, 0, 0, 0, 0], picks: [] };
+  best[0] = { changed: 0, kinds: [0, 0, 0, 0, 0, 0], picks: [] };
   found.forEach((item, index) => {
     const next = [...best];
     for (let s = 0; s <= most; s += 1) {
@@ -2006,18 +2460,20 @@ function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelectio
   for (let s = Math.max(need, 0); s <= most; s += 1) {
     const chosen = best[s];
     if (!chosen) continue;
+    const initials = new Set<string>();
     const hash = new Set<string>();
     const periods = new Set<string>();
     const plurals = new Set<string>();
     const joins = new Map<string, 1 | 2>();
     for (const { index, saves } of chosen.picks) {
       const item = found[index];
-      if (item.kind === "hash") hash.add(item.key);
+      if (item.kind === "initials") initials.add(item.key);
+      else if (item.kind === "hash") hash.add(item.key);
       else if (item.kind === "period") periods.add(item.key);
       else if (item.kind === "plural") plurals.add(item.key);
       else joins.set(item.key, saves === 2 ? 2 : 1);
     }
-    return { hash: hash.size > 0, periods, joins, plurals };
+    return { initials, hash: hash.size > 0, periods, joins, plurals };
   }
   return undefined;
 }
@@ -2040,7 +2496,7 @@ function subjectOf(inputs: ListingCardInputs): string | undefined {
  * exactly alike.
  *
  *  - No card name: the card's players, as they always were, each with its
- *    first-name short form (step 22).
+ *    first-name short form (step 23).
  *  - A card name made only of the players', their printed spellings' and the
  *    cameos' own words (`isPeopleOnlyCardName`): the name's parts
  *    (`splitMarketplacePlayerNames` plus the " & " / " and " joins, in card
@@ -2053,9 +2509,49 @@ function subjectOf(inputs: ListingCardInputs): string | undefined {
  *    no player is named.
  *
  * `own` is what a cameo must not repeat: the players' NB names, plus the parts.
+ * NEO-1099: the card name is first spelled as its linked players are
+ * (`cardNameAsSpelled`).
  */
 /** The words between two people in a card name that the title prints as " & ". */
 const PEOPLE_JOIN = /\s+(?:&|and)\s+/gi;
+
+/** NEO-1099: what parts a card name's people, kept when the name is taken apart. */
+const PEOPLE_SEPARATOR = /(\s+(?:&|and)\s+|\s*[,/|]\s*)/i;
+
+/** NEO-1099: an apostrophe typed twice between two letters ("Ta''Niya"). */
+const DOUBLED_APOSTROPHE = /(?<=\p{L})(['’])\1+(?=\p{L})/gu;
+
+/** NEO-1099: what two spellings of one name share once punctuation, spaces, capitals and accents go. */
+function spellingKey(name: string): string {
+  return foldNameForCompare(name).replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * NEO-1099 (ruling 6; NEO-1081, NEO-1000) — the card's name as the TITLE spells
+ * it. A name, or each person of a name made only of people, that is a linked
+ * player's (or cameo's) name apart from punctuation, spaces, capitals and
+ * accents takes that spelling. Any other name stays as typed ("Doc Gooden"),
+ * less a doubled apostrophe. Nothing stored changes.
+ */
+function cardNameAsSpelled(
+  cardName: string,
+  linked: { playerNames: string[]; printedPlayerNames: string[]; cameoNames: string[] },
+): string {
+  // Runs of spaces go first: `PEOPLE_SEPARATOR` is quadratic on a very long one.
+  const name = cardName.replace(/\s+/g, " ").replace(DOUBLED_APOSTROPHE, "$1");
+  const names = [...linked.playerNames, ...linked.cameoNames];
+  const spelled = (part: string): string => {
+    if (names.includes(part)) return part;
+    const key = spellingKey(part);
+    return (key && names.find((other) => spellingKey(other) === key)) || part;
+  };
+  const whole = spelled(name);
+  if (whole !== name) return whole;
+  // A part of a longer name is respelled only when every word of it is a
+  // person's: "Leaders (Pete Alonso)" keeps its own punctuation.
+  const parts = name.split(PEOPLE_SEPARATOR).map(spelled).join("");
+  return isPeopleOnlyCardName({ cardName: parts, ...linked }) ? parts : name;
+}
 
 type TitleNaming = {
   subject?: string;
@@ -2063,7 +2559,13 @@ type TitleNaming = {
   own: Set<string>;
 };
 
-function titleNaming(inputs: ListingCardInputs): TitleNaming {
+/**
+ * NEO-1099: `asTyped` names the card as its own name is typed, not respelled as
+ * its linked players are. The sticker caption reads it so.
+ */
+type NamingOptions = { asTyped?: boolean };
+
+function titleNaming(inputs: ListingCardInputs, options: NamingOptions = {}): TitleNaming {
   const players = distinctNames(inputs.playerNames);
   const printed = distinctNames(inputs.printedPlayerNames);
   const cameos = distinctNames(inputs.cameoNames);
@@ -2083,7 +2585,15 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
       own,
     };
   }
-  const subject = subjectOf(inputs);
+  const typed = subjectOf(inputs);
+  const subject =
+    typed && inputs.preNeo1099 !== true && options.asTyped !== true
+      ? cardNameAsSpelled(typed, {
+          playerNames: players,
+          printedPlayerNames: printed,
+          cameoNames: cameos,
+        })
+      : typed;
   if (!subject) {
     return {
       people: players.map((full) => ({ full, short: withoutFirstName(full) })),
@@ -2124,12 +2634,15 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
  * name). Reads `titleNaming`, so the chips and the title cannot disagree.
  * `byName`: the card has a name the title was built from.
  */
-export function titleSubjectParts(inputs: ListingCardInputs): {
+export function titleSubjectParts(
+  inputs: ListingCardInputs,
+  options: NamingOptions = {},
+): {
   subject?: string;
   people: string[];
   byName: boolean;
 } {
-  const naming = titleNaming(inputs);
+  const naming = titleNaming(inputs, options);
   return {
     ...(naming.subject ? { subject: naming.subject } : {}),
     people: naming.people.map((p) => p.full),
@@ -2141,13 +2654,14 @@ export function titleSubjectParts(inputs: ListingCardInputs): {
  * NEO-831 (Jason, 2026-12-14: the sticker caption's "Last Name") — who the
  * title names, as the last names a caption can say: a card name stands whole
  * and is never cut; otherwise each person (`titleNaming`'s people, cameos left
- * out) is its first-name short form (`withoutFirstName`, the title's step 22
- * cut) less its generational suffix (`withoutSuffixes`, step 14). A person
+ * out) is its first-name short form (`withoutFirstName`, the title's step 23
+ * cut) less its generational suffix (`withoutSuffixes`, step 13). A person
  * with no short form (one word) keeps the name it has. Additive: no title
- * path calls it.
+ * path calls it. NEO-1099: a card name is said as typed (ruling 6 is the
+ * title's alone).
  */
 export function titleSurnames(inputs: ListingCardInputs): string[] {
-  const naming = titleNaming(inputs);
+  const naming = titleNaming(inputs, { asTyped: true });
   if (naming.subject) return [naming.subject];
   return naming.people.map(({ full, short }) => withoutSuffixes(short ?? full));
 }
@@ -2187,7 +2701,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
 } {
   const naming = titleNaming(inputs);
   const players = naming.people.map(({ full, short }) => ({ full, short, firstOut: false }));
-  const cardNumber = inputs.cardNumber?.trim();
+  const cardNumber = titleNumberOf(inputs);
   const subject = naming.subject;
   // NEO-742 — before it, a tag the card's name said was still added.
   const legacyNaming = inputs.preNeo742 === true;
@@ -2201,13 +2715,18 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
       abbreviated: false,
       typeIn: !!level.typeName,
       textIn: true,
+      ...(inputs.preNeo1099 !== true && isFillerTypeName(level.typeName ?? level.heldTypeName)
+        ? { filler: true }
+        : {}),
     })),
     players,
     cameos,
     suffixesOut: false,
+    seasonIn: true,
     ...(cardNumber ? { number: { text: cardNumber, mode: "hash" as const } } : {}),
     tail: [],
     trims: NO_TRIMS,
+    initialsTogether: inputs.preNeo1099 !== true,
   };
 
   // What the title says that is never cut: the description (the set words and
@@ -2223,8 +2742,8 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   const oneAutograph = inputs.preNeo864 !== true;
   const variationName = titleVariationName(inputs, parts, subject);
   const nameWords = titleNameWords(inputs, naming);
-  if (oneAutograph && subject && saysAutograph(description, nameWords)) {
-    const without = withoutAutographWords(subject, nameWords);
+  if (oneAutograph && subject && saysAutograph(description, nameWords, inputs)) {
+    const without = withoutAutographWords(subject, nameWords, inputs);
     if (without && without !== subject) state.subjectWithout = without;
   }
   const context = [description, variation.name].filter(Boolean).join(" ");
@@ -2263,9 +2782,13 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     if (!oneAutograph) {
       pushChip("auto", "AUTO");
     } else if (
-      !saysAutograph(description, nameWords) &&
-      !(subject && saysAutograph(subject, nameWords)) &&
-      !(variation.is && saysAutograph(variation.name ?? "", nameWords))
+      !saysAutograph(description, nameWords, inputs) &&
+      !(subject && saysAutograph(subject, nameWords, inputs)) &&
+      !(variation.is && saysAutograph(variation.name ?? "", nameWords, inputs)) &&
+      !makerCountsAsAuto(inputs, description, [
+        subject,
+        variation.is ? variation.name : undefined,
+      ])
     ) {
       // NEO-904 (Jason: "only AU or AUTO or Autograph should be in a title,
       // never more than one of those") — the names, the card's name and the
@@ -2289,9 +2812,9 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   // NEO-714 (Jason, 2026-12-01: '"PR #####" is the right format'; "Where /N
   // goes"): the print run that is not numbered sits where /N sits, right
   // after it when a card has both.
-  if (inputs.unnumberedPrintRun) {
-    push("unnumberedPrintRun", unnumberedPrintRunText(inputs.unnumberedPrintRun));
-  }
+  // NEO-1099: one that equals /N is not printed.
+  const unnumbered = titleUnnumberedPrintRun(inputs);
+  if (unnumbered) push("unnumberedPrintRun", unnumberedPrintRunText(unnumbered));
   if (variation.is && inputs.preNeo693 === true) {
     // The name as it was said before NEO-693: verbatim, never cut.
     pushUnlessSaid("variation", variation.name ?? "");
@@ -2301,11 +2824,14 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     // "Variation" alone, never the name twice.
     const name =
       variationName && !alreadySaid(renderTitle(state), variationName) ? variationName : undefined;
-    const text = variationTokenText(name, "full");
+    const unlabelled =
+      inputs.preNeo1099 !== true && name !== undefined && says(name, VARIATION_WORDS);
+    const text = variationTokenText(name, "full", unlabelled);
     pushUnlessSaid("variation", text);
     const token = state.tail[state.tail.length - 1];
-    token.stage = "full";
+    token.stage = unlabelled ? "var" : "full";
     if (name) token.variationName = name;
+    if (unlabelled) token.unlabelled = true;
   }
   if (inputs.isRookie) pushChip("rc", "RC");
   if (inputs.shortPrint && inputs.shortPrint !== "None") pushChip("sp", inputs.shortPrint);
@@ -2364,28 +2890,26 @@ type Repeats = {
   auto: boolean;
   rc: boolean;
   relic: boolean;
-  /** "Memorabilia" is said: RELIC goes at step 22 instead of 25. */
+  /** "Memorabilia" is said: RELIC goes at step 22 instead of 24. */
   memorabilia: boolean;
-  /** "Signature(s)" is said: AUTO goes at step 23 instead of 27. */
+  /** "Signature(s)" is said: only before NEO-1099 does AUTO go earlier for it. */
   signature: boolean;
 };
 
 /**
  * The cut list's steps (NEO-711, Jason 2026-11-30: "when we refer to these we
- * always just use whole numbers"). Steps 1-11 and 14 are quiet cuts, 12, 13 and
- * 15-17 real ones. From
- * `TIDY_UP_STEP` on, a cut that is still out after the refill sends the card
- * to Tidy Up ("there are decisions that a human may want to make
- * differently"), unless the caller made that step quiet (19 and 20 only,
- * `AssessListingTitleOptions.quiet`).
+ * always just use whole numbers"), in NEO-1099's order. A lower number is cut
+ * sooner and refilled later. Which of them send a card to Tidy Up, and which
+ * are a loss, are the two sets of `CUT_TABLE`: a step's number says neither.
  */
 const ROW = {
   /** NEO-693 — the other chips (ERR, UER, FY ...), last first. */
   other: 1,
   base: 2,
+  /** NEO-1099 (NEO-1080): a split season's end ("-27"). Quiet. */
+  seasonEnd: 3,
   /** NEO-693 — "Variation: X" -> "VAR: X", "Variation" -> "VAR". */
-  variationShort: 3,
-  autoRepeat: 4,
+  variationShort: 4,
   rcRepeat: 5,
   relicRepeat: 6,
   /** The top level's type name ("Insert"). */
@@ -2394,73 +2918,163 @@ const ROW = {
   typeName: 8,
   sport: 9,
   secondRookie: 10,
-  rookieAsRc: 11,
   /**
    * NEO-714 — the print run that is not serial numbered ("PR 25812"). Jason,
-   * 2026-12-01: "I would put it as the new number 12. everything before that
-   * is dropping filler words, duplicates or shortening words." A real cut.
+   * 2026-12-01: "everything before that is dropping filler words, duplicates
+   * or shortening words." A real cut, ahead of part of a team.
    */
-  unnumberedPrintRun: 12,
+  unnumberedPrintRun: 11,
   /** Part of a team: the location, or a college team's mascot. */
-  teamPart: 13,
+  teamPart: 12,
   /** NEO-711 — every generational suffix (Jr, Sr, II, III, IV) in the names. */
+  suffix: 13,
+  caseHit: 14,
+  cameo: 15,
+  team: 16,
+  /** NEO-1099 (NEO-1042): only once the whole team has gone. */
+  rookieAsRc: 17,
+  number: 18,
+  /** NEO-1099 (NEO-1042): SP / SSP and RC outlast the team and the number. */
+  shortPrint: 19,
+  rc: 20,
+  /** NEO-693 — "VAR: X" -> "Variation", only when that cut alone fits. */
+  variationToWord: 21,
+  relicMemorabilia: 22,
+  firstName: 23,
+  relic: 24,
+  /** NEO-693 — "VAR: X" -> "VAR" (may run after 21); "VAR" itself is never cut. */
+  variationToVar: 25,
+  auto: 26,
+} as const;
+
+/**
+ * NEO-1099 (existing text is never rewritten): the steps as they were numbered
+ * before it. Frozen: a title written then is recognised by building it again
+ * with these. Never edit a number here.
+ */
+const ROW_BEFORE_NEO1099 = {
+  other: 1,
+  base: 2,
+  variationShort: 3,
+  autoRepeat: 4,
+  rcRepeat: 5,
+  relicRepeat: 6,
+  topTypeName: 7,
+  typeName: 8,
+  sport: 9,
+  secondRookie: 10,
+  rookieAsRc: 11,
+  unnumberedPrintRun: 12,
+  teamPart: 13,
   suffix: 14,
-  /**
-   * NEO-746 (Jason, 2026-12-06: "Case Hit should not be where it is" and "we
-   * should move 21, 25 and 26 to right after 14 so they are above the tidy up
-   * line") — Case Hit, SP / SSP and RC sit above the Tidy Up line, so a cut
-   * still out is shown as left out but never sends the card to Tidy Up.
-   */
   caseHit: 15,
   shortPrint: 16,
   rc: 17,
-  // --- the Tidy Up line ---
   cameo: 18,
   team: 19,
   number: 20,
-  /** NEO-693 — "VAR: X" -> "Variation", only when that cut alone fits. */
   variationToWord: 21,
   relicMemorabilia: 22,
   autoSignature: 23,
   firstName: 24,
   relic: 25,
-  /** NEO-693 — "VAR: X" -> "VAR" (may run after 21); "VAR" itself is never cut. */
   variationToVar: 26,
   auto: 27,
 } as const;
-/**
- * The first Tidy Up step: the cameos (NEO-711, Jason 2026-12-01: "Cameo goes
- * into Tidy Up now").
- */
-const TIDY_UP_ROW: number = ROW.cameo;
 
-/** NEO-1100 — the steps and the Tidy Up line, for the test that keeps the set-builder skill equal to them. */
+/** One build's cut steps: where each sits, and what a cut of it means. */
+type CutTable = {
+  row: Readonly<
+    Record<Exclude<keyof typeof ROW, "seasonEnd">, number> & {
+      /** NEO-1099: a split season's end. A build before it had none. */
+      seasonEnd?: number;
+      /** Only before NEO-1099: AUTO the title already says. */
+      autoRepeat?: number;
+      /** Only before NEO-1099: AUTO beside "Signature", ahead of first names. */
+      autoSignature?: number;
+    }
+  >;
+  /**
+   * A cut of one of these still out after the refill sends the card to Tidy Up
+   * ("there are decisions that a human may want to make differently"), unless
+   * the caller made it quiet (`AssessListingTitleOptions.quiet`).
+   */
+  tidyUp: ReadonlySet<number>;
+  /**
+   * A cut of one of these is a loss: it holds a repeat back from the refill
+   * while it is out.
+   */
+  real: ReadonlySet<number>;
+};
+
+/** A variation held back because the title said it ranks past the list. */
+function variationLatentRow(table: CutTable): number {
+  return table.row.auto + 1;
+}
+
+/**
+ * NEO-1099's table. Tidy Up: the cameos, a whole team, the card number and
+ * steps 21 on. Case Hit, SP / SSP, RC and "Rookie" -> "RC" never send a card
+ * there (NEO-746). The generational suffixes are no loss: never shown as left
+ * out.
+ */
+const CUT_TABLE: CutTable = {
+  row: ROW,
+  tidyUp: new Set([
+    ROW.cameo,
+    ROW.team,
+    ROW.number,
+    ROW.variationToWord,
+    ROW.relicMemorabilia,
+    ROW.firstName,
+    ROW.relic,
+    ROW.variationToVar,
+    ROW.auto,
+  ]),
+  real: new Set([
+    ROW.unnumberedPrintRun,
+    ROW.teamPart,
+    ROW.caseHit,
+    ROW.cameo,
+    ROW.team,
+    ROW.number,
+    ROW.shortPrint,
+    ROW.rc,
+    ROW.variationToWord,
+    ROW.relicMemorabilia,
+    ROW.firstName,
+    ROW.relic,
+    ROW.variationToVar,
+    ROW.auto,
+    ROW.auto + 1,
+  ]),
+};
+
+/** The table and Tidy Up line production ran before NEO-1099, as sets. */
+const CUT_TABLE_BEFORE_NEO1099: CutTable = {
+  row: ROW_BEFORE_NEO1099,
+  tidyUp: new Set([18, 19, 20, 21, 22, 23, 24, 25, 26, 27]),
+  real: new Set([12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]),
+};
+
+function cutTableOf(inputs: Pick<ListingCardInputs, "preNeo1099">): CutTable {
+  return inputs.preNeo1099 === true ? CUT_TABLE_BEFORE_NEO1099 : CUT_TABLE;
+}
+
+/** NEO-1100 — the steps and which send to Tidy Up, for the test that keeps the set-builder skill equal to them. */
 export const TITLE_CUT_STEPS: Readonly<Record<keyof typeof ROW, number>> = ROW;
-export const FIRST_TIDY_UP_STEP = TIDY_UP_ROW;
+export const TITLE_TIDY_UP_STEPS: ReadonlySet<number> = CUT_TABLE.tidyUp;
 
 /** NEO-711 — the Tidy Up step "Drop Team when necessary" makes quiet. */
-export const TIDY_UP_STEP_TEAM = ROW.team;
+export const TIDY_UP_STEP_TEAM: number = ROW.team;
 /** NEO-711 — the Tidy Up step "Drop Number when necessary" makes quiet. */
-export const TIDY_UP_STEP_NUMBER = ROW.number;
-
-/**
- * A step whose cut is a loss: a meaningful token an operator is shown as left
- * out, and one that holds a repeat back from the refill while it is out. Part
- * of the print run (12), part of a team (13), Case Hit, SP and RC (15-17, above
- * the Tidy Up line since NEO-746) and everything below the line (the cameos,
- * 18, on).
- * Not the generational suffixes (14): a dropped suffix is never shown as left
- * out, as it was not while it was a trim.
- */
-function isRealRow(row: number): boolean {
-  return row >= ROW.unnumberedPrintRun && row !== ROW.suffix;
-}
+export const TIDY_UP_STEP_NUMBER: number = ROW.number;
 
 /**
  * What a restore reports: `false` does not apply now (the cut stays out);
  * "partial" fits but gives back only part of the cut (NEO-852: a team said by
  * one of its listed short names), so the cut stays out and the repeats
- * (steps 4-6) are not put back early.
+ * (steps 5-6) are not put back early.
  */
 type Restore = () => void | false | "partial";
 
@@ -2471,10 +3085,12 @@ type Cut = {
   rank: number;
   /** A latent token's text: offered back only while the title does not say it. */
   latentText?: string;
-  /** A token an operator is shown as left out (`isRealRow`). */
+  /** A token an operator is shown as left out (`CutTable.real`). */
   real: boolean;
-  /** Steps 4-6: AUTO, RC or RELIC the title already says. */
+  /** Steps 5-6 (and, before NEO-1099, 4): AUTO, RC or RELIC the title already says. */
   repeat: boolean;
+  /** NEO-1099: steps 7-8 of a filler type name; it goes before any trim. */
+  filler?: true;
   out: boolean;
   /**
    * NEO-693 — the cut does not apply right now (a variation token already past
@@ -2493,7 +3109,8 @@ type Cut = {
 };
 
 /**
- * The cut list, in order (1 = first to go; NEO-609, reordered by NEO-711):
+ * The cut list, in order (1 = first to go; NEO-609, reordered by NEO-711 and
+ * NEO-1099). A build before NEO-1099 uses `ROW_BEFORE_NEO1099`.
  *
  *   1  the other chips (ERR, UER, FY ...), last first (NEO-693); EXCH is one
  *      of them unless the card is autographed, when it rides with AUTO.
@@ -2501,9 +3118,10 @@ type Cut = {
  *      last first among themselves
  *   2  Base: a Base level's word, or a type named Base (a variation card is
  *      built without it)
- *   3  "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693)
- *   4  AUTO, when the title says auto/autograph(s)/autographed (repeat); EXCH
- *      goes with it
+ *   3  a split season's end ("2026-27" -> "2026"; NEO-1080). Quiet: not a
+ *      real cut, never listed as left out
+ *   4  "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693). A name that
+ *      says "Variation" takes no label, so has no such step (NEO-1015)
  *   5  RC, when the title says Rookie/Rookies/RC (repeat)
  *   6  RELIC, when the title says Relic/Relics (repeat)
  *   7  the top level's type name ("Insert": whatever its variant type row is
@@ -2512,13 +3130,12 @@ type Cut = {
  *      down
  *   9  the sport (already skipped when a team name says it)
  *   10 the second "Rookie" (only ever beside a non-repeat RC)
- *   11 "Rookie" -> "RC" inside a level's name, top level first
- *   12 the print run that is not serial numbered, "PR 25812" (NEO-714, Jason
- *      2026-12-01: "I would put it as the new number 12. everything before
- *      that is dropping filler words, duplicates or shortening words."). A
- *      real cut: listed as left out, and a repeat is not put back while it is
- *      out
- *   13 part of each team, last team first, for a team whose row has a
+ *   11 the print run that is not serial numbered, "PR 25812" (NEO-714, Jason
+ *      2026-12-01: "everything before that is dropping filler words,
+ *      duplicates or shortening words."). A real cut: listed as left out, and
+ *      a repeat is not put back while it is out. One that equals /N is never
+ *      in the title at all (NEO-1028)
+ *   12 part of each team, last team first, for a team whose row has a
  *      Location / Name split: a college team drops its mascot ("Michigan
  *      Wolverines" -> "Michigan"), every other team its location ("New York
  *      Yankees" -> "Yankees", NEO-606). A team with no split has none.
@@ -2527,50 +3144,64 @@ type Cut = {
  *      earliest), in place of the automatic form, and the refill tries the
  *      whole name, then each listed name in the operator's own order, keeping
  *      the first that fits. A team with a list and no Location is cut here
- *      too. None fits: the team goes whole at step 19, as ever.
- *   14 every generational suffix word (Jr, Sr, II, III, IV, as
+ *      too. None fits: the team goes whole at step 16, as ever.
+ *   13 every generational suffix word (Jr, Sr, II, III, IV, as
  *      `isGenerationalSuffix` in lib/players/name-fragment reads them) in the
  *      players' and cameos' names, in one cut (NEO-711, Jason 2026-12-01;
- *      the old trim 5, "Jr"). Never listed as left out.
- *   15 Case Hit (NEO-693; above the line since NEO-746, Jason 2026-12-06:
- *      "Case Hit should not be where it is" and "we should move 21, 25 and 26
- *      to right after 14 so they are above the tidy up line"). A real cut:
- *      listed as left out, never a Tidy Up
- *   16 SP / SSP (NEO-746, as 15)
- *   17 RC (NEO-746, as 15)
- *   --- Tidy Up line: from here a cut still out after the refill sends the
- *       card to Tidy Up ---
- *   18 cameos (the people also pictured), last first, each whole name
- *      (NEO-528; below the line since NEO-711, Jason 2026-12-01)
- *   19 whole teams, last first, the shortened ones included ("Drop Team when
- *      necessary" makes it quiet)
- *   20 the card number ("Drop Number when necessary" makes it quiet)
+ *      the old trim 5, "Jr"). Never listed as left out. NEO-1099: before the
+ *      whole team (Jason: "Drop Jr/III before team").
+ *   14 Case Hit (NEO-693). A real cut: listed as left out, never a Tidy Up
+ *      (NEO-746)
+ *   15 cameos (the people also pictured), last first, each whole name
+ *      (NEO-528). Tidy Up
+ *   16 whole teams, last first, the shortened ones included. Tidy Up ("Drop
+ *      Team when necessary" makes it quiet)
+ *   17 "Rookie" -> "RC" inside a level's name, top level first (NEO-1042:
+ *      after the whole team). Never a Tidy Up
+ *   18 the card number. Tidy Up ("Drop Number when necessary" makes it quiet)
+ *   19 SP / SSP (NEO-1042: after the team and the number). A real cut, never a
+ *      Tidy Up (NEO-746)
+ *   20 RC (as 19)
  *   21 "VAR: X" -> "Variation", only when that cut alone brings the title
- *      to the cap (NEO-693)
+ *      to the cap (NEO-693). Tidy Up, as is every step from here on
  *   22 RELIC, when the title says Memorabilia
- *   23 AUTO, when the title says Signature(s) (EXCH with it)
- *   24 first names, last player first, one per cut
- *   25 RELIC
- *   26 "VAR: X" -> "VAR" (NEO-693; may run after 21)
- *   27 AUTO (EXCH with it)
+ *   23 first names, last player first, one per cut (NEO-1025: always before
+ *      AUTO)
+ *   24 RELIC
+ *   25 "VAR: X" -> "VAR" (NEO-693; may run after 21)
+ *   26 AUTO (EXCH with it)
  *
  * NEO-904: AUTO is in the title in its place here unless the description, the
  * card's name or the variation's name says an autograph word (then it is never
- * given, and step 4 is never made). A type name that says one sits out from the
- * start whenever the card is autographed or any of those says one, so no piece
- * hides and comes back as the steps cut.
+ * given). A type name that says one sits out from the start whenever the card
+ * is autographed or any of those says one, so no piece hides and comes back as
+ * the steps cut.
  *
  * Before every cut, while the title is over 80, the small trims are tried
  * (`chooseTrims`: the fewest characters that reach 80); they are not steps.
+ * NEO-1099: they are tried after the last step too.
+ *
+ * NEO-1099 (ruling 13, "filler never costs"): a title that holds "Insert" or
+ * "Parallel" (steps 7-8; no other type name) is never trimmed. When trimming
+ * it would fit, the filler goes instead, top level first, and the trims are
+ * worked out without it (`cutToFit`); it comes back only into a title that
+ * needs no trim. A piece of steps 1-6 (Base aside) that only a trim beside the
+ * filler would fit takes the filler's place too.
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
  * false and the card is flagged `titleOverLimit`.
  *
- * Steps 7, 8, 11 and the levels exist only on the builder's description,
+ * NEO-1099: a maker's name is never one of those autograph words, though
+ * beside "Signature" it stands for the AUTO (`makerCountsAsAuto`). Words held
+ * back (`LevelParts.held`) are no step: `cutToFit` offers them to the finished
+ * title.
+ *
+ * Steps 3, 7, 8, 17 and the levels exist only on the builder's description,
  * never on the box.
  */
-function planCuts(state: TitleState, repeats: Repeats): Cut[] {
+function planCuts(state: TitleState, repeats: Repeats, table: CutTable): Cut[] {
+  const rows = table.row;
   const cuts: Cut[] = [];
   const add = (
     row: number,
@@ -2582,7 +3213,7 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
     cuts.push({
       row,
       rank: cutRank(row, within),
-      real: isRealRow(row),
+      real: table.real.has(row),
       repeat,
       out: false,
       cut,
@@ -2606,7 +3237,7 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
   // here, last first among themselves; the others keep their order.
   tokens("other").forEach((t, index) => {
     add(
-      ROW.other,
+      rows.other,
       () => { t.in = false; },
       [() => { t.in = true; }],
       false,
@@ -2617,13 +3248,21 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
     if (level.base) {
-      add(ROW.base, () => { now.textIn = false; }, [() => { now.textIn = true; }], false, index);
+      add(rows.base, () => { now.textIn = false; }, [() => { now.textIn = true; }], false, index);
     } else if (level.typeBase && now.typeIn) {
-      add(ROW.base, () => { now.typeIn = false; }, [() => { now.typeIn = true; }], false, index);
+      add(rows.base, () => { now.typeIn = false; }, [() => { now.typeIn = true; }], false, index);
     }
   });
+  // Step 3 (NEO-1099): a split season's end.
+  if (state.parts.season && rows.seasonEnd !== undefined) {
+    add(
+      rows.seasonEnd,
+      () => { state.seasonIn = false; },
+      [() => { state.seasonIn = true; }],
+    );
+  }
   // NEO-693 (Jason, 2026-11-29): the variation's words come down in steps
-  // (3, then 17 or 23).
+  // (4, then 21 or 25).
   for (const t of tokens("variation")) {
     if (t.stage === undefined) continue;
     const step = (
@@ -2642,10 +3281,10 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       made.applies = () => t.stage === from;
       if (extra.onlyIfFits) made.onlyIfFits = true;
     };
-    step(ROW.variationShort, "full", "var");
+    step(rows.variationShort, "full", "var");
     if (t.variationName) {
-      step(ROW.variationToWord, "var", "variation", { onlyIfFits: true });
-      step(ROW.variationToVar, "var", "varOnly");
+      step(rows.variationToWord, "var", "variation", { onlyIfFits: true });
+      step(rows.variationToVar, "var", "varOnly");
     }
   }
   // NEO-693 (Jason, 2026-11-29): EXCH goes in the same step as AUTO, so a
@@ -2654,11 +3293,11 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
   const exch = tokens("exch")[0];
   const autos = tokens("auto");
   for (const t of autos) {
-    const row = repeats.auto
-      ? ROW.autoRepeat
-      : repeats.signature
-        ? ROW.autoSignature
-        : ROW.auto;
+    // Before NEO-1099 a repeat went first and AUTO beside "Signature" went
+    // ahead of the first names; the table has neither step now.
+    const row =
+      (repeats.auto ? rows.autoRepeat : repeats.signature ? rows.autoSignature : undefined) ??
+      rows.auto;
     add(
       row,
       () => { t.in = false; if (exch) exch.in = false; },
@@ -2667,43 +3306,44 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
     );
   }
   for (const t of tokens("rc")) {
-    if (repeats.rc) toggle(ROW.rcRepeat, t, true);
-    else toggle(ROW.rc, t);
+    if (repeats.rc) toggle(rows.rcRepeat, t, true);
+    else toggle(rows.rc, t);
   }
   for (const t of tokens("relic")) {
-    if (repeats.relic) toggle(ROW.relicRepeat, t, true);
-    else toggle(repeats.memorabilia ? ROW.relicMemorabilia : ROW.relic, t);
+    if (repeats.relic) toggle(rows.relicRepeat, t, true);
+    else toggle(repeats.memorabilia ? rows.relicMemorabilia : rows.relic, t);
   }
   // Steps 7 and 8: the top level's type name, then each level's below it.
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
     if (!level.typeName || !now.typeIn || level.typeBase) return;
     add(
-      index === 0 ? ROW.topTypeName : ROW.typeName,
+      index === 0 ? rows.topTypeName : rows.typeName,
       () => { now.typeIn = false; },
       [() => { now.typeIn = true; }],
       false,
       index,
     );
+    if (now.filler) cuts[cuts.length - 1].filler = true;
   });
-  for (const t of tokens("sport")) toggle(ROW.sport, t);
-  for (const t of tokens("rookie")) toggle(ROW.secondRookie, t);
+  for (const t of tokens("sport")) toggle(rows.sport, t);
+  for (const t of tokens("rookie")) toggle(rows.secondRookie, t);
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
     if (!level.rc || now.abbreviated) return;
     add(
-      ROW.rookieAsRc,
+      rows.rookieAsRc,
       () => { now.abbreviated = true; },
       [() => { now.abbreviated = false; }],
       false,
       index,
     );
   });
-  // Step 12 (NEO-714, Jason 2026-12-01) — the print run that is not serial
-  // numbered, ahead of part of a team. Meaningful (`real`): listed as left out,
+  // NEO-714 (Jason, 2026-12-01): the print run that is not serial numbered,
+  // ahead of part of a team. Meaningful (`real`): listed as left out,
   // and it holds a repeat back from the refill while it is out.
-  for (const t of tokens("unnumberedPrintRun")) toggle(ROW.unnumberedPrintRun, t);
-  // Step 13 (NEO-606, NEO-711) — a split team gives up part of its name
+  for (const t of tokens("unnumberedPrintRun")) toggle(rows.unnumberedPrintRun, t);
+  // NEO-606, NEO-711: a split team gives up part of its name
   // first, last team first: its location, or a college team's mascot.
   // Meaningful (`real`) like the team it belongs to.
   for (const t of [...tokens("team")].reverse()) {
@@ -2715,7 +3355,7 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       // name that fits is only part of the team back, so the cut stays out.
       const shortest = shortestName(listed);
       add(
-        ROW.teamPart,
+        rows.teamPart,
         () => { t.short = shortest; t.shrunk = true; },
         [
           () => { t.shrunk = false; },
@@ -2731,44 +3371,43 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       continue;
     }
     add(
-      ROW.teamPart,
+      rows.teamPart,
       () => { t.shrunk = true; },
       [() => { t.shrunk = false; }],
       false,
       teamPlace(state, t),
     );
   }
-  // Step 14 (NEO-711) — every generational suffix in the players' and
+  // NEO-711: every generational suffix in the players' and
   // cameos' names, in one cut. Quiet (not `real`): never listed as left out.
   if (state.players.some((p) => hasSuffix(p.full)) || state.cameos.some((c) => hasSuffix(c.name))) {
-    add(ROW.suffix, () => { state.suffixesOut = true; }, [() => { state.suffixesOut = false; }]);
+    add(rows.suffix, () => { state.suffixesOut = true; }, [() => { state.suffixesOut = false; }]);
   }
-  // Step 18 (NEO-528, NEO-711) — the cameos, the first step below the Tidy Up
-  // line. A meaningful cut (`real`), so a repeat is not put back while a
-  // cameo is still out.
+  // NEO-528, NEO-711: the cameos. A meaningful cut (`real`), so a repeat is
+  // not put back while a cameo is still out.
   for (const [index, cameo] of [...state.cameos.entries()].reverse()) {
     add(
-      ROW.cameo,
+      rows.cameo,
       () => { cameo.in = false; },
       [() => { cameo.in = true; }],
       false,
       CAMEO_PLACES - index,
     );
   }
-  for (const t of [...tokens("team")].reverse()) toggle(ROW.team, t);
+  for (const t of [...tokens("team")].reverse()) toggle(rows.team, t);
   const number = state.number;
   if (number) {
-    add(ROW.number, () => { number.mode = "out"; }, [
+    add(rows.number, () => { number.mode = "out"; }, [
       () => { number.mode = "hash"; },
       () => { number.mode = "bare"; },
     ]);
   }
-  for (const t of tokens("caseHit")) toggle(ROW.caseHit, t);
-  for (const t of tokens("sp")) toggle(ROW.shortPrint, t);
+  for (const t of tokens("caseHit")) toggle(rows.caseHit, t);
+  for (const t of tokens("sp")) toggle(rows.shortPrint, t);
   for (const [index, player] of [...state.players.entries()].reverse()) {
     if (player.short === undefined) continue;
     add(
-      ROW.firstName,
+      rows.firstName,
       () => { player.firstOut = true; },
       [() => { player.firstOut = false; }],
       false,
@@ -2814,17 +3453,16 @@ function subjectAsSaid(state: TitleState): string {
 
 /**
  * The latent tokens as cuts already made, ranked where the cut list would
- * have cut them: the sport at step 9, a team at step 19 in its last-first
- * place. The variation is never cut, so a latent one (left out because the
- * title said it) ranks past the list and comes back first, the moment
- * whatever said it has been cut.
+ * have cut them: the sport at its step, a team at the whole-team step in its
+ * last-first place. The variation is never cut, so a latent one (left out
+ * because the title said it) ranks past the list and comes back first, the
+ * moment whatever said it has been cut.
  */
-const VARIATION_LATENT_ROW = ROW.auto + 1;
-function latentCuts(state: TitleState): Cut[] {
+function latentCuts(state: TitleState, table: CutTable): Cut[] {
   const rowOf: Partial<Record<TailKind, number>> = {
-    sport: ROW.sport,
-    team: ROW.team,
-    variation: VARIATION_LATENT_ROW,
+    sport: table.row.sport,
+    team: table.row.team,
+    variation: variationLatentRow(table),
   };
   const out: Cut[] = [];
   for (const token of state.tail) {
@@ -2834,7 +3472,7 @@ function latentCuts(state: TitleState): Cut[] {
       row,
       rank: cutRank(row, token.kind === "team" ? teamPlace(state, token) : 0),
       latentText: token.text,
-      real: isRealRow(row),
+      real: table.real.has(row),
       repeat: false,
       out: true,
       cut: () => { token.in = false; },
@@ -2862,7 +3500,7 @@ function latentCuts(state: TitleState): Cut[] {
 
 /**
  * NEO-711 — the Tidy Up steps a caller may make quiet: "Drop Team when
- * necessary" (step 19) and "Drop Number when necessary" (step 20). Quiet
+ * necessary" (step 16) and "Drop Number when necessary" (step 18). Quiet
  * changes only whether a cut still out sends the card to Tidy Up; the cut
  * order, and so the title, is the same either way.
  */
@@ -2870,10 +3508,10 @@ export type AssessListingTitleOptions = {
   quiet?: { team?: boolean; number?: boolean };
 };
 
-function quietSteps(options: AssessListingTitleOptions): ReadonlySet<number> {
+function quietSteps(options: AssessListingTitleOptions, table: CutTable): ReadonlySet<number> {
   const out = new Set<number>();
-  if (options.quiet?.team) out.add(TIDY_UP_STEP_TEAM);
-  if (options.quiet?.number) out.add(TIDY_UP_STEP_NUMBER);
+  if (options.quiet?.team) out.add(table.row.team);
+  if (options.quiet?.number) out.add(table.row.number);
   return out;
 }
 
@@ -2902,11 +3540,22 @@ function cutToFit(
   tidyUpSteps: number[];
 } {
   const { state, repeats } = fullTitleState(inputs, parts);
+  const table = cutTableOf(inputs);
   const length = () => renderTitle(state).length;
-  const fitsNow = () => length() <= LISTING_TITLE_MAX;
+  // NEO-1099 (ruling 13): a title holding filler fits only with no trim.
+  const fillerIn = () => state.levels.some((l) => l.filler && (l.typeIn || l.heldTypeIn));
+  const fitsUntrimmed = () => {
+    const inForce = state.trims;
+    state.trims = NO_TRIMS;
+    const fits = length() <= LISTING_TITLE_MAX;
+    state.trims = inForce;
+    return fits;
+  };
+  const fitsNow = () =>
+    length() <= LISTING_TITLE_MAX && (!hasTrims(state.trims) || !fillerIn() || fitsUntrimmed());
   // The small trims (NEO-711, NEO-713): the combination of instances that
   // removes the fewest characters and brings the title to 80, or none at all.
-  const chooseForNow = (): TrimSelection | undefined => {
+  const trimsToFit = (): TrimSelection | undefined => {
     state.trims = NO_TRIMS;
     const found: TrimInstance[] = [];
     const untrimmed = renderTitle(state, found).length;
@@ -2914,18 +3563,34 @@ function cutToFit(
     const chosen = chooseTrims(found, untrimmed - LISTING_TITLE_MAX);
     if (!chosen) return undefined;
     state.trims = chosen;
-    const fits = fitsNow();
+    const fits = length() <= LISTING_TITLE_MAX;
     state.trims = NO_TRIMS;
     return fits ? chosen : undefined;
   };
+  const chooseForNow = (): TrimSelection | undefined => {
+    const chosen = trimsToFit();
+    return chosen && hasTrims(chosen) && fillerIn() ? undefined : chosen;
+  };
+
+  const planned = planCuts(state, repeats, table);
+  const done: Cut[] = [];
+  // NEO-1099 (ruling 13): a title holding filler that would need a trim loses
+  // the filler instead (steps 7-8, top level first), and the trims are worked
+  // out without it. A title no trim can bring to the cap keeps it until its
+  // step, so the cut order is otherwise unchanged.
   const trimToFit = (): boolean => {
-    const chosen = chooseForNow();
+    let chosen = trimsToFit();
+    for (const cut of planned) {
+      if (!chosen || !hasTrims(chosen) || !fillerIn()) break;
+      if (!cut.filler || cut.out) continue;
+      cut.cut();
+      cut.out = true;
+      done.push(cut);
+      chosen = trimsToFit();
+    }
     state.trims = chosen ?? NO_TRIMS;
     return chosen !== undefined;
   };
-
-  const planned = planCuts(state, repeats);
-  const done: Cut[] = [];
   // Before step 1, whether or not the card has anything to cut at step 1.
   if (!fitsNow()) trimToFit();
   for (const cut of planned) {
@@ -2942,21 +3607,51 @@ function cutToFit(
     done.push(cut);
   }
   // The steps after the last cut made have nothing to cut on this card, but
-  // they are still steps: the trims are tried before them too, unless that
-  // cut was the last step (27), after which nothing is tried.
+  // they are still steps: the trims are tried before them too. NEO-1099: and
+  // after the last step (26, AUTO), where a build before it tried nothing.
   const last = done[done.length - 1];
-  if (last && last.row < ROW.auto && !fitsNow()) trimToFit();
+  const afterLast = inputs.preNeo1099 !== true;
+  if (last && (afterLast || last.row < table.row.auto) && !fitsNow()) trimToFit();
   // The refill (put-back), most valuable first (the reverse of the cut order).
   // A piece that only fits with some trims re-picks them, whether or not trims
   // were in force.
   // Latent tokens join it in their own places: a team that sat out because
   // the variation said it comes back once the variation is cut.
-  const refill = [...done, ...latentCuts(state)].sort((a, b) => a.rank - b.rank);
+  const refill = [...done, ...latentCuts(state, table)].sort((a, b) => a.rank - b.rank);
   const stillOut = (c: Cut) =>
     c.out && !(c.latentText !== undefined && alreadySaid(renderTitle(state), c.latentText));
-  for (const cut of [...refill].reverse()) {
-    if (!stillOut(cut)) continue;
-    if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
+  // NEO-1099 (ruling 13, "filler never costs"): the pieces of steps 1-6 are
+  // cut ahead of the filler, but one that only a trim beside the filler would
+  // fit takes its place (top level first). Base is of no more use than the
+  // filler, so the two keep their order. When no trim would fit it either,
+  // the cut order stands.
+  const beforeFiller = (c: Cut) => c.row < table.row.topTypeName;
+  let gaveWay = false;
+  const inPlaceOfFiller = () => {
+    const inForce = state.trims;
+    const beside = trimsToFit();
+    state.trims = inForce;
+    if (!beside) return;
+    const taken: Array<TitleState["levels"][number]> = [];
+    for (const level of state.levels) {
+      if (!level.filler || !level.typeIn) continue;
+      level.typeIn = false;
+      taken.push(level);
+      gaveWay = true;
+      const trims = chooseForNow();
+      if (!trims) continue;
+      state.trims = trims;
+      // One taken before the one that made the room may still fit untrimmed.
+      for (const back of taken.slice(0, -1).reverse()) {
+        back.typeIn = true;
+        if (!fitsNow()) back.typeIn = false;
+      }
+      return;
+    }
+  };
+  const putBack = (cut: Cut) => {
+    if (!stillOut(cut)) return;
+    if (cut.repeat && refill.some((d) => d.real && stillOut(d))) return;
     for (const restore of cut.restores) {
       const restored = restore();
       if (restored === false) continue;
@@ -2968,6 +3663,7 @@ function cutToFit(
         const inForce = state.trims;
         state.trims = chooseForNow() ?? inForce;
       }
+      if (!fitsNow() && beforeFiller(cut) && cut.row !== table.row.base) inPlaceOfFiller();
       if (fitsNow()) {
         // NEO-852: a listed short name is only part of the team back.
         cut.out = restored === "partial";
@@ -2975,7 +3671,78 @@ function cutToFit(
       }
       cut.cut();
     }
-  }
+  };
+  for (const cut of [...refill].reverse()) putBack(cut);
+  // A piece tried before the filler gave way has its room now.
+  if (gaveWay) for (const cut of [...refill].reverse()) if (beforeFiller(cut)) putBack(cut);
+
+  // NEO-1099 (ruling 12): the held-back words, last of all. They go only into
+  // the room the finished title has, or in place of filler ("Insert",
+  // "Parallel"): their own level's first, then the other levels' (top level
+  // first). Never in place of a type name that says something ("Autographs",
+  // "Relics"). They are fitted with the trims the title needs WITHOUT the
+  // words taken out: they never add a trim, and never keep one to hold it.
+  state.parts.levels.forEach((level, index) => {
+    if (level.held === undefined) return;
+    const now = state.levels[index];
+    const inForce = state.trims;
+    const typeIn = now.typeIn;
+    if (now.filler) now.typeIn = false;
+    const fitsWithHeld = () => {
+      const trims = chooseForNow();
+      if (!trims) return false;
+      state.trims = trims;
+      now.heldIn = true;
+      if (fitsNow()) return true;
+      now.heldIn = false;
+      return false;
+    };
+    // Another level's filler gives way too, whether it is its type name or
+    // the one its own held words brought (`heldTypeIn`).
+    const taken: Array<{ from: TitleState["levels"][number]; key: "typeIn" | "heldTypeIn" }> = [];
+    let fits = fitsWithHeld();
+    for (const from of state.levels) {
+      if (fits) break;
+      if (from === now || !from.filler) continue;
+      for (const key of ["typeIn", "heldTypeIn"] as const) {
+        if (!from[key]) continue;
+        from[key] = false;
+        taken.push({ from, key });
+        fits = fitsWithHeld();
+      }
+    }
+    if (!fits) {
+      // Nothing made room: every type name goes back where it was.
+      for (const { from, key } of taken) from[key] = true;
+      now.typeIn = typeIn;
+      state.trims = inForce;
+      return;
+    }
+    // The level's own filler comes back, with the type name the held words
+    // bring, when both fit. A type name that says something never left.
+    const ownBack = () => {
+      now.typeIn = typeIn;
+      now.heldTypeIn = level.heldTypeName !== undefined;
+      if (!fitsNow()) {
+        if (now.filler) now.typeIn = false;
+        now.heldTypeIn = false;
+      }
+    };
+    // Back comes what still fits, the lowest level's first (the cut order
+    // reversed). A type name that is not filler was never cheaper than one.
+    if (!now.filler) ownBack();
+    for (const from of [...state.levels].reverse()) {
+      if (from === now) {
+        if (now.filler) ownBack();
+        continue;
+      }
+      for (const gone of taken) {
+        if (gone.from !== from) continue;
+        from[gone.key] = true;
+        if (!fitsNow()) from[gone.key] = false;
+      }
+    }
+  });
 
   // The title is final: the trims on are the fewest characters that bring
   // THIS title to 80 (NEO-713), which words put back may have changed.
@@ -2984,11 +3751,11 @@ function cutToFit(
     state.trims = chooseForNow() ?? inForce;
   }
   const title = renderTitle(state);
-  // Tidy Up: a cut from the line down that the refill could not undo. Only
+  // Tidy Up: a cut of a Tidy Up step that the refill could not undo. Only
   // cuts actually made count: a latent token never was one, and a trim (the
   // "#" included, or a number that came back bare) is not.
   const tidyUpSteps = [
-    ...new Set(done.filter((c) => c.out && c.row >= TIDY_UP_ROW).map((c) => c.row)),
+    ...new Set(done.filter((c) => c.out && table.tidyUp.has(c.row)).map((c) => c.row)),
   ].sort((a, b) => a - b);
   return {
     title,
@@ -3024,7 +3791,7 @@ export function assessListingTitle(
   inputs: ListingCardInputs,
   options: AssessListingTitleOptions = {},
 ): ListingTitleAssessment {
-  const quiet = quietSteps(options);
+  const quiet = quietSteps(options, cutTableOf(inputs));
   const builder = cutToFit(inputs, builderDescriptionParts(inputs), quiet);
   let chosen = builder;
   let boxUsed = false;
@@ -3041,10 +3808,14 @@ export function assessListingTitle(
   }
   const firstNameLost = chosen.firstNamesLost > 0;
   return {
-    title: chosen.title,
+    title: inputs.nnoWordsRemoved === true ? withoutNoNumberWords(chosen.title) : chosen.title,
     fits: chosen.fits,
     firstNameLost,
-    dropped: withoutQuietSteps(inputs, leftOutOfTitle(inputs, chosen.title, { codes: false }), quiet),
+    dropped: withoutQuietSteps(
+      inputs,
+      leftOutOfTitle(inputs, chosen.title, { codes: false }),
+      options,
+    ),
     ...(boxUsed ? { shortNameUsed: true as const } : {}),
     tidyUp: chosen.tidyUp,
     tidyUpSteps: chosen.tidyUpSteps,
@@ -3052,21 +3823,26 @@ export function assessListingTitle(
   };
 }
 
+/** NEO-1099: `title` without its "NNO" words, as the NEO-1075 repair takes them out. */
+function withoutNoNumberWords(title: string): string {
+  return title.split(" ").filter((word) => !saysNoNumber(word)).join(" ").trim();
+}
+
 /**
  * NEO-711 — the left-out list as the flag reads it when a step is quiet: the
- * card's team names (step 19) and its `#<number>` (step 20) are not counted.
+ * card's team names (step 16) and its `#<number>` (step 18) are not counted.
  */
 function withoutQuietSteps(
   inputs: ListingCardInputs,
   dropped: string[],
-  quiet: ReadonlySet<number>,
+  options: AssessListingTitleOptions,
 ): string[] {
-  if (quiet.size === 0) return dropped;
+  if (!options.quiet?.team && !options.quiet?.number) return dropped;
   const teams = new Set(
-    quiet.has(TIDY_UP_STEP_TEAM) ? (inputs.teamNames ?? []).map((t) => t.trim()) : [],
+    options.quiet.team ? (inputs.teamNames ?? []).map((t) => t.trim()) : [],
   );
   const cardNumber = inputs.cardNumber?.trim();
-  const number = quiet.has(TIDY_UP_STEP_NUMBER) && cardNumber ? `#${cardNumber}` : undefined;
+  const number = options.quiet.number && cardNumber ? `#${cardNumber}` : undefined;
   return dropped.filter((value) => !teams.has(value) && value !== number);
 }
 
@@ -3089,10 +3865,11 @@ export function generateListingTitle(inputs: ListingCardInputs): string {
  *
  *   1. description words the text does not carry (year + set, then the
  *      insert's, then the parallel's), unless the text carries the box text,
- *      which stands in for the description. "RC" counts for "Rookie" (step 11);
+ *      which stands in for the description. "RC" counts for "Rookie" (step 17);
  *   2. cameos (NEO-528), last first, each whole name;
  *   3. teams, last first;
- *   4. the card number, as `#<number>` (present with or without its "#");
+ *   4. the card number, as `#<number>` (present with or without its "#";
+ *      NEO-1075: never listed for a card with no number);
  *   5. players, last first: the first name when the surname part is there,
  *      the whole name otherwise;
  *   6. SP/SSP, RC, RELIC, the variation, AUTO, then the print run `/N` and
@@ -3104,7 +3881,7 @@ export function generateListingTitle(inputs: ListingCardInputs): string {
  * Never listed: the "Insert" and "Parallel" labels, the sport, the second
  * "Rookie", AUTO / RC / RELIC when the text already says them (a repeat),
  * anything a small trim changed (NEO-711: "J.T." read as "JT"), and a
- * generational suffix step 14 dropped ("Griffey" for "Griffey Jr."). Display
+ * generational suffix step 13 dropped ("Griffey" for "Griffey Jr."). Display
  * only; nothing is stored from this.
  */
 export function leftOutOfTitle(
@@ -3117,9 +3894,9 @@ export function leftOutOfTitle(
   const bare = new Set(bareWordsOf(text));
   // NEO-711 — the title may have been trimmed ("J.T." -> "JT", "Trout,",
   // "Autograph" for "Autographs" or "Autographed") or lost its names'
-  // suffixes at step 14 ("Griffey" for "Griffey Jr.", "Ripken" for "Ripken
+  // suffixes at step 13 ("Griffey" for "Griffey Jr.", "Ripken" for "Ripken
   // Sr."). A fact is said when it is said as it stands OR when both sides,
-  // read through every trim and step 14 (`foldTrims`), agree: neither is
+  // read through every trim and step 13 (`foldTrims`), agree: neither is
   // ever a loss.
   const folded = foldTrims(text);
   const foldedWords = wordsOf(folded);
@@ -3129,9 +3906,13 @@ export function leftOutOfTitle(
   const add = (value: string) => {
     if (value && !out.includes(value)) out.push(value);
   };
+  const parts = builderDescriptionParts(inputs);
+  // NEO-1099: "2026-27" says the year, and a title that lost "-27" says it too.
+  const season = parts.season;
   const wordIn = (word: string) => {
     const lower = word.toLowerCase();
     if (present.has(lower) || bare.has(bareWord(lower))) return true;
+    if (season && lower === season.year && present.has(`${season.year}${season.end}`)) return true;
     if (lower === "rookie" && present.has("rc")) return true;
     if (lower === "rookies" && present.has("rcs")) return true;
     const foldedWord = wordsOf(foldTrims(word));
@@ -3141,7 +3922,6 @@ export function leftOutOfTitle(
   const phraseIn = (phrase: string) =>
     hasPhrase(words, wordsOf(phrase)) || hasPhrase(foldedWords, wordsOf(foldTrims(phrase)));
 
-  const parts = builderDescriptionParts(inputs);
   const box = inputs.setShortName?.trim();
   // NEO-904 — a title carries one autograph word: when the text says one (in
   // any form, a person's own word aside), none of the description's is left out.
@@ -3149,7 +3929,7 @@ export function leftOutOfTitle(
   const naming0 = titleNaming(inputs);
   const people = personWordsOf(inputs);
   for (const person of naming0.people) for (const word of bareWordsOf(person.full)) people.add(word);
-  const textSaysAutograph = oneAutograph && saysAutograph(text, people);
+  const textSaysAutograph = oneAutograph && saysAutograph(text, people, inputs);
   // The title carries the box text as the generator writes it (the first
   // autograph word only), or whole as an earlier build wrote it.
   if (!(box && (phraseIn(box) || phraseIn(titleBoxText(box, inputs))))) {
@@ -3180,7 +3960,7 @@ export function leftOutOfTitle(
   // NEO-606 — a team the title still names by its nickname is not left out,
   // only its location is: the note lists a team once the title has stopped
   // naming it at all, and the nickname of a split team is read off its row.
-  // NEO-711 — a college team the title names by its school (step 13) is not
+  // NEO-711 — a college team the title names by its school (step 12) is not
   // left out either, and a trimmed title is read through its trims.
   const teams = (inputs.teamNames ?? []).map((t) => t.trim()).filter(Boolean);
   const nicknames = teamNicknames(inputs.teamSplits);
@@ -3201,15 +3981,20 @@ export function leftOutOfTitle(
     if (!named) add(team);
   }
 
-  const cardNumber = inputs.cardNumber?.trim();
+  const cardNumber = titleNumberOf(inputs);
   if (cardNumber) {
     const numberWords = wordsOf(cardNumber);
     const withHash = [`#${numberWords[0]}`, ...numberWords.slice(1)];
     const foldedNumber = wordsOf(foldTrims(cardNumber));
+    // NEO-1099: a number that lost a period and kept its "#" is said too.
+    // Only today's rules: a build before them keeps its reading.
+    const foldedWithHash =
+      inputs.preNeo1099 === true ? [] : [`#${foldedNumber[0]}`, ...foldedNumber.slice(1)];
     if (
       !hasPhrase(words, numberWords) &&
       !hasPhrase(words, withHash) &&
-      !hasPhrase(foldedWords, foldedNumber)
+      !hasPhrase(foldedWords, foldedNumber) &&
+      !hasPhrase(foldedWords, foldedWithHash)
     ) {
       add(`#${cardNumber}`);
     }
@@ -3262,7 +4047,7 @@ export function leftOutOfTitle(
   if (shortPrint && shortPrint !== "None" && !said(shortPrint.toLowerCase())) add(shortPrint);
   if (inputs.isRookie && !repeatOf(ROOKIE_WORDS)) add("RC");
   if (inputs.isRelic && !repeatOf(RELIC_WORDS)) add("RELIC");
-  // NEO-693 — a variation's name can come down to "VAR" (step 26) or
+  // NEO-693 — a variation's name can come down to "VAR" (step 25) or
   // "Variation" (step 21); the name is then what the title left out. A card
   // with no name says only that it is one, and "VAR" or "Variation" says it.
   // The other chips (ERR, UER ...) are never listed: they close the title and
@@ -3286,14 +4071,18 @@ export function leftOutOfTitle(
       add("Variation");
     }
   }
-  if (isAutographed(inputs) && !(oneAutograph ? textSaysAutograph : repeatOf(autoWordsOf(inputs)))) {
+  const saysAuto = oneAutograph
+    ? textSaysAutograph || makerCountsAsAuto(inputs, text, [])
+    : repeatOf(autoWordsOf(inputs));
+  if (isAutographed(inputs) && !saysAuto) {
     add("AUTO");
   }
   if (inputs.printRun && !present.has(`/${inputs.printRun}`)) add(`/${inputs.printRun}`);
   // NEO-714 (Jason, 2026-12-01: "yes left out") — a print run that is not
   // numbered counts as real information, like part of a team.
-  if (inputs.unnumberedPrintRun) {
-    const run = unnumberedPrintRunText(inputs.unnumberedPrintRun);
+  const unnumbered = titleUnnumberedPrintRun(inputs);
+  if (unnumbered) {
+    const run = unnumberedPrintRunText(unnumbered);
     if (!phraseIn(run)) add(run);
   }
   // NEO-693 (Jason, 2026-11-29: "List them") — the other chips (ERR, UER, EXCH,
@@ -3319,7 +4108,8 @@ function holdsEarlierWording(
   tokens: readonly string[],
   piece: string,
 ): boolean {
-  const earlier = wordsOf(titleDescription(preNeo864Inputs(inputs)));
+  // NEO-864's rules alone: NEO-1099's own are no sign of that build.
+  const earlier = wordsOf(titleDescription({ ...inputs, preNeo864: true }));
   if (earlier.join(" ") === wordsOf(titleDescription(inputs)).join(" ")) return false;
   const text = wordsOf(tokens.join(" "));
   const box = inputs.setShortName?.trim();
@@ -3365,7 +4155,7 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
   if (inputs.preNeo864 !== true) {
     const people = personWordsOf(inputs);
     if (
-      bareWordsOf(text).filter((w) => AUTO_WORDS.has(w) && !people.has(w)).length >= 2 ||
+      autographWordCount(inputs, text) >= 2 ||
       holdsEarlierWording(inputs, tokens, piece)
     ) {
       return titleWithPieceBack(preNeo864Inputs(inputs), text, item);
@@ -3376,7 +4166,9 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
   // form (the line can list both when the text says neither).
   if (inputs.preNeo864 !== true) {
     const people = personWordsOf(inputs);
-    if (saysAutograph(piece, people) && saysAutograph(text, people)) return tokens.join(" ");
+    if (saysAutograph(piece, people, inputs) && saysAutograph(text, people, inputs)) {
+      return tokens.join(" ");
+    }
   }
   // The box text stands in for the description exactly when the title carries
   // it (`leftOutOfTitle` reads it the same way).
@@ -3387,6 +4179,9 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
       hasPhrase(wordsOf(foldTrims(text)), wordsOf(foldTrims(box))));
   const parts = box && carriesBox ? boxDescriptionParts(box, inputs) : builderDescriptionParts(inputs);
   const fullState = fullTitleState(inputs, parts).state;
+  // NEO-1099: a title that lost the split season's end is placed against one without it.
+  const season = parts.season;
+  if (season && !tokens.includes(`${season.year}${season.end}`)) fullState.seasonIn = false;
   const full = renderTitle(fullState).split(/\s+/).filter(Boolean);
   const fullBare = full.map(bareWord);
   const textBare = tokens.map(bareWord);
@@ -3431,7 +4226,11 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
       token.variationName &&
       pieceBare.join(" ") === bareWordsOf(token.variationName).join(" ")
     ) {
-      const words = variationTokenText(token.variationName, token.stage).split(/\s+/);
+      const words = variationTokenText(
+        token.variationName,
+        token.stage,
+        token.unlabelled,
+      ).split(/\s+/);
       for (let i = Math.max(0, end - words.length + 1); i <= start; i += 1) {
         if (words.every((w, j) => full[i + j] === w)) {
           start = i;

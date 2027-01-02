@@ -127,7 +127,7 @@ export type PreludeDecision =
       createLeague?: {
         name: string;
         abbreviation?: string;
-        level?: "major" | "minor" | "college" | "international" | "independent" | "other";
+        level?: "major" | "minor" | "college" | "highSchool" | "international" | "independent" | "other";
         yearsActive?: { from: number; to?: number };
         aliases?: string[];
         wikidataId?: string;

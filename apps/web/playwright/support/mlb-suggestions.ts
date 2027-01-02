@@ -131,10 +131,15 @@ export type MlbFieldsSeed = {
     parentClubs?: { parentTeamName: string; fromYear: number; toYear?: number }[];
     mlbamId?: number;
   };
-  /** By exact league name. Replaces the list. */
+  /**
+   * By exact league name; each field is written only when given. `minorLeagueClasses` is set
+   * once, on a league with none. `splitSeason` (NEO-1099) makes a set in that league title its
+   * year "2026-27": only on a league the spec made, never the NBA's or NHL's (every shard's).
+   */
   league?: {
     name: string;
-    minorLeagueClasses: {
+    splitSeason?: boolean;
+    minorLeagueClasses?: {
       class: "aaa" | "aa" | "high-a" | "single-a" | "short-season-a" | "rookie-advanced" | "rookie";
       fromYear: number;
       toYear?: number;

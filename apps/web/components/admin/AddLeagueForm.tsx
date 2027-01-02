@@ -53,6 +53,7 @@ export type LeagueLevel =
   | "major"
   | "minor"
   | "college"
+  | "highSchool"
   | "international"
   | "independent"
   | "other";
@@ -79,13 +80,13 @@ export interface CreatedLeague {
 }
 
 /**
- * The six levels, in the order an operator thinks about them: the two
- * professional tiers a card most often names, then the three that explain an
+ * The seven levels, in the order an operator thinks about them: the two
+ * professional tiers a card most often names, then the four that explain an
  * unfamiliar league, then the escape hatch.
  *
  * A button group rather than a select, and that is the one real interface
- * decision on this form. Six short, mutually exclusive values that all fit on
- * two lines — a select would hide five of six behind a click, and "which of
+ * decision on this form. Seven short, mutually exclusive values that wrap onto
+ * a few lines — a select would hide six of seven behind a click, and "which of
  * these is set, and is one set at all?" is the exact question an operator opens
  * this panel to answer. A group answers it without being opened.
  */
@@ -93,6 +94,7 @@ export const LEVELS: ReadonlyArray<{ value: LeagueLevel; label: string }> = [
   { value: "major", label: "Major" },
   { value: "minor", label: "Minor" },
   { value: "college", label: "College" },
+  { value: "highSchool", label: "High School" },
   { value: "international", label: "International" },
   { value: "independent", label: "Independent" },
   { value: "other", label: "Other" },
@@ -133,7 +135,7 @@ const LEVEL_GROUP_SELECTOR = "[data-level-group]";
  * Level is required and silent (no hint line, no alert — "we don't need more
  * words"), so a create control that is held ONLY because no level is pressed
  * answers a press by putting the operator on the group: a screen reader then
- * announces "Level, radio group, required" and the six choices, which is the
+ * announces "Level, radio group, required" and the seven choices, which is the
  * reason the press did nothing, said by the control that resolves it.
  *
  * Queried, never a captured ref: the group belongs to a child form, and the
@@ -154,7 +156,7 @@ export function focusLevelChoice(scope: ParentNode | null | undefined): void {
 }
 
 /**
- * The level, as a six-way radio group — a SINGLE-SELECT that cannot be cleared.
+ * The level, as a seven-way radio group — a SINGLE-SELECT that cannot be cleared.
  *
  * NEO-331: level is required (Jason, 2026-10-10: "force a choice"). A new
  * league opens with nothing checked, so the operator has to make the call

@@ -622,6 +622,7 @@ const levelValidator = v.union(
   v.literal("major"),
   v.literal("minor"),
   v.literal("college"),
+  v.literal("highSchool"),
   v.literal("international"),
   v.literal("independent"),
   v.literal("other"),

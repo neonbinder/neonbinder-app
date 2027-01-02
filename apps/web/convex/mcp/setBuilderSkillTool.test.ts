@@ -7,7 +7,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { api } from "../_generated/api";
-import { FIRST_TIDY_UP_STEP, TITLE_CUT_STEPS } from "../features/generateListing";
+import { TITLE_CUT_STEPS, TITLE_TIDY_UP_STEPS } from "../features/generateListing";
 import schema from "../schema";
 import { MCP_TOOLS, toolsForScopes, type WriteToolContext } from "./registry";
 import { handleMcpPost, type McpDeps } from "./server";
@@ -81,37 +81,43 @@ describe("mcpAccess.setBuilderSkill", () => {
 });
 
 describe("the skill's title rules (NEO-1100)", () => {
-  // What each step's line in the skill must say. A step added, moved or removed in the generator
-  // fails here until `references/titles-and-captions.md` says the same.
+  // What each step's line in the skill must say. A step added, moved or removed in the generator,
+  // or one that changes sides of Tidy Up, fails here until `references/titles-and-captions.md` says the same.
   const SAYS: Record<keyof typeof TITLE_CUT_STEPS, RegExp> = {
     other: /^Other tags/,
     base: /"Base"/,
+    seasonEnd: /^The "-27" of a split season/,
     variationShort: /^"Variation: X" becomes "VAR: X"/,
-    autoRepeat: /^A repeated AUTO/,
     rcRepeat: /^A repeated RC/,
     relicRepeat: /^A repeated RELIC/,
     topTypeName: /^The first type word/,
     typeName: /^Further type words/,
     sport: /^The sport/,
     secondRookie: /^A second "Rookie"/,
-    rookieAsRc: /^"Rookie" becomes "RC"/,
     unnumberedPrintRun: /^A print run that is not a serial number/,
     teamPart: /^Part of the team name/,
     suffix: /^Jr\., Sr\./,
     caseHit: /^Case Hit$/,
-    shortPrint: /^SP \/ SSP$/,
-    rc: /^RC$/,
     cameo: /^Cameo names$/,
     team: /^The whole team$/,
+    rookieAsRc: /^"Rookie" becomes "RC"/,
     number: /^The card number$/,
+    shortPrint: /^SP \/ SSP$/,
+    rc: /^RC$/,
     variationToWord: /^"VAR: X" becomes "Variation"/,
     relicMemorabilia: /^RELIC, when .*Memorabilia/,
-    autoSignature: /^AUTO, when .*Signature/,
     firstName: /^First names$/,
     relic: /^RELIC$/,
     variationToVar: /^"VAR: X" becomes "VAR"$/,
     auto: /^AUTO$/,
   };
+
+  // "15, 16, 18 or 21 to 26" -> every step it names.
+  const stepsNamed = (said: string): number[] =>
+    said.split(/, | or /).flatMap((part) => {
+      const [from, to = from] = part.split(" to ").map(Number);
+      return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    });
 
   test("its shortening order is the generator's", () => {
     const text = SET_BUILDER_SKILL_FILES["references/titles-and-captions.md"];
@@ -120,7 +126,9 @@ describe("the skill's title rules (NEO-1100)", () => {
     const steps = new Map(lines.map((m) => [Number(m[1]), m[2]] as const));
     expect(lines).toHaveLength(Object.keys(TITLE_CUT_STEPS).length);
     expect(steps.size).toBe(lines.length);
-    expect(section).toContain(`still in place at step ${FIRST_TIDY_UP_STEP} or later sends the card to Tidy Up`);
+    const tidyUp = section.match(/A cut still in place at steps (.+?) sends the card to Tidy Up/);
+    expect(tidyUp, "the Tidy Up sentence").not.toBeNull();
+    expect(stepsNamed(tidyUp![1])).toEqual([...TITLE_TIDY_UP_STEPS].sort((a, b) => a - b));
     for (const [name, step] of Object.entries(TITLE_CUT_STEPS)) {
       expect(steps.get(step), name).toMatch(SAYS[name as keyof typeof SAYS]);
     }

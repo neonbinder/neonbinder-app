@@ -68,6 +68,7 @@ import {
   LEAGUE_BEARING_LEVELS,
   effectiveSetLeagueIds,
   effectiveSetLeagues,
+  effectiveSplitSeason,
   newSelectorLeagueCache,
   sportOfSelectorOption,
   type SelectorLeagueCache,
@@ -389,6 +390,9 @@ export const selectorOptionLeaguesValidator = v.object({
   effective: v.array(leagueSummaryValidator),
   inheritedFrom: v.union(v.id("selectorOptions"), v.null()),
   sportLeagues: v.array(leagueSummaryValidator),
+  // NEO-1099 — the row's cards title their year "2026-27"
+  // (`effectiveSplitSeason`); absent means no. The panel's sample title.
+  splitSeason: v.optional(v.boolean()),
 });
 
 /**
@@ -406,6 +410,7 @@ export async function readSelectorOptionLeagues(
   effective: LeagueSummary[];
   inheritedFrom: Id<"selectorOptions"> | null;
   sportLeagues: LeagueSummary[];
+  splitSeason?: boolean;
 }> {
   const row = await ctx.db.get(selectorOptionId);
   if (!row) return { own: null, effective: [], inheritedFrom: null, sportLeagues: [] };
@@ -420,6 +425,7 @@ export async function readSelectorOptionLeagues(
     effective: own ?? (await summariesFor(ctx, effective.leagueIds)),
     inheritedFrom: own ? null : effective.fromId,
     sportLeagues,
+    ...((await effectiveSplitSeason(ctx, row._id, [row])) ? { splitSeason: true } : {}),
   };
 }
 

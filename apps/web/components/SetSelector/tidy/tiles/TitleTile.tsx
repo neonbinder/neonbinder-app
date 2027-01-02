@@ -618,9 +618,15 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
             // The whole description, never cut: past the cap the tail is pink
             // and the operator trims it (NEO-839).
             const inputs = previewData?.inputs;
+            // NEO-1099: with the plain year, not "2026-27". A saved name is
+            // used as typed, so its "-27" could never be cut.
             const current = inputs
               ? inputs.setShortName?.trim() ||
-                titleDescription({ ...inputs, setShortName: undefined }).trim()
+                titleDescription({
+                  ...inputs,
+                  setShortName: undefined,
+                  splitSeason: undefined,
+                }).trim()
               : "";
             // Committed now so the field exists to focus in this same click: a
             // caret placed on a later frame would land on top of anything typed

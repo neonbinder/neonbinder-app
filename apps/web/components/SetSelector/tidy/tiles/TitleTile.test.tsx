@@ -351,6 +351,20 @@ describe("TitleTile set name for every card: what the field opens on", () => {
     );
   });
 
+  it("opens on the plain year for a split season (NEO-1099)", () => {
+    previewResult = {
+      title: SHORT,
+      coreFits: true,
+      dropped: [],
+      inputs: { ...inputs, year: "2026", splitSeason: true },
+    };
+    renderTile(cardOf("c1"));
+    open();
+    expect((screen.getByLabelText("Set name in titles") as HTMLTextAreaElement).value).toBe(
+      "2026 Topps Chrome Update",
+    );
+  });
+
   it("opens on the whole description, never cut at 80 (NEO-839)", () => {
     const setName = "Score ".repeat(30).trim();
     previewResult = {

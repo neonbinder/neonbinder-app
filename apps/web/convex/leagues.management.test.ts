@@ -93,6 +93,7 @@ async function insertLeague(
       | "major"
       | "minor"
       | "college"
+      | "highSchool"
       | "international"
       | "independent"
       | "other";
@@ -486,6 +487,7 @@ describe("leagues.listForManagement", () => {
     await insertLeague(t, { name: "Atlantic League", sportId, level: "independent" });
     await insertLeague(t, { name: "Nippon Professional Baseball", sportId, level: "international" });
     await insertLeague(t, { name: "SEC", sportId, level: "college" });
+    await insertLeague(t, { name: "Alabama HSAA", sportId, level: "highSchool" });
     await insertLeague(t, { name: "Texas League", sportId, level: "minor" });
     await insertLeague(t, { name: "Pacific Coast League", sportId, level: "minor" });
     await insertLeague(t, { name: "Major League Baseball", sportId, level: "major" });
@@ -507,11 +509,12 @@ describe("leagues.listForManagement", () => {
       "Pacific Coast League",
       "Texas League",
       "SEC",
+      "Alabama HSAA",
       "Nippon Professional Baseball",
       "Atlantic League",
       "Zed Other League",
     ]);
-    expect(result.totalCount).toBe(7);
+    expect(result.totalCount).toBe(8);
     // Present for shape parity with players/teams; leagues are a small enough
     // set that the query collects them all.
     expect(result.truncated).toBe(false);
