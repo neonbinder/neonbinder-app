@@ -460,14 +460,16 @@ function getOffers(s: EbaySellerState, query: URLSearchParams): EbayAnswer {
 }
 
 /**
- * The one package type eBay's sandbox refused at publishOffer (NEO-798, capture
- * 2026-12-11: CALCULATED "USPS Ground Advantage" policy, 6 oz,
- * 10 x 6 x 1 in): errorId 25101 "Invalid <ShippingPackage>.", where
- * PACKAGE_THICK_ENVELOPE on the same item, offer and policy published. Only
- * what was probed is enforced: other package types, and a FLAT_RATE policy,
- * are accepted here, though eBay may refuse more (UNVERIFIED).
+ * The package types eBay's sandbox refused at publishOffer on a CALCULATED
+ * "USPS Ground Advantage" policy, errorId 25101 "Invalid <ShippingPackage>.":
+ * PADDED_BAGS (NEO-798, 2026-12-11: 6 oz, 10 x 6 x 1 in; the same item, offer
+ * and policy published as PACKAGE_THICK_ENVELOPE) and MAILING_BOX (NEO-1182,
+ * 2027-01-01: 64 oz, 12 x 6 x 5 in; the same item published with no
+ * packageType at all). Only what was probed is enforced: other package types,
+ * a missing one, and a FLAT_RATE policy, are accepted here, though eBay may
+ * refuse more (UNVERIFIED).
  */
-const PACKAGE_REFUSED_ON_CALCULATED_USPS = "PADDED_BAGS";
+const PACKAGES_REFUSED_ON_CALCULATED_USPS: ReadonlySet<unknown> = new Set(["PADDED_BAGS", "MAILING_BOX"]);
 
 /** A fulfillment policy with a CALCULATED option that has a USPS service. */
 function isCalculatedUsps(p: Policy): boolean {
@@ -491,7 +493,7 @@ function publish(s: EbaySellerState, offerId: string): EbayAnswer {
   const lp = o.listingPolicies;
   const fulfillment = s.fulfillment.get(String(lp.fulfillmentPolicyId));
   if (!fulfillment) return err(400, 25007);
-  if (item.packageWeightAndSize?.packageType === PACKAGE_REFUSED_ON_CALCULATED_USPS && isCalculatedUsps(fulfillment)) return err(400, 25101);
+  if (PACKAGES_REFUSED_ON_CALCULATED_USPS.has(item.packageWeightAndSize?.packageType) && isCalculatedUsps(fulfillment)) return err(400, 25101);
   if (!s.payment.has(String(lp.paymentPolicyId)) || !s.returns.has(String(lp.returnPolicyId))) return err(400, 25002);
   const loc = s.locations.get(o.merchantLocationKey);
   if (!loc || loc.status !== "ENABLED") return err(400, 25002);

@@ -26,6 +26,8 @@ export interface CaptureSink {
   uploadCapture(c: StoredCapture): Promise<{ verdict: string; paths: string[] }>;
 }
 
+/** Every object a capture or probe makes is named with this. */
+const CAPTURE_PREFIX = "NBCAPTURE-";
 export const CAPTURE_SKU_RE = /^NBCAPTURE-(SBX|PRD)-(\d{8})$/;
 export const LOCATION_KEY = "neonbinder-main";
 const CATEGORY_ID = "261328";
@@ -131,6 +133,21 @@ function firstId(r: EbayResponse, list: string, field: string): string | null {
   if (!Array.isArray(arr) || arr.length === 0) return null;
   const v = (arr[0] as Record<string, unknown> | undefined)?.[field];
   return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+/**
+ * The first fulfillment policy that no capture or probe made: an
+ * `NBCAPTURE-...` one left on the sandbox account cannot be deleted there
+ * (NEO-1182), and its terms are not the ones this capture lists with.
+ */
+function firstOwnFulfillmentId(r: EbayResponse): string | null {
+  const arr = r.body && typeof r.body === "object" ? (r.body as { fulfillmentPolicies?: unknown }).fulfillmentPolicies : undefined;
+  if (!Array.isArray(arr)) return null;
+  const own = arr.filter((p) => {
+    const name = p && typeof p === "object" ? (p as { name?: unknown }).name : undefined;
+    return !(typeof name === "string" && name.startsWith(CAPTURE_PREFIX));
+  });
+  return firstId({ ...r, body: { fulfillmentPolicies: own } }, "fulfillmentPolicies", "fulfillmentPolicyId");
 }
 
 function offersOf(r: EbayResponse): Array<{ offerId: string; status: string }> {
@@ -586,11 +603,11 @@ export async function runSandboxCapture(deps: SandboxDeps): Promise<SandboxOutco
 
     made.item = true;
     keep("bulkItems", await api.call(C.bulkItems(inventoryItem(sku, "NB capture sandbox item", SANDBOX_IMAGE_URL))));
-    const fulfillmentPolicyId = firstId(ful, "fulfillmentPolicies", "fulfillmentPolicyId");
+    const fulfillmentPolicyId = firstOwnFulfillmentId(ful);
     const paymentPolicyId = made.payment ?? firstId(pay, "paymentPolicies", "paymentPolicyId");
     const returnPolicyId = made.ret ?? firstId(ret, "returnPolicies", "returnPolicyId");
     if (!fulfillmentPolicyId || !paymentPolicyId || !returnPolicyId) {
-      report("no fulfillment policy on the sandbox seller (or a policy create failed): the offer, publish and PUT steps are skipped");
+      report("no fulfillment policy but NBCAPTURE- ones on the sandbox seller (or a policy create failed): the offer, publish and PUT steps are skipped");
     } else {
       const policies = { fulfillmentPolicyId, paymentPolicyId, returnPolicyId };
       const bo = await api.call(C.bulkOffers(offer(sku, "12.50", policies, locKey)));
