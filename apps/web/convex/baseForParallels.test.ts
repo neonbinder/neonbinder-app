@@ -28,9 +28,11 @@ type SO = Id<"selectorOptions">;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 async function seed(t: T, opts: { base?: boolean; built?: ("gold" | "silver")[] } = {}) {
@@ -151,6 +153,29 @@ describe("baseCountsForParallels", () => {
     const w = await seed(t, { built: ["gold"] });
     await t.run(async (ctx) => ctx.db.patch(w.set, { platformData: { bsc: { b0: "x" } } }));
     expect(await counts(t, w)).toBe(false);
+  });
+
+  describe("while SportLots is paused", () => {
+    beforeEach(() => {
+      vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
+    });
+
+    test.each([
+      ["its own", "base"],
+      ["the set row's", "set"],
+    ] as const)("a SportLots link (%s) does not count", async (_name, row) => {
+      const t = convexTest(schema, modules);
+      const w = await seed(t, { built: ["gold"] });
+      await t.run(async (ctx) => ctx.db.patch(w[row], { platformData: { sportlots: { s0: "x" } } }));
+      expect(await counts(t, w)).toBe(false);
+    });
+
+    test("a Base's own BSC link still counts", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seed(t, { built: ["gold"] });
+      await t.run(async (ctx) => ctx.db.patch(w.base, { platformData: { bsc: { b0: "x" } } }));
+      expect(await counts(t, w)).toBe(true);
+    });
   });
 
   test("a Base with cards counts, whether or not its count says so", async () => {

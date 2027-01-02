@@ -75,7 +75,8 @@ export function useBuildTidyAll(jobs: readonly SetUpJobView[] | undefined) {
     const first = derived.find(({ state }) => state === "tidy");
     if (!first) return false;
     // Every row starts a new sitting with the run (not on the row switch inside it).
-    for (const row of tidyRows) if (row.tidy) resetSitting(row.id);
+    // A row that has nothing to tidy yet may by the time the run reaches it.
+    for (const row of tidyRows) resetSitting(row.id);
     tidyAll.start(first.job.leafId);
     return true;
   }, [derived, tidyRows, tidyAll]);

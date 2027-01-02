@@ -104,6 +104,8 @@ export const listsSettled = internalMutation({
       patch.fetchAskAgain = undefined;
       patch.fetchAsks = nextAskNumber(run);
       patch.fetchListsState = "running";
+      // An ask of the lists like any other, so it is stamped like one (`applyFetchRequest`).
+      patch.lastActivityAt = Date.now();
     }
     await ctx.db.patch(run._id, patch);
     return null;

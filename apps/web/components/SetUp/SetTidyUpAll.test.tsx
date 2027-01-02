@@ -10,6 +10,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SetTidyUpAll from "./SetTidyUpAll";
 import { useBuildTidyAll } from "./useBuildTidyAll";
+import { EMPTY_SITTING, loadSitting, resetSitting, saveSitting } from "@/components/SetSelector/tidy/walk-order";
 import type { SetUpJobView } from "./setUpApi";
 
 const hoisted = vi.hoisted(() => ({
@@ -135,6 +136,19 @@ describe("SetTidyUpAll", () => {
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     expect(where()).toBe(BASE_URL);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("starts every row's sitting anew, a row with nothing to tidy yet too", async () => {
+    hoisted.attention = { i1: PINK, i2: CLEAN };
+    for (const id of ["i1", "i2"]) resetSitting(id);
+    const skipped = { passed: ["c1"], trail: ["c1"], reviewing: [] };
+    saveSitting("i1", skipped);
+    saveSitting("i2", skipped);
+    renderIt([job("i1"), job("i2")]);
+    await waitFor(() => expect(button()).not.toBeNull());
+    fireEvent.click(button()!);
+    expect(loadSitting("i1")).toEqual(EMPTY_SITTING);
+    expect(loadSitting("i2")).toEqual(EMPTY_SITTING);
   });
 
   it("keeps the same walk mounted when the last pink card clears mid-walk", async () => {

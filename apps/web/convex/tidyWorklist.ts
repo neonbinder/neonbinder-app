@@ -1036,9 +1036,9 @@ const worklistResultValidator = v.object({
     awaitingTeamLookup: v.number(),
     /** NEO-1147: distinct names on cards still waiting on the team lookup. */
     namesAwaitingLookup: v.number(),
-    /** Questions listed (`countsOnly`: how many there are, none listed). */
+    /** Every question on this page's leaves, listed on this page or not. */
     questions: v.number(),
-    /** Questions of this page's leaves not listed yet: they come on the next pages. */
+    /** How many of them are still to be listed: they come on the next pages (`countsOnly`: 0). */
     questionsMore: v.number(),
   }),
   leaves: v.array(
@@ -1418,7 +1418,7 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
       check: accepted.reduce((n, s) => n + s.check, 0),
       awaitingTeamLookup: accepted.reduce((n, s) => n + s.awaiting, 0),
       namesAwaitingLookup: namesAwaitingLookupKeys(accepted.flatMap((s) => [...s.cards.values()])).size,
-      questions: countsOnly ? grouped.length : questions.length,
+      questions: grouped.length,
       questionsMore,
     },
     leaves,

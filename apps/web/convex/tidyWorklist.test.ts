@@ -786,7 +786,8 @@ describe("setWorklist: cursor, budget and caps", () => {
       questionsMax: 5,
     });
     expect(out.questions).toHaveLength(5);
-    expect(out.counts).toMatchObject({ questions: 5, questionsMore: 2 });
+    // `questions` is every question on the page's checklists, listed or not.
+    expect(out.counts).toMatchObject({ questions: 7, questionsMore: 2 });
     expect(out.complete).toBe(false);
     const next = await t.action(internal.tidyWorklist.setWorklistAs, {
       userId: "user_worklist_admin",
@@ -818,7 +819,7 @@ describe("setWorklist: cursor, budget and caps", () => {
       questionsMax: 3,
     });
     expect(first.questions.map((q) => q.printed)).toEqual(["Name One", "Name Two", "Name Three"]);
-    expect(first.counts).toMatchObject({ leaves: 11, leavesTotal: 11, cards: 4, fix: 4, questionsMore: 1 });
+    expect(first.counts).toMatchObject({ leaves: 11, leavesTotal: 11, cards: 4, fix: 4, questions: 4, questionsMore: 1 });
     expect(first.complete).toBe(false);
     const second = await t.action(internal.tidyWorklist.setWorklistAs, {
       userId: "user_worklist_admin",

@@ -371,12 +371,19 @@ function snapshot(card: Card, names: CardNames): Record<CardChangeField, string 
   };
 }
 
-/** The fields that read differently, in a fixed order. */
+/**
+ * The fields that read differently, in a fixed order. Players and teams are also
+ * changed when their ids are: two of them can share one name.
+ */
 export function cardChanges(before: Card, after: Card, names: CardNames): CardChange[] {
   const was = snapshot(before, names);
   const now = snapshot(after, names);
+  const moved: Partial<Record<CardChangeField, boolean>> = {
+    players: !sameList(before.playerIds ?? [], after.playerIds ?? []),
+    teams: !sameList(before.teamOnCardIds ?? [], after.teamOnCardIds ?? []),
+  };
   return (Object.keys(was) as CardChangeField[])
-    .filter((field) => was[field] !== now[field])
+    .filter((field) => was[field] !== now[field] || moved[field] === true)
     .map((field) => ({ field, before: was[field], after: now[field] }));
 }
 

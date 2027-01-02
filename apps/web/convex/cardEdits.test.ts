@@ -1255,6 +1255,39 @@ describe("edit: another sport", () => {
     expect((await get(t, a)).teamOnCardIds).toEqual([f.chargers]);
   });
 
+  test("a swap between two of one name shows the change and its mark", async () => {
+    const t = harness();
+    const w = await world(t);
+    const f = await football(t);
+    const { mlb, nfl, namesake } = await t.run(async (ctx) => {
+      const league = (await ctx.db.query("leagues").collect()).find((l) => l.sportId === w.sport)!._id;
+      const nflLeague = (await ctx.db.query("leagues").collect()).find((l) => l.sportId === f.sport)!._id;
+      return {
+        mlb: await addTeam(ctx, { sport: w.sport, league }, "New York", "Giants"),
+        nfl: await addTeam(ctx, { sport: f.sport, league: nflLeague }, "New York", "Giants"),
+        namesake: await addPlayer(ctx, { sport: f.sport }, "Pete Rose"),
+      };
+    });
+    const a = await card(t, w, { players: [{ id: w.rose }], teams: [mlb] });
+
+    const teams = await edit(t, w, { swap: { kind: "team", playerId: w.rose, fromTeamId: mlb, toTeamId: nfl } });
+    expect(teams.counts.applied).toBe(1);
+    expect(teams.cards[0].changes).toContainEqual({
+      field: "teams",
+      before: "New York Giants",
+      after: "New York Giants",
+      otherSport: true,
+    });
+
+    const players = await edit(t, w, { swap: { kind: "player", fromPlayerId: w.rose, toPlayerId: namesake } });
+    expect(players.cards[0].changes).toContainEqual({
+      field: "players",
+      before: "Pete Rose",
+      after: "Pete Rose",
+      otherSport: true,
+    });
+  });
+
   test("the set's own sport, and a player who also plays it, carry no mark", async () => {
     const t = harness();
     const w = await world(t);

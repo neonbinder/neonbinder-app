@@ -7,7 +7,8 @@
  *
  * Only an empty Base with nothing to build from, beside a Parallel type that already holds a list
  * with cards, is passed over. An empty Base that can still fill itself counts (the Base's checklist
- * fetch also walks the SET row's SportLots link, so that link counts for it), and so does an empty
+ * fetch also walks the SET row's SportLots link, so that link counts for it while SportLots isn't
+ * paused), and so does an empty
  * Base on a set where no parallel is built yet. Whether the Base ROW exists (Set Up eligibility, the
  * variant-type kinds a set has) is a different question and is not answered here.
  */
@@ -15,6 +16,7 @@
 import { v } from "convex/values";
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { pausedSides } from "./marketplacePause";
 import { slotIds } from "./platformSlots";
 import { variantTypeKind } from "./variantRole";
 import {
@@ -108,7 +110,8 @@ async function hasJobUnderWay(ctx: ReadCtx, base: Row): Promise<boolean> {
  * `base` is the set's one Base row, `variantTypes` every variant-type row of the same set. False
  * only when all three hold: it has no cards; it has nothing to build from (no marketplace link on
  * either side, no SportLots link on the set row, no linked checklist section, no job queued or
- * building); and a Parallel type of the set holds a list with cards.
+ * building; a SportLots link counts only while SportLots isn't paused); and a Parallel type of the
+ * set holds a list with cards.
  *
  * The cheapest answers come first, so a set with a built Base, or with no built parallel, costs no
  * read.
@@ -120,9 +123,12 @@ export async function baseCountsForParallels(
 ): Promise<boolean> {
   if ((base.cardCount ?? 0) > 0) return true;
   if (!(await parallelTypeHoldsCards(ctx, variantTypes))) return true;
-  if (slotIds(base, "bsc").length > 0 || slotIds(base, "sportlots").length > 0) return true;
+  // A paused SportLots is not asked, so its link can't fill the Base.
+  const sportlots = !pausedSides().has("sportlots");
+  if (slotIds(base, "bsc").length > 0) return true;
+  if (sportlots && slotIds(base, "sportlots").length > 0) return true;
   if (await rowHoldsCards(ctx, base)) return true;
-  if (await setHasSportlotsLink(ctx, base)) return true;
+  if (sportlots && (await setHasSportlotsLink(ctx, base))) return true;
   if (await hasChecklistSection(ctx, base)) return true;
   return await hasJobUnderWay(ctx, base);
 }

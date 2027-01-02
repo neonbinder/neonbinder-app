@@ -809,10 +809,15 @@ export async function ensureRunState(
 ): Promise<{ run: Doc<"setUpRuns">; rearm: boolean }> {
   const existing = await runOfSet(ctx, set._id);
   if (existing) {
-    await touchRunActivity(ctx, existing, now);
-    if (onlyNew || !(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
+    const keep = async () => {
+      await touchRunActivity(ctx, existing, now);
+      return { run: existing, rearm: false };
+    };
+    if (onlyNew || !(await runIsFinished(ctx, existing))) return keep();
     const state = await setUpStateOf(ctx, set);
-    if (!state.linking) return { run: existing, rearm: false };
+    if (!state.linking) return keep();
+    // NEO-1176: on this run (`rearm`) `lastActivityAt` also says when the lists were last asked for
+    // (`fetchSettledSinceBuilt`), so arriving here does not touch it: `go` does, and a lists ask does.
     // This door is also the fetch start's and the driver's: nothing here touches the fetch counters.
     if (existing.linking !== true) await ctx.db.patch(existing._id, { linking: true as const });
     return { run: (await ctx.db.get(existing._id))!, rearm: true };
@@ -846,10 +851,7 @@ export async function ensureRun(
   userId: string,
   now: number,
 ): Promise<Doc<"setUpRuns">> {
-  const { run, rearm } = await ensureRunState(ctx, set, userId, now);
-  // NEO-1176: only the fetch comes through here, so on a finished run with cards left to link this
-  // is when a fetch was last asked for (`fetchSettledSinceBuilt`).
-  if (rearm) await ctx.db.patch(run._id, { lastActivityAt: now });
+  const { run } = await ensureRunState(ctx, set, userId, now);
   return run;
 }
 
@@ -942,8 +944,8 @@ async function fetchUnderWay(ctx: QueryCtx, run: Doc<"setUpRuns">, now: number):
 
 /**
  * NEO-1176 — the Build step's `fetchSettled`, read off the run: the latest lists ask answered, and
- * on a built run it was asked after the last job finished (`ensureRun` stamps `lastActivityAt`;
- * the finished run's cache is gone). A run with no job yet has built nothing, so any answered ask
+ * on a built run it was asked after the last job finished (each lists ask stamps `lastActivityAt`,
+ * `applyFetchRequest`; the finished run's cache is gone). A run with no job yet has built nothing, so any answered ask
  * counts. A retry or a card line still out is `fetchUnderWay`'s.
  */
 async function fetchSettledSinceBuilt(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<boolean> {
@@ -1055,6 +1057,7 @@ export const go = mutation({
     // moved now: a held parallel is re-checked for the next 10 minutes.
     await stampActor(ctx, run, userId);
     await ctx.db.patch(run._id, { lastMovedAt: now });
+    if (rearm) await touchRunActivity(ctx, run, now);
 
     // NEO-791: a set with no Base needs its Parallel type's source picked first
     // (the throw rolls back the run just made).

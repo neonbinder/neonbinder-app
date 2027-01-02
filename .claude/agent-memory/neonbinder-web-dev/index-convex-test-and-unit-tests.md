@@ -102,3 +102,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Read mocks must return fresh objects](reference_action_mock_must_return_a_fresh_object_per_read.md) — the same fixture object for two reads hides identity-keyed state
 - [vi.fn marks a rejected promise handled](reference_vi_fn_marks_a_rejected_promise_handled.md) — swallowed-rejection test: return a bare Promise.reject from a plain function, not the spy
 - [convex-test ids sort as creation order](reference_convex_test_ids_sort_as_creation_order.md) — an `_id` tie-break looks right in tests; pin creation-time order with a pure test
+- [Shrinking a cap fixture can make it vacuous](reference_shrinking_a_cap_fixture_can_make_it_vacuous.md) — re-break the code after; bounds may count per card, not per listed row

@@ -777,16 +777,16 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     expect(screen.getByRole("button", { name: "Tidy Up All" })).toBeTruthy();
   });
 
-  it("starts a new sitting for every tidy row when the run starts, and not on the row switch", async () => {
+  it("starts a new sitting for every row when the run starts, and not on the row switch", async () => {
     hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
     for (const id of ["i1", "i2", "i3"]) saveSitting(id, { passed: ["c1"], trail: ["c1"], reviewing: [] });
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
     await waitFor(() => expect(dialog("i1")).toBeTruthy());
-    // Both tidy rows are reset up front, the row that is not tidy keeps its sitting.
+    // Every row is reset up front: one with nothing to tidy yet may have by the time the run gets there.
     expect(loadSitting("i1").passed).toEqual([]);
     expect(loadSitting("i3").passed).toEqual([]);
-    expect(loadSitting("i2").passed).toEqual(["c1"]);
+    expect(loadSitting("i2").passed).toEqual([]);
     // Progress made in row 1 survives the switch to row 3.
     saveSitting("i3", { passed: ["c7"], trail: ["c7"], reviewing: [] });
     fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));

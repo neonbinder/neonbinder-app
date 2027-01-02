@@ -448,6 +448,58 @@ describe("linkRemaining: the screen's Link remaining cards", () => {
     expect((await jobs(t)).map((job) => job.status)).toEqual(Array(6).fill("built"));
   });
 
+  /** A finished run whose fetch answered before the build ended, and not touched since. */
+  const staleFetch = async (t: T, w: World) => {
+    await addCards(t, w, [w.base, w.aces]);
+    const runId = await finishedRun(t, w);
+    await t.run(async (ctx) => ctx.db.patch(runId, { fetchAsks: 0, fetchSettledAsk: 0, fetchListsState: "done" }));
+    return runId;
+  };
+
+  test("Retry all with no failed line asks for no lists, so it does not count", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await staleFetch(t, w);
+    await asAdmin(t).mutation(api.setUpFetch.start, { setId: w.set, retryFailed: true });
+    expect(await runOf(t, w)).toMatchObject({ fetchAsks: 0, lastActivityAt: SENTINEL });
+    expect(await go(t, w, { linkRemaining: true })).toMatchObject({ reason: FETCH_BEFORE_LINKING });
+  });
+
+  test("a fetch while the executor is paused asks nothing, so it does not count", async () => {
+    vi.stubEnv("SET_UP_EXECUTOR_PAUSED", "1");
+    try {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t);
+      await staleFetch(t, w);
+      await startFetch(t, w);
+      expect(await runOf(t, w)).toMatchObject({ fetchAsks: 0, lastActivityAt: SENTINEL });
+      expect(await go(t, w, { linkRemaining: true })).toMatchObject({ reason: FETCH_BEFORE_LINKING });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("a fetch remembered while the lists were out counts once it is asked", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addCards(t, w, [w.base, w.aces]);
+    const runId = await finishedRun(t, w);
+    await startFetch(t, w);
+    // The build ended after that ask went out.
+    const builtAt = Date.now() - 60_000;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(runId, { lastActivityAt: builtAt - 60_000 });
+      for (const job of await ctx.db.query("setUpJobs").collect()) {
+        await ctx.db.patch(job._id, { updatedAt: builtAt });
+      }
+    });
+    await startFetch(t, w);
+    expect(await runOf(t, w)).toMatchObject({ fetchAskAgain: true, lastActivityAt: builtAt - 60_000 });
+    await answerFetch(t, w);
+    await answerFetch(t, w);
+    expect((await go(t, w, { linkRemaining: true })).reason).toBeUndefined();
+  });
+
   test("a run touched minutes ago still records the fetch", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

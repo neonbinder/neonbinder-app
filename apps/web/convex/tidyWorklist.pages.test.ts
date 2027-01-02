@@ -262,7 +262,8 @@ describe("question keys (NEO-1094)", () => {
 });
 
 /**
- * 50 rows of 5 pink names and 1 blue card each (300 questions). The last row but one is an insert
+ * 50 rows of 2 pink names, every fifth with a blue card too (110 questions, past the limit of 100).
+ * Kept this small on purpose: convex-test scans a table per query, so cards cost time. The last row but one is an insert
  * whose parallel is queued, so its pink questions hold that parallel and come first.
  */
 async function fiftyRows(t: T) {
@@ -294,10 +295,11 @@ async function fiftyRows(t: T) {
     });
     const team = { teamOnCardIds: [w.padres] };
     let n = 0;
-    for (const leaf of [w.base, w.insert, w.parallel, ...inserts, held]) {
-      for (let i = 0; i < 5; i += 1, n += 1) {
+    for (const [at, leaf] of [w.base, w.insert, w.parallel, ...inserts, held].entries()) {
+      for (let i = 0; i < 2; i += 1, n += 1) {
         await printCard(ctx, w, { leaf, number: String(i + 1), pendingPlayerNames: [`Solo ${word(n)}`], extra: team });
       }
+      if (at % 5 !== 0) continue;
       await printCard(ctx, w, {
         leaf,
         number: "99",
@@ -309,25 +311,25 @@ async function fiftyRows(t: T) {
 }
 
 describe("setWorklist: the asked limit cuts the listing only (NEO-1086)", () => {
-  const ROWS = { leaves: 50, leavesTotal: 50, cards: 300, fix: 250, check: 50 };
+  const ROWS = { leaves: 50, leavesTotal: 50, cards: 110, fix: 100, check: 10 };
 
   test("a first call at the agent's limit counts and orders all 50 rows, as one with no limit does", async () => {
     const t = newT();
     const w = await fiftyRows(t);
     // No limit: every question of every row, the call main made.
     const whole = await page(t, w.set);
-    expect(whole.counts).toMatchObject({ ...ROWS, questions: 300, questionsMore: 0 });
+    expect(whole.counts).toMatchObject({ ...ROWS, questions: 110, questionsMore: 0 });
     expect(whole.complete).toBe(true);
 
     const first = await page(t, w.set, { questionsMax: 100 });
-    expect(first.counts).toEqual({ ...whole.counts, questions: 100, questionsMore: 200 });
+    expect(first.counts).toEqual({ ...whole.counts, questions: 110, questionsMore: 10 });
     expect(first.leaves).toEqual(whole.leaves);
     expect(first.questions.map((q) => q.key)).toEqual(whole.questions.slice(0, 100).map((q) => q.key));
 
     // Main's order across all 50 rows: parallel holders first (from a late row), then every
     // row's pink, then every row's blue; inside each, row order and then card number.
-    expect(first.questions.slice(0, 5).map((q) => [q.holdsParallels, q.cards[0].leafId])).toEqual(
-      Array.from({ length: 5 }, () => [true, w.source]),
+    expect(first.questions.slice(0, 2).map((q) => [q.holdsParallels, q.cards[0].leafId])).toEqual(
+      Array.from({ length: 2 }, () => [true, w.source]),
     );
     const rowAt = new Map(whole.leaves.map((l, i) => [l.leafId as string, i]));
     const place = (q: Page["questions"][number]) =>
@@ -336,7 +338,7 @@ describe("setWorklist: the asked limit cuts the listing only (NEO-1086)", () => 
     expect(places).toEqual(
       [...places].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]),
     );
-    expect([places.filter((p) => p[0] === 0).length, places.filter((p) => p[1] === 0).length]).toEqual([5, 250]);
+    expect([places.filter((p) => p[0] === 0).length, places.filter((p) => p[1] === 0).length]).toEqual([2, 100]);
 
     const pages = await walk(t, w, { questionsMax: 100 });
     expect(pages.flatMap((p) => p.questions.map((q) => q.key))).toEqual(whole.questions.map((q) => q.key));
