@@ -259,6 +259,8 @@ describe("options", () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, {}, false);
     expect(await asAdmin(t).action(api.setUpBase.options, { setId: w.set })).toEqual({ ok: false, message: NO_BASE_MESSAGE });
+    // NEO-997: the refusal says how to go on.
+    expect(NO_BASE_MESSAGE).toContain("set_variant_type_add");
     expect(await asAdmin(t).action(api.setUpBase.options, { setId: w.sport })).toMatchObject({ ok: false });
   });
 });

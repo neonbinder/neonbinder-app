@@ -25,6 +25,11 @@
  *      checklist is one leaf, so this is a constant today. It is a parameter
  *      so a walk that spans leaves needs no new sort;
  *   3. then the natural card number (USC2 before USC10).
+ *
+ * `fixFirst` (NEO-1086, off by default) puts pink before blue, between 1 and 2:
+ * Tidy Up opened from the "N need you, M to fix" pill starts with those cards.
+ * The level is read live, so a card that turns blue under the operator moves
+ * down that order; Next and Back go by card id.
  */
 import { compareCardNumbers } from "../../lib/cards/card-number";
 import {
@@ -88,6 +93,7 @@ export function walkOrder<Row extends WalkRow>(
      */
     knownTags?: AttributeTagMap;
   },
+  { fixFirst = false }: { fixFirst?: boolean } = {},
 ): WalkEntry<Row>[] {
   const entries: WalkEntry<Row>[] = [];
   for (const row of rows) {
@@ -105,6 +111,7 @@ export function walkOrder<Row extends WalkRow>(
   return entries.sort(
     (a, b) =>
       Number(!a.ready) - Number(!b.ready) ||
+      (fixFirst ? Number(b.attention.level === "fix") - Number(a.attention.level === "fix") : 0) ||
       (rank.get(a.row._id) ?? 0) - (rank.get(b.row._id) ?? 0) ||
       compareCardNumbers(a.row.cardNumber, b.row.cardNumber),
   );

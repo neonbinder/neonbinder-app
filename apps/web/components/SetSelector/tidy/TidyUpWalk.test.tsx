@@ -359,7 +359,7 @@ import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
 import { useTidyAll } from "../../SetUp/useTidyAll";
 import { forgetSearchWrite } from "../live-search-params";
-import { resetSitting } from "./walk-order";
+import { EMPTY_SITTING, loadSitting, resetSitting, saveSitting } from "./walk-order";
 import { TIDY_DELETE_FAILED, cardDeletedLine } from "./TidyUpWalk";
 import { deriveCardAttention } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
@@ -4374,5 +4374,25 @@ describe("Drop Team / Drop Number when necessary (NEO-711)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     expect(tile().getAttribute("data-cut")).toBe("yes");
     expect(tile().getAttribute("data-drops")).toBe("none");
+  });
+});
+
+// NEO-1086: the walk is to-fix first only for the sitting the "N need you" pill started.
+describe("the order of a sitting (NEO-1086)", () => {
+  const cards = () => [blue("a", "1"), pink("b", "2")];
+  const urlNow = () => screen.getByTestId("url").textContent;
+
+  it("opens on the first card by number, whatever its level", async () => {
+    resetSitting(LEAF);
+    mount(cards());
+    await waitFor(() => expect(urlNow()).toBe("?tidy=a"));
+  });
+
+  it("opens on the to-fix card when the sitting asked for it, and keeps that for a refresh", async () => {
+    saveSitting(LEAF, { ...EMPTY_SITTING, fixFirst: true });
+    mount(cards());
+    await waitFor(() => expect(urlNow()).toBe("?tidy=b"));
+    await waitFor(() => expect(loadSitting(LEAF).trail).toEqual(["b"]));
+    expect(loadSitting(LEAF).fixFirst).toBe(true);
   });
 });

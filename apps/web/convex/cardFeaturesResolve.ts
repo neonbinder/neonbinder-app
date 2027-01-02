@@ -33,6 +33,17 @@
  * typed one stays) and the card is queued for eBay, as is a
  * card whose autograph type the run answers. No selector row is written.
  *
+ * NEO-1016 — `rebuildTitles` rebuilds the title of every card the run changes,
+ * on the same rule (a typed title stays, and is counted in `typedTitlesKept`),
+ * and queues the card for eBay when the title moves. The screen does not send
+ * it; `updateCards`, the run over several rows of one set that an agent calls,
+ * always does. `updateCards` previews by default: it counts with the plan and
+ * takes its sample titles from one page of the run that is rolled back.
+ *
+ * NEO-992 — `pageSize` lets a caller ask again for fewer cards: a page of cards
+ * with long names can pass Convex's per-mutation time. The same cursor at 10,
+ * then 1, on any error that is not a `ConvexError`.
+ *
  * Which rows: every variant type, insert and parallel at or beneath the row
  * asked about that holds cards (`cardCount` not 0; a row never counted is
  * visited), in `children` order, each reached through its own parent. Client-paged like
@@ -42,10 +53,13 @@
  */
 
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { api, internal } from "./_generated/api";
 import { requireAdmin } from "./auth";
+import { findSetForSelectorOption } from "./lib/selectorAncestry";
+import { UPDATE_CARDS_RETRY_PAGE_SIZES } from "./lib/updateCardsRetry";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { resolvedCardPatch, cardResolutionSource } from "./features/cardFeatureResolution";
 import { autographTypeMissing, carriesAutographToken } from "./lib/autographRule";
@@ -79,6 +93,12 @@ export const UPDATE_CARDS_WALK = 500;
  * 2,000 as `NO_TEAM_COUNT_CAP`.
  */
 export const UPDATE_CARDS_COUNT_CAP = 2000;
+/** The most rows one `updateCards` call names. */
+export const UPDATE_CARDS_MAX_ROWS = 20;
+/** Titles one `updateCards` call shows, before and after. */
+export const UPDATE_CARDS_TITLE_SAMPLES = 20;
+/** `updateCards` stops starting new work past this, and hands back a cursor. */
+export const UPDATE_CARDS_ACTION_BUDGET_MS = 20_000;
 /** Depth cutoff of the walks; the hierarchy is seven levels. */
 const MAX_WALK_DEPTH = 16;
 
@@ -97,6 +117,13 @@ export const UPDATE_CARDS_WRONG_LEVEL = "Update Cards works on a set or a part o
  * `cardNoTeamBulk.NO_TEAM_CHECKLIST_CHANGED`.
  */
 export const UPDATE_CARDS_CHECKLIST_CHANGED = "This checklist changed mid-way. Give it another go.";
+/** `updateCards` was given a row of some other set. */
+export const UPDATE_CARDS_ROW_NOT_IN_SET = "That part isn't in this set.";
+/** `updateCards` was given no row, or too many. */
+export const UPDATE_CARDS_ROW_COUNT = `Name 1 to ${UPDATE_CARDS_MAX_ROWS} parts of this set.`;
+/** A page `updateCards` could not run, even one card at a time. */
+export const updateCardsStoppedMessage = (rowName: string) =>
+  `Something went sideways at ${rowName}. Give it another go.`;
 
 const targetValidator = v.object({
   _id: v.id("selectorOptions"),
@@ -303,18 +330,42 @@ const updatePageValidator = v.object({
   alreadyMatched: v.number(),
   /** Pass back for the next page; null when every row is done. */
   cursor: v.union(v.string(), v.null()),
+  /**
+   * NEO-1016 — changed cards whose title somebody typed, so it stayed. Sent
+   * only with `rebuildTitles`.
+   */
+  typedTitlesKept: v.optional(v.number()),
 });
 
 export type UpdateCardsPage = typeof updatePageValidator.type;
 
+const titleChangeValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  number: v.string(),
+  before: v.string(),
+  after: v.string(),
+});
+type TitleChange = typeof titleChangeValidator.type;
+
+/** What `updateCards` reads from a page beside its counts. */
+type UpdatePageNotes = { titles: TitleChange[]; walkTruncated: boolean };
+
 /** One page of the run, with no auth check: `updateCardsPage` checks it first. Exported for the tests. */
 export async function runUpdateCardsPage(
   ctx: MutationCtx,
-  args: { selectorOptionId: Id<"selectorOptions">; cursor: string | null },
+  args: {
+    selectorOptionId: Id<"selectorOptions">;
+    cursor: string | null;
+    pageSize?: number;
+    rebuildTitles?: boolean;
+  },
+  /** Filled in as the page runs; absent when nobody reads it. */
+  notes?: UpdatePageNotes,
 ): Promise<UpdateCardsPage> {
   const at = parseUpdateCardsCursor(args.cursor, args.selectorOptionId);
   const root = await requireUpdateRoot(ctx, args.selectorOptionId);
-  const { rows } = await updateCardsTargets(ctx, root);
+  const { rows, walkTruncated } = await updateCardsTargets(ctx, root);
+  if (notes) notes.walkTruncated = walkTruncated;
   if (rows.length === 0 && args.cursor === null) {
     return {
       targetId: null,
@@ -324,6 +375,7 @@ export async function runUpdateCardsPage(
       updated: 0,
       alreadyMatched: 0,
       cursor: null,
+      ...(args.rebuildTitles ? { typedTitlesKept: 0 } : {}),
     };
   }
   // The cursor names the row it was handed out for; a checklist whose rows
@@ -342,13 +394,14 @@ export async function runUpdateCardsPage(
   const page = await ctx.db
     .query("cardChecklist")
     .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", target._id))
-    .paginate({ cursor: at.c, numItems: UPDATE_CARDS_PAGE });
+    .paginate({ cursor: at.c, numItems: updatePageSize(args.pageSize) });
   // One lookup cache per page, so the description's chain, teams and players
   // are read once.
   const descriptionCache = newStoredCardReadCache();
   let scanned = 0;
   let updated = 0;
   let alreadyMatched = 0;
+  let typedTitlesKept = 0;
   for (const card of page.page) {
     scanned++;
     const patch: Partial<Doc<"cardChecklist">> | null = resolvedCardPatch(card, source);
@@ -360,13 +413,30 @@ export async function runUpdateCardsPage(
     if (patch.features) await seedSignedByOnAutograph(ctx, card, patch.features);
     const listingDescription = await refreshedListingDescription(ctx, card, patch, descriptionCache);
     const signs = !carriesAutographToken(card.attributes) && carriesAutographToken(patch.attributes);
-    if (signs) await refreshGeneratedTitle(ctx, card, patch, descriptionCache);
+    let titleChanged = false;
+    if (signs || args.rebuildTitles) {
+      const title = await refreshGeneratedTitle(ctx, card, patch, descriptionCache);
+      titleChanged = title.titleChanged;
+      if (title.handTyped) typedTitlesKept++;
+      if (titleChanged) {
+        notes?.titles.push({
+          cardId: card._id,
+          number: card.cardNumber,
+          before: card.listingTitle,
+          after: patch.listingTitle!,
+        });
+      }
+    }
     await ctx.db.patch(card._id, {
       ...patch,
       ...(listingDescription !== undefined ? { listingDescription } : {}),
       lastUpdated: now,
     });
-    if (signs || (autographTypeMissing(card) && !autographTypeMissing({ ...card, ...patch }))) {
+    if (
+      signs ||
+      titleChanged ||
+      (autographTypeMissing(card) && !autographTypeMissing({ ...card, ...patch }))
+    ) {
       await queueRetitledCardLater(ctx, card._id);
     }
     updated++;
@@ -384,12 +454,19 @@ export async function runUpdateCardsPage(
     updated,
     alreadyMatched,
     cursor,
+    ...(args.rebuildTitles ? { typedTitlesKept } : {}),
   };
 }
 
+/** `pageSize` held to 1..`UPDATE_CARDS_PAGE`; absent, the full page. */
+function updatePageSize(asked: number | undefined): number {
+  if (asked === undefined || !Number.isFinite(asked)) return UPDATE_CARDS_PAGE;
+  return Math.min(UPDATE_CARDS_PAGE, Math.max(1, Math.floor(asked)));
+}
+
 /**
- * Re-evaluate the attributes of the cards beneath the row, `UPDATE_CARDS_PAGE`
- * cards per call. Call again with the returned `cursor` until it is null.
+ * Re-evaluate the attributes of the cards beneath the row, `pageSize` (at most
+ * `UPDATE_CARDS_PAGE`) cards per call. Call again with the returned `cursor` until it is null.
  * Idempotent: a card already carrying every value is counted
  * (`alreadyMatched`), never rewritten.
  */
@@ -399,6 +476,10 @@ export const updateCardsPage = mutation({
     selectorOptionId: v.id("selectorOptions"),
     /** Null for the first page; then the `cursor` the last page returned. */
     cursor: v.union(v.string(), v.null()),
+    /** NEO-992 — cards this call reads, 1 to `UPDATE_CARDS_PAGE` (the default). */
+    pageSize: v.optional(v.number()),
+    /** NEO-1016 — also rebuild the title of every card the run changes. */
+    rebuildTitles: v.optional(v.boolean()),
   },
   returns: updatePageValidator,
   handler: async (ctx, args) => {
@@ -420,5 +501,309 @@ export const updateCardsPage = mutation({
       }),
     );
     return result;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-1016 — the run over several rows of one set, previewed or applied
+// ───────────────────────────────────────────────────────────────────────────
+
+const runPageValidator = v.object({
+  page: updatePageValidator,
+  titles: v.array(titleChangeValidator),
+  walkTruncated: v.boolean(),
+});
+type RunPage = typeof runPageValidator.type;
+
+/** The row, checked: present, part of `setId`, and at a level the run takes. */
+async function requireRowInSet(
+  ctx: ReadCtx,
+  setId: Id<"selectorOptions">,
+  rowId: Id<"selectorOptions">,
+): Promise<SelectorRow> {
+  const row = await ctx.db.get(rowId);
+  if (!row) throw new ConvexError(UPDATE_CARDS_ROW_MISSING);
+  if ((await findSetForSelectorOption(ctx, rowId)) !== setId) {
+    throw new ConvexError(UPDATE_CARDS_ROW_NOT_IN_SET);
+  }
+  return requireUpdateRoot(ctx, rowId);
+}
+
+/** The names of `rowIds`, each checked against `setId` before anything runs. */
+export const updateCardsRows = internalQuery({
+  args: { setId: v.id("selectorOptions"), rowIds: v.array(v.id("selectorOptions")) },
+  returns: v.array(v.object({ rowId: v.id("selectorOptions"), name: v.string() })),
+  handler: async (ctx, args) => {
+    const rows: Array<{ rowId: Id<"selectorOptions">; name: string }> = [];
+    for (const rowId of args.rowIds) {
+      const row = await requireRowInSet(ctx, args.setId, rowId);
+      rows.push({ rowId, name: row.value });
+    }
+    return rows;
+  },
+});
+
+/**
+ * One page of `updateCards`, titles rebuilt. A dry run does every write and
+ * then throws `ConvexError({dryRunResult})`, which rolls the page and its
+ * scheduled calls back (`tidyAnswers.applyAnswerPage`'s pattern), so a preview
+ * is the apply's own answer.
+ */
+export const updateCardsRunPage = internalMutation({
+  args: {
+    setId: v.id("selectorOptions"),
+    selectorOptionId: v.id("selectorOptions"),
+    cursor: v.union(v.string(), v.null()),
+    pageSize: v.optional(v.number()),
+    dryRun: v.boolean(),
+  },
+  returns: runPageValidator,
+  handler: async (ctx, args): Promise<RunPage> => {
+    await requireRowInSet(ctx, args.setId, args.selectorOptionId);
+    const notes: UpdatePageNotes = { titles: [], walkTruncated: false };
+    const page = await runUpdateCardsPage(
+      ctx,
+      {
+        selectorOptionId: args.selectorOptionId,
+        cursor: args.cursor,
+        pageSize: args.pageSize,
+        rebuildTitles: true,
+      },
+      notes,
+    );
+    const out: RunPage = { page, titles: notes.titles, walkTruncated: notes.walkTruncated };
+    if (args.dryRun) throw new ConvexError({ dryRunResult: out });
+    return out;
+  },
+});
+
+/** `updateCardsRunPage`, asked again for fewer cards when it fails (NEO-992). */
+async function runPageRetrying(
+  ctx: ActionCtx,
+  args: {
+    setId: Id<"selectorOptions">;
+    selectorOptionId: Id<"selectorOptions">;
+    cursor: string | null;
+    dryRun: boolean;
+  },
+): Promise<RunPage> {
+  let failure: unknown;
+  for (const pageSize of [undefined, ...UPDATE_CARDS_RETRY_PAGE_SIZES]) {
+    try {
+      return await ctx.runMutation(internal.cardFeaturesResolve.updateCardsRunPage, {
+        ...args,
+        ...(pageSize !== undefined ? { pageSize } : {}),
+      });
+    } catch (error) {
+      if (error instanceof ConvexError) {
+        const data = error.data as { dryRunResult?: RunPage } | string | undefined;
+        if (typeof data === "object" && data?.dryRunResult) return data.dryRunResult;
+        throw error;
+      }
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+/** Where an `updateCards` call stopped: the row, and the page inside it. */
+type RunAt = { i: number; c: string | null };
+/** The call a cursor was handed out for; it continues no other. */
+type RunInputs = { setId: string; rowIds: string[]; apply: boolean };
+
+function formatRunCursor(at: RunAt, inputs: RunInputs): string {
+  return JSON.stringify({ s: inputs.setId, r: inputs.rowIds.join(","), a: inputs.apply, ...at });
+}
+
+function parseRunCursor(raw: string | undefined, inputs: RunInputs): RunAt {
+  if (raw === undefined) return { i: 0, c: null };
+  try {
+    const parsed = JSON.parse(raw) as { s?: unknown; r?: unknown; a?: unknown; i?: unknown; c?: unknown };
+    if (
+      parsed.s === inputs.setId &&
+      parsed.r === inputs.rowIds.join(",") &&
+      parsed.a === inputs.apply &&
+      typeof parsed.i === "number" &&
+      Number.isInteger(parsed.i) &&
+      parsed.i >= 0 &&
+      parsed.i < inputs.rowIds.length &&
+      (parsed.c === null || typeof parsed.c === "string")
+    ) {
+      return { i: parsed.i, c: parsed.c };
+    }
+  } catch {
+    // fall through
+  }
+  throw new ConvexError(UPDATE_CARDS_CHECKLIST_CHANGED);
+}
+
+const runRowValidator = v.object({
+  rowId: v.id("selectorOptions"),
+  name: v.string(),
+  /** Preview: cards the run would change (a floor when `countTruncated`). */
+  toChange: v.optional(v.number()),
+  /** Apply: cards this call wrote. */
+  updated: v.optional(v.number()),
+  /** Cards already carrying every value. */
+  alreadyMatched: v.number(),
+  /**
+   * Changed cards whose typed title stayed. Absent from a preview of a row
+   * longer than the one page it runs: the number would be a part of the row's.
+   */
+  typedTitlesKept: v.optional(v.number()),
+});
+type RunRow = typeof runRowValidator.type;
+
+const runResultValidator = v.object({
+  ok: v.boolean(),
+  message: v.optional(v.string()),
+  /** This call wrote (`apply`); false for a preview and for a refused call. */
+  applied: v.boolean(),
+  /** Every named row has been through. */
+  complete: v.boolean(),
+  /** Pass back with the same `setId`, `rowIds` and `apply` while not complete. */
+  continueCursor: v.union(v.string(), v.null()),
+  /** The rows this call worked on; an apply's counts are this call's. */
+  rows: v.array(runRowValidator),
+  titles: v.array(titleChangeValidator),
+  countTruncated: v.boolean(),
+  walkTruncated: v.boolean(),
+});
+type RunResult = typeof runResultValidator.type;
+
+/**
+ * NEO-1016 — Update Cards over 1 to `UPDATE_CARDS_MAX_ROWS` rows of one set,
+ * titles rebuilt. A preview unless `apply` is true. Call again with
+ * `continueCursor` until `complete`. A refusal is `ok: false` with our own
+ * sentence, never an upstream one.
+ */
+export const updateCards = action({
+  args: {
+    setId: v.id("selectorOptions"),
+    rowIds: v.array(v.id("selectorOptions")),
+    apply: v.optional(v.boolean()),
+    cursor: v.optional(v.string()),
+  },
+  returns: runResultValidator,
+  handler: async (ctx, args): Promise<RunResult> => {
+    const userId = await requireAdmin(ctx);
+    const deadline = Date.now() + UPDATE_CARDS_ACTION_BUDGET_MS;
+    const apply = args.apply === true;
+    const out: RunResult = {
+      ok: true,
+      applied: apply,
+      complete: false,
+      continueCursor: null,
+      rows: [],
+      titles: [],
+      countTruncated: false,
+      walkTruncated: false,
+    };
+    const refused = (message: string): RunResult => ({ ...out, ok: false, applied: false, message });
+
+    const rowIds = [...new Set(args.rowIds)];
+    if (rowIds.length === 0 || rowIds.length > UPDATE_CARDS_MAX_ROWS) {
+      return refused(UPDATE_CARDS_ROW_COUNT);
+    }
+    const inputs: RunInputs = { setId: args.setId, rowIds, apply };
+    let rows: Array<{ rowId: Id<"selectorOptions">; name: string }>;
+    let at: RunAt;
+    try {
+      at = parseRunCursor(args.cursor, inputs);
+      rows = await ctx.runQuery(internal.cardFeaturesResolve.updateCardsRows, {
+        setId: args.setId,
+        rowIds,
+      });
+    } catch (error) {
+      if (error instanceof ConvexError && typeof error.data === "string") return refused(error.data);
+      throw error;
+    }
+
+    const takeTitles = (titles: TitleChange[]) =>
+      out.titles.push(...titles.slice(0, UPDATE_CARDS_TITLE_SAMPLES - out.titles.length));
+    let started = false;
+    let { i, c } = at;
+    for (; i < rows.length; i++, c = null) {
+      const row = rows[i];
+      const counts = { updated: 0, alreadyMatched: 0, typedTitlesKept: 0, pages: 0 };
+      const done = () => {
+        if (!apply || counts.pages === 0) return;
+        out.rows.push({
+          ...row,
+          updated: counts.updated,
+          alreadyMatched: counts.alreadyMatched,
+          typedTitlesKept: counts.typedTitlesKept,
+        });
+      };
+      try {
+        do {
+          // The first page of a call always runs, so every call moves on.
+          if (started && Date.now() >= deadline) {
+            done();
+            out.continueCursor = formatRunCursor({ i, c }, inputs);
+            return out;
+          }
+          started = true;
+          const request = { setId: args.setId, selectorOptionId: row.rowId, cursor: c };
+          if (apply) {
+            const { page, titles, walkTruncated } = await runPageRetrying(ctx, { ...request, dryRun: false });
+            counts.pages++;
+            counts.updated += page.updated;
+            counts.alreadyMatched += page.alreadyMatched;
+            counts.typedTitlesKept += page.typedTitlesKept ?? 0;
+            out.walkTruncated ||= walkTruncated;
+            takeTitles(titles);
+            c = page.cursor;
+          } else {
+            const plan: {
+              cardsToChange: number;
+              cardsMatching: number;
+              walkTruncated: boolean;
+              countTruncated: boolean;
+            } = await ctx.runQuery(api.cardFeaturesResolve.updateCardsPlan, {
+              selectorOptionId: row.rowId,
+            });
+            const { page, titles } = await runPageRetrying(ctx, { ...request, dryRun: true });
+            out.rows.push({
+              ...row,
+              toChange: plan.cardsToChange,
+              alreadyMatched: plan.cardsMatching,
+              ...(page.cursor === null ? { typedTitlesKept: page.typedTitlesKept ?? 0 } : {}),
+            });
+            out.countTruncated ||= plan.countTruncated;
+            out.walkTruncated ||= plan.walkTruncated;
+            takeTitles(titles);
+            c = null;
+          }
+        } while (c !== null);
+        done();
+      } catch (error) {
+        done();
+        const ours = error instanceof ConvexError && typeof error.data === "string";
+        // Ids only: the error's own text is never logged or returned.
+        console.warn(
+          JSON.stringify({ msg: "card_features_resolve_run_stopped", setId: args.setId, rowId: row.rowId, userId }),
+        );
+        return {
+          ...out,
+          ok: false,
+          message: ours ? (error.data as string) : updateCardsStoppedMessage(row.name),
+          // Our own refusal means the cursor's place is gone; start over.
+          continueCursor: ours ? null : formatRunCursor({ i, c }, inputs),
+        };
+      }
+    }
+    console.log(
+      JSON.stringify({
+        msg: "card_features_resolve_run",
+        setId: args.setId,
+        rowCount: rows.length,
+        apply,
+        updated: out.rows.reduce((n, r) => n + (r.updated ?? 0), 0),
+        userId,
+      }),
+    );
+    out.complete = true;
+    return out;
   },
 });

@@ -122,6 +122,8 @@ export async function applyFetchRequest(
   const askLists = () => {
     patch.fetchAsks = nextAskNumber(run);
     patch.fetchListsState = "running";
+    // NEO-1176: when the lists were last asked for, which `setUp.linkRemaining` is gated on.
+    patch.fetchAskedAt = now;
   };
   if (request === "arrive") {
     if (live && state.listsState === "running") {

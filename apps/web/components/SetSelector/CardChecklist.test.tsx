@@ -3916,6 +3916,8 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
     await commitZeroCandidatePath();
 
     expect(await screen.findByRole("dialog", { name: "Tidy up Test Set" })).toBeTruthy();
+    // NEO-1086: the walk that opens itself keeps the usual order; only the pill asks for to-fix first.
+    expect(Object.values(window.sessionStorage).join()).not.toContain("fixFirst");
     fireEvent.click(screen.getByRole("button", { name: "Close the walk" }));
 
     const banner = screen.getByText(/Saved 2 cards\./);

@@ -15,15 +15,17 @@
  * stubbed so the mocked Convex surface stays small.
  */
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import React from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { ParallelBuildRunner } from "./ParallelBuildPanel";
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
+    // NEO-1122: closing Tidy Up asks the set's build queue to look again.
+    setUp: { kick: "setUp.kick" },
     // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
     tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
@@ -77,7 +79,13 @@ vi.mock("./sync-review-modal", () => ({
 vi.mock("./CrossListingImportModal", () => ({ default: () => null }));
 // A visible stand-in, so "the walker opened" is observable without its queue.
 vi.mock("./tidy/TidyUpWalk", () => ({
-  default: () => <div role="dialog" aria-label="Walker stand-in" />,
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div role="dialog" aria-label="Walker stand-in">
+      <button type="button" onClick={onClose}>
+        Close walker
+      </button>
+    </div>
+  ),
 }));
 vi.mock("./TeamPicker", () => ({ default: () => null }));
 vi.mock("./PlayerPicker", () => ({ default: () => null }));
@@ -89,9 +97,25 @@ const state: {
   /** NEO-743: what `api.attributeTags.list` answers; undefined = not read yet. */
   tagRows?: Array<{ token: string; meaning: { kind: "named"; name: string } | { kind: "dropped" }; lastUpdated: number }>;
   leafMetadata?: Record<string, unknown>;
+  /** NEO-1122: the leaf's ancestor chain (none: no set row to kick). */
+  chain?: Array<{ _id: string; level: string; value: string }>;
+  /** NEO-1122: every mutation is refused. A bare rejected promise, so one nobody catches fails the run. */
+  refuseMutations?: boolean;
 } = {
   cards: [],
   refs: new Set(),
+};
+
+const convexMutation = vi.fn(async (..._args: unknown[]) => undefined);
+// One client for the life of the file, as the real hook returns.
+const convexClient = {
+  query: vi.fn(),
+  action: vi.fn(),
+  // Not the spy itself: a spy marks a rejected promise it returns as handled.
+  mutation: (...args: unknown[]) => {
+    const answer = convexMutation(...args);
+    return state.refuseMutations ? Promise.reject(new Error("no")) : answer;
+  },
 };
 
 vi.mock("convex/react", () => ({
@@ -102,17 +126,18 @@ vi.mock("convex/react", () => ({
     if (ref === "getSelectorOptionById") {
       return { value: "Base", features: state.leafFeatures, metadata: state.leafMetadata };
     }
-    if (ref === "getAncestorChain") return [];
+    if (ref === "getAncestorChain") return state.chain ?? [];
     if (ref === "getReadyCandidates") return null;
     if (ref === "getPausedPlatforms") return [];
     return undefined;
   },
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
-  useConvex: () => ({ query: vi.fn(), action: vi.fn() }),
+  useConvex: () => convexClient,
 }));
 
 import CardChecklist, { needsYouLabel } from "./CardChecklist";
+import { EMPTY_SITTING, loadSitting, saveSitting } from "./tidy/walk-order";
 import { SET_ROW_ACTION_TONE_CLASSES } from "./SetRowActionButton";
 
 /**
@@ -166,9 +191,20 @@ function awaitingLookup(n: number) {
   });
 }
 
+/** The browser's Back button. */
+function BrowserBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Browser back
+    </button>
+  );
+}
+
 function ui(parallelRun?: ParallelBuildRunner) {
   return (
     <MemoryRouter>
+      <BrowserBack />
       <CardChecklist
         variantId={VARIANT_ID}
         sourceChips={{}}
@@ -193,7 +229,46 @@ describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
     state.leafFeatures = undefined;
     state.leafMetadata = undefined;
     state.tagRows = undefined;
+    state.chain = undefined;
+    state.refuseMutations = false;
     state.cards = [teamless(1), teamless(2), overLongTitle(3), unlinkedName(4), settled(5)];
+  });
+
+  it("starts the walk's sitting with the to-fix cards first (NEO-1086)", async () => {
+    saveSitting(VARIANT_ID, { passed: ["card-1"], trail: ["card-1"], reviewing: [] });
+    render(ui());
+    fireEvent.click(pill());
+    expect(await screen.findByRole("dialog", { name: "Walker stand-in" })).toBeTruthy();
+    expect(loadSitting(VARIANT_ID)).toEqual({ ...EMPTY_SITTING, fixFirst: true });
+  });
+
+  it("swallows a build-queue ask that fails: nothing changes on screen (NEO-1122)", async () => {
+    state.chain = [{ _id: "set-1", level: "setName", value: "Chrome" }];
+    state.refuseMutations = true;
+    render(ui());
+    fireEvent.click(pill());
+    await screen.findByRole("dialog", { name: "Walker stand-in" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close walker" }));
+    });
+    expect(convexMutation).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(pill()).toBeTruthy();
+  });
+
+  it.each([
+    ["its own close", "Close walker"],
+    ["the browser's Back", "Browser back"],
+  ])("asks the set's build queue to look again, once, when Tidy Up closes by %s (NEO-1122)", async (_how, button) => {
+    state.chain = [{ _id: "set-1", level: "setName", value: "Chrome" }];
+    const view = render(ui());
+    fireEvent.click(pill());
+    expect(await screen.findByRole("dialog", { name: "Walker stand-in" })).toBeTruthy();
+    expect(convexMutation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Walker stand-in" })).toBeNull());
+    view.rerender(ui());
+    expect(convexMutation.mock.calls).toEqual([["setUp.kick", { setId: "set-1" }]]);
   });
 
   it("leaves out a card whose cut title the leaf's Drop Team setting releases; a guest still counts (NEO-711)", () => {

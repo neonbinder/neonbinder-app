@@ -18,7 +18,8 @@
  *             lease every `RENEW_MS`, settle.
  *   settle    (internal mutation) the outcome, which never goes over loopback: an actor who lost admin
  *             still settles. aborted -> held (production's `useSetUpRunner`); actor refused -> the job
- *             fails with a fixed sentence and the actor is cleared, no reschedule; stranded -> a lap.
+ *             fails with a fixed sentence and the actor is cleared, no reschedule; stranded -> a lap;
+ *             only the redacted server error -> a lap (NEO-1013).
  *   confirmTail (internal action, `{jobId, attempt, batchId, actions}`) Match Cards' Confirm on a parked
  *             row, answered over the MCP (`matchCards.confirm`): replay the actions as the actor, commit.
  *   sweep     the hourly cron (`executorSessions.sweepSessions`) ends actor sessions past 24 h or whose
@@ -51,6 +52,7 @@ import {
   reportOutcomeValidator,
   reportRefusalValidator,
   schedulePump,
+  takeUpChosenSources,
 } from "./setUp";
 import { touchRunActivity } from "./marketplaceFetchCache";
 import { clerkWaitDelayMs, recordClerkWait } from "./lib/clerkWait";
@@ -75,6 +77,7 @@ import {
   HELD_RETRY_MS,
   MAX_STRANDED_LAPS,
   RENEW_MS,
+  SERVER_ERROR_FAILURE,
   STRANDED_FAILURE,
   STRANDED_RETRY_MS,
   clearActor,
@@ -95,6 +98,11 @@ export const settleOutcomeValidator = v.union(
   v.object({ kind: v.literal("actorRefused"), observedActor: v.union(v.string(), v.null()) }),
   /** The lap never reached the build (Clerk 5xx, a dead worker): counted, the third fails the job. */
   v.object({ kind: v.literal("stranded") }),
+  /**
+   * NEO-1013 — the lap ended in nothing but Convex's redacted server error: counted as a stranded lap,
+   * so the row is tried twice more by itself. `requestId` is for the server log only.
+   */
+  v.object({ kind: v.literal("serverError"), requestId: v.string() }),
   /**
    * Clerk said wait (a 429, the sign-in bucket, another worker making the actor's session): the job goes
    * back to the queue and is claimed again no sooner than `retryAfterMs` and the back-off. Not a stranded
@@ -127,6 +135,9 @@ export const pump = internalMutation({
     // Nobody to act as (the actor was cleared): nothing is claimed. Go or Retry stamps one again.
     if (effectiveActorOf(run) === null) return null;
     const now = Date.now();
+    // NEO-1138: a parallel picked as the source after its job was made is turned into a checklist
+    // job, or its siblings wait on it for ever (a Retry is the pick's only other step on screen).
+    await takeUpChosenSources(ctx, run, now);
     const ordered = await orderedJobsOf(ctx, run, run.setId, now);
     const rowOfLeaf = new Map(ordered.map((entry) => [entry.row.leafId, entry.row]));
 
@@ -219,6 +230,19 @@ const ACTOR_REFUSAL_RE =
 /** An error the loopback raises when the token's account may not do the call (`requireAdmin`'s own texts). */
 export function isActorRefusalText(text: string): boolean {
   return ACTOR_REFUSAL_RE.test(text);
+}
+
+/**
+ * NEO-1013: the whole failure is the redacted text a production deployment puts in place of an error
+ * that is not a `ConvexError` (`[Request ID: ...] Server Error`), behind at most the job's own line
+ * prefix. Anchored: a sentence NB wrote, or one that only quotes those words, fails at once.
+ */
+const REDACTED_SERVER_ERROR_RE =
+  /^(?:Error: )?(?:Commit failed: |Failed — )?\[Request ID: ([^\]]+)\] Server Error(?:\s+Called by client)?\s*$/;
+
+/** The request id of a failure that is only the redacted server error, else null. */
+export function redactedServerErrorId(failure: string): string | null {
+  return REDACTED_SERVER_ERROR_RE.exec(failure)?.[1] ?? null;
 }
 
 /**
@@ -340,6 +364,7 @@ async function runAsActor(
         if (value.kind === "failed") {
           const refused = await actorRefusedFailure(ctx, begin.runId, value.failure);
           if (refused) return { kind: "actorRefused", observedActor: refused.actor };
+          return serverErrorOr(value);
         }
         return value;
       }
@@ -347,8 +372,14 @@ async function runAsActor(
   } catch (error) {
     const failure = `Error: ${error instanceof Error ? error.message : "Unknown error"}`;
     const refused = await actorRefusedFailure(ctx, begin.runId, failure);
-    return refused ? { kind: "actorRefused", observedActor: refused.actor } : { kind: "failed", failure };
+    return refused ? { kind: "actorRefused", observedActor: refused.actor } : serverErrorOr({ kind: "failed", failure });
   }
+}
+
+/** NEO-1013: a failure that is only the redacted server error is another lap, not the row's end. */
+function serverErrorOr(failed: Extract<JobOutcome, { kind: "failed" }>): WorkOutcome {
+  const requestId = redactedServerErrorId(failed.failure);
+  return requestId === null ? failed : { kind: "serverError", requestId };
 }
 
 /**
@@ -371,17 +402,24 @@ async function actorRefusedFailure(
 // ---------------------------------------------------------------------------
 
 /**
- * A counted lap that never reached the build: the third fails the job with the fixed sentence, the
- * others put it back in the queue `STRANDED_RETRY_MS` out.
+ * A counted lap: the third fails the job with the fixed sentence, the others put it back in the queue
+ * `STRANDED_RETRY_MS` out. A lap that never reached the build asks for no pump when it fails the job
+ * (its lease already has one pending); one that did (NEO-1013) reports like any failed build.
  */
-async function strandJob(ctx: MutationCtx, job: Doc<"setUpJobs">, now: number) {
+async function strandJob(
+  ctx: MutationCtx,
+  job: Doc<"setUpJobs">,
+  now: number,
+  end: { failure: string; pump: boolean } = { failure: STRANDED_FAILURE, pump: false },
+) {
   const laps = (job.strandedLaps ?? 0) + 1;
   if (laps >= MAX_STRANDED_LAPS) {
-    return await reportJob(ctx, job, job.attempts, { kind: "failed", failure: STRANDED_FAILURE }, { pump: false });
+    return await reportJob(ctx, job, job.attempts, { kind: "failed", failure: end.failure }, { pump: end.pump });
   }
   await ctx.db.patch(job._id, {
     status: "queued",
     leaseExpiresAt: undefined,
+    note: undefined,
     strandedLaps: laps,
     updatedAt: now,
   });
@@ -457,6 +495,20 @@ export const settle = internalMutation({
         if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
         if (job.attempts !== args.attempt) return { ok: false as const, reason: "stale" as const };
         return await strandJob(ctx, job, Date.now());
+      }
+      case "serverError": {
+        if (!job) return { ok: false as const, reason: "gone" as const };
+        if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
+        if (job.attempts !== args.attempt) return { ok: false as const, reason: "stale" as const };
+        console.warn(
+          JSON.stringify({
+            msg: "set_up_server_error",
+            requestId: outcome.requestId,
+            jobId: job._id,
+            lap: (job.strandedLaps ?? 0) + 1,
+          }),
+        );
+        return await strandJob(ctx, job, Date.now(), { failure: SERVER_ERROR_FAILURE, pump: true });
       }
       default:
         return await reportJob(ctx, job, args.attempt, outcome, bound);

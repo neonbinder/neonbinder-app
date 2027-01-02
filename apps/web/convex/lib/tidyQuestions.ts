@@ -26,7 +26,14 @@
  *  - everything else is about the one card.
  *
  * A card waiting on the automatic team lookup asks nothing yet (D8): the caller
- * counts it and this module leaves it out.
+ * counts it and this module leaves it out. NEO-1147: with `includeWaiting` its
+ * waiting NAMES are asked too (an answer is accepted before the lookup ends),
+ * marked `awaiting`; nothing else about a waiting card is asked.
+ *
+ * NEO-1086 — a caller can page inside one grouping: the order is parallel
+ * holders, pink, then the first card that asks, so a place in it
+ * (`QuestionPosition`) is read off the card and still means the same after
+ * other questions have been answered and left the list.
  *
  * No server import: ids are plain strings, so the web, a test and the action
  * read one definition.
@@ -34,15 +41,216 @@
 import type { TidyAttentionItem } from "../features/cardAttention";
 import { AUTOGRAPH_FORMATS } from "../features/deriveCardFeatures";
 import { LISTING_TITLE_MAX } from "../features/listingLimits";
+import { compareCardNumbers } from "../../lib/cards/card-number";
 import { normalizeTagToken } from "./attributeTags";
 import { nameKeyOf } from "./tidyOpenPass";
 import { idSetKey } from "./teamFill";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "./teamLine";
+import { hash53 } from "./pickLines";
 
 /** Cards one question lists; `cardsMore` says how many it left off. */
 export const QUESTION_CARDS_MAX = 200;
 /** Questions one `setWorklist` call returns; past it the call says how many more. */
 export const WORKLIST_QUESTIONS_MAX = 1000;
+/** NEO-1094 — the longest key a question carries: the longest an answer may echo. */
+export const QUESTION_KEY_MAX = 300;
+
+/**
+ * NEO-1094 — `key` as it is when an answer can echo it, else its start and a
+ * hash of the whole. The same key always shortens the same way, so pages still
+ * merge by it.
+ */
+export function questionKey(key: string): string {
+  if (key.length <= QUESTION_KEY_MAX) return key;
+  const tail = `~${hash53(key)}`;
+  let end = QUESTION_KEY_MAX - tail.length;
+  // Never half of a surrogate pair: a lone surrogate is not a string Convex stores.
+  const last = key.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${key.slice(0, end)}${tail}`;
+}
+
+/** The characters of a card number a position compares (and a page cursor carries). */
+const POSITION_NUMBER_MAX = 24;
+/** Each listed question of the cursor's card, as this many characters of its key's hash. */
+const MARK_LENGTH = 4;
+
+const markOf = (key: string): string => hash53(key).slice(-MARK_LENGTH).padStart(MARK_LENGTH, "0");
+/** Most of one card's questions a page may stop after, so a cursor stays under 200 characters. */
+const LISTED_MAX = 16;
+/** `QuestionPosition.listed` once every question of the card has been listed. */
+const ALL_LISTED = "*";
+
+/**
+ * Where a page stopped: the order's terms (holder, pink, the leaf among those
+ * grouped, the first card that asks) and which of that card's questions have
+ * been listed.
+ */
+export type QuestionPosition = {
+  holds: boolean;
+  fix: boolean;
+  leaf: number;
+  cardNumber: string;
+  createdAt: number;
+  cardId: string;
+  listed: string;
+};
+
+/** The order two cards are handed to the grouping in, inside one leaf: by number, then as made. */
+export function compareQuestionCards(
+  a: { cardNumber: string; createdAt: number; cardId: string },
+  b: { cardNumber: string; createdAt: number; cardId: string },
+): number {
+  return (
+    compareCardNumbers(
+      a.cardNumber.slice(0, POSITION_NUMBER_MAX),
+      b.cardNumber.slice(0, POSITION_NUMBER_MAX),
+    ) ||
+    a.createdAt - b.createdAt ||
+    (a.cardId < b.cardId ? -1 : a.cardId > b.cardId ? 1 : 0)
+  );
+}
+
+type Place = Omit<QuestionPosition, "listed">;
+
+function placeOf(question: Question, leafIndex: (leafId: string) => number): Place {
+  return {
+    holds: question.holdsParallels,
+    fix: question.level === "fix",
+    leaf: leafIndex(question.first.leafId),
+    cardNumber: question.first.cardNumber.slice(0, POSITION_NUMBER_MAX),
+    createdAt: question.first.createdAt,
+    cardId: question.first.cardId,
+  };
+}
+
+const comparePlaces = (a: Place, b: Place): number =>
+  Number(b.holds) - Number(a.holds) ||
+  Number(b.fix) - Number(a.fix) ||
+  a.leaf - b.leaf ||
+  compareQuestionCards(a, b);
+
+/**
+ * The questions of `ordered` (a grouping's own output) still to list after
+ * `position`. `leafIndex` is the leaf's place in the order the cards were given.
+ */
+export function questionsAfter(
+  ordered: readonly Question[],
+  position: QuestionPosition,
+  leafIndex: (leafId: string) => number,
+): Question[] {
+  const whole = position.listed === ALL_LISTED;
+  const listed = new Set<string>();
+  for (let at = 0; at < position.listed.length; at += MARK_LENGTH) {
+    listed.add(position.listed.slice(at, at + MARK_LENGTH));
+  }
+  return ordered.filter((question) => {
+    const order = comparePlaces(placeOf(question, leafIndex), position);
+    return order > 0 || (order === 0 && !whole && !listed.has(markOf(question.key)));
+  });
+}
+
+/**
+ * How many of `ordered` a page cut at `wanted` lists: `wanted`, unless stopping
+ * there would leave more than `LISTED_MAX` questions of one card to remember,
+ * when the page takes the rest of that card's questions too.
+ */
+export function pageLength(
+  ordered: readonly Question[],
+  wanted: number,
+  leafIndex: (leafId: string) => number,
+  before?: QuestionPosition,
+): number {
+  if (wanted <= 0 || wanted >= ordered.length) return Math.min(Math.max(wanted, 0), ordered.length);
+  const position = positionAfter(ordered.slice(0, wanted), leafIndex, before);
+  if (position.listed !== ALL_LISTED) return wanted;
+  let n = wanted;
+  while (n < ordered.length && comparePlaces(placeOf(ordered[n], leafIndex), position) === 0) n += 1;
+  return n;
+}
+
+/**
+ * The position after listing `page` (at least one question, in order), which
+ * itself carried on after `before`. Past `LISTED_MAX` of one card's questions
+ * it reads "the whole card", which `pageLength` makes true.
+ */
+export function positionAfter(
+  page: readonly Question[],
+  leafIndex: (leafId: string) => number,
+  before?: QuestionPosition,
+): QuestionPosition {
+  const last = placeOf(page[page.length - 1], leafIndex);
+  let listed = before && comparePlaces(before, last) === 0 ? before.listed : "";
+  for (const question of page) {
+    if (comparePlaces(placeOf(question, leafIndex), last) === 0) listed += markOf(question.key);
+  }
+  return { ...last, listed: listed.length > LISTED_MAX * MARK_LENGTH ? ALL_LISTED : listed };
+}
+
+const CURSOR_PREFIX = "q~";
+
+/**
+ * NEO-1086 — a page that stops inside its checklists: which they were (the leaf
+ * before the first, "" for the set's start, and how many) and the last question
+ * listed. Any other cursor is a leaf id: everything up to it is done.
+ */
+export type QuestionCursor = { from: string; span: number; after: QuestionPosition };
+
+export function encodeQuestionCursor({ from, span, after }: QuestionCursor): string {
+  const head = [
+    from,
+    span,
+    after.holds ? 1 : 0,
+    after.fix ? 1 : 0,
+    after.leaf,
+    after.listed,
+    after.createdAt,
+    after.cardId,
+  ];
+  // The card number last: it may hold the separator.
+  return `${CURSOR_PREFIX}${head.join("~")}~${after.cardNumber}`;
+}
+
+/** Null when `cursor` is not a question cursor. */
+export function decodeQuestionCursor(cursor: string): QuestionCursor | null {
+  if (!cursor.startsWith(CURSOR_PREFIX)) return null;
+  const parts = cursor.slice(CURSOR_PREFIX.length).split("~");
+  if (parts.length < 9) return null;
+  const [from, span, holds, fix, leaf, listed, createdAt, cardId, ...number] = parts;
+  const counts = [Number(span), Number(leaf)];
+  if (counts.some((n) => !Number.isInteger(n) || n < 0) || counts[0] < 1) return null;
+  return {
+    from,
+    span: counts[0],
+    after: {
+      holds: holds === "1",
+      fix: fix === "1",
+      leaf: counts[1],
+      listed,
+      createdAt: Number(createdAt),
+      cardId,
+      cardNumber: number.join("~"),
+    },
+  };
+}
+
+/**
+ * NEO-1147 — the names waiting on cards whose automatic team lookup has not
+ * ended, each once (`nameKeyOf`). A waiting card has no team name pending
+ * (`isAwaitingTeamLookup`), so these are player names.
+ */
+export function namesAwaitingLookupKeys(
+  cards: Iterable<{ awaitingTeamLookup: boolean; pendingPlayerNames?: readonly string[] }>,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const card of cards) {
+    if (!card.awaitingTeamLookup) continue;
+    for (const name of card.pendingPlayerNames ?? []) {
+      if (name.trim().length > 0) keys.add(nameKeyOf("player", name));
+    }
+  }
+  return keys;
+}
 
 /** What the grouping reads of one card the rule flagged (a compact projection). */
 export type WorklistCard = {
@@ -50,6 +258,8 @@ export type WorklistCard = {
   /** The leaf the card was printed in (a guest counts in its home leaf). */
   leafId: string;
   cardNumber: string;
+  /** The card row's creation time: the order of cards that share a number. */
+  createdAt: number;
   cardName: string;
   level: "fix" | "check";
   items: readonly TidyAttentionItem[];
@@ -86,6 +296,8 @@ export type QuestionCard = {
   teams: QuestionTeam[];
   /** What this card's own item says (a length, a printed spelling, the print runs it holds). */
   detail?: Record<string, unknown>;
+  /** NEO-1147: the card's automatic team lookup has not ended. */
+  awaiting?: true;
 };
 
 /** A question before its evidence and answers are attached. */
@@ -107,9 +319,15 @@ export type Question = {
   teamsDiffer?: boolean;
   /** Some card on it keeps its parallels from building (D8: these sort first). */
   holdsParallels: boolean;
+  /** NEO-1147: every card on it is still waiting on the team lookup (`includeWaiting` only). */
+  awaiting?: true;
+  /** The first card that asks it: where it stands in the order. The worklist does not return it. */
+  first: { leafId: string; cardNumber: string; createdAt: number; cardId: string };
 };
 
 export type GroupOptions = {
+  /** NEO-1147: ask the names of cards still waiting on the team lookup too. */
+  includeWaiting?: boolean;
   /** The sport a name is asked in, for this leaf (the facts', else the set's). */
   sportOf: (leafId: string, kind: "player" | "team", name: string) => string;
   teamLabel: (teamId: string) => string;
@@ -117,7 +335,8 @@ export type GroupOptions = {
 };
 
 type Draft = {
-  question: Omit<Question, "cards" | "cardCount" | "cardsMore">;
+  question: Omit<Question, "cards" | "cardCount" | "cardsMore" | "first">;
+  first?: Question["first"];
   cards: Map<string, QuestionCard>;
   order: number;
 };
@@ -132,18 +351,22 @@ function detailOf(item: TidyAttentionItem): Record<string, unknown> | undefined 
 
 /**
  * The questions the flagged cards ask. `cards` come in leaf order then card
- * order; questions come out holding-parallels first, then pink before blue,
- * otherwise in the order they were first asked.
+ * order (`compareQuestionCards`); questions come out holding-parallels first,
+ * then pink before blue, otherwise in the order they were first asked.
  */
 export function groupQuestions(cards: readonly WorklistCard[], options: GroupOptions): Question[] {
   const drafts = new Map<string, Draft>();
   const draftFor = (
     key: string,
-    base: Omit<Question, "key" | "cards" | "cardCount" | "cardsMore" | "holdsParallels">,
+    base: Omit<Question, "key" | "cards" | "cardCount" | "cardsMore" | "holdsParallels" | "first">,
   ): Draft => {
     let draft = drafts.get(key);
     if (!draft) {
-      draft = { question: { key, holdsParallels: false, ...base }, cards: new Map(), order: drafts.size };
+      draft = {
+        question: { key: questionKey(key), holdsParallels: false, ...base },
+        cards: new Map(),
+        order: drafts.size,
+      };
       drafts.set(key, draft);
     }
     return draft;
@@ -152,6 +375,12 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
     [...new Set(card.teamIds)].map((teamId) => ({ teamId, name: options.teamLabel(teamId) }));
   const add = (draft: Draft, card: WorklistCard, detail?: Record<string, unknown>) => {
     if (card.holdsParallels) draft.question.holdsParallels = true;
+    draft.first ??= {
+      leafId: card.leafId,
+      cardNumber: card.cardNumber,
+      createdAt: card.createdAt,
+      cardId: card.cardId,
+    };
     if (draft.cards.has(card.cardId)) return;
     draft.cards.set(card.cardId, {
       cardId: card.cardId,
@@ -160,12 +389,14 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
       cardName: card.cardName,
       teams: teamsOf(card),
       ...(detail ? { detail } : {}),
+      ...(card.awaitingTeamLookup ? { awaiting: true as const } : {}),
     });
   };
 
   for (const card of cards) {
-    if (card.awaitingTeamLookup) continue;
+    if (card.awaitingTeamLookup && !options.includeWaiting) continue;
     for (const item of card.items) {
+      if (card.awaitingTeamLookup && item.kind !== "playerName" && item.kind !== "teamName") continue;
       switch (item.kind) {
         case "playerName":
         case "teamName": {
@@ -312,6 +543,8 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
       cardCount: list.length,
       cardsMore: Math.max(0, list.length - QUESTION_CARDS_MAX),
       ...(teamsDiffer !== undefined ? { teamsDiffer } : {}),
+      ...(list.every((c) => c.awaiting) ? { awaiting: true as const } : {}),
+      first: draft.first!,
       order: draft.order,
     };
   });

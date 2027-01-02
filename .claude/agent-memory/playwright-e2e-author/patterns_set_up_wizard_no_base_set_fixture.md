@@ -26,3 +26,9 @@ marketplace id asks no marketplace. Recipe proven in NEO-791 (`snb` prefix):
 **Why:** a bounded "press Next until Build it" loop raced a Save that auto-advances the step (click
 on a detached Next). Use each step's own heading instead. [[patterns-set-up-wizard-next-skips-checked-steps]]
 **How to apply:** any wizard spec on a set without a Base, or any spec needing a built source parallel.
+
+**Retry all on failed rows (NEO-1115), same empty-Base fixture with three parallels:** saving the pick
+moves no row: all three stay "Didn't finish" until a retry. `Try again for <picked>` alone turns the
+picked row to "Built 1 card" (it holds cards already) and leaves exactly two failed rows for Retry all.
+The button lives in the ledger region (`/^Buil(ding|t) \d of 4\b/`), is gone below two failed rows, and
+hands focus to the headline paragraph of that region. Its result is an sr-only status.

@@ -72,7 +72,7 @@ import {
 } from "./tidyNames";
 import { editCardNamesImpl } from "./tidyEditNames";
 import { cardHoldsName } from "./tidyCardWrites";
-import { entryFor } from "./tidyPickSource";
+import { cleanPickNames, entryFor } from "./tidyPickSource";
 import {
   applySetNameToTitlesImpl,
   applyTeamToPlayerCardsImpl,
@@ -330,6 +330,7 @@ function cardIdOf(answer: AnswerInput): Id<"cardChecklist"> | undefined {
 }
 
 const NOT_ON_CARD = "That name isn't on this card.";
+const NO_DISAGREEMENT = "The sources don't disagree on this card. Use card_edit to change it.";
 const NOT_A_NAME_KEY = "That isn't a name question's key. Read the questions again and send its key as it is.";
 const NOT_THIS_CARD = "This answer is for the card named in cardId only.";
 const NOT_IN_LIST = "cardId has to be one of the cards named in cardIds.";
@@ -740,6 +741,43 @@ async function updateOne(
   await updateCardImpl(st.ctx, st.userId, { id: cardId, ...fields });
 }
 
+/**
+ * NEO-1020 — are `value`'s names the card's names on that side? Compared by name
+ * key, order ignored, each name as NB spells it or as the card prints it (a
+ * waiting name has only the print). An empty teams value also needs the No Team
+ * stamp: a teamless card nobody has ruled on does not hold "no team".
+ */
+async function cardHoldsValue(
+  ctx: MutationCtx,
+  card: Card,
+  field: "players" | "teams",
+  value: ReadonlyArray<string>,
+): Promise<boolean> {
+  /** One entry per player or team on the card: the keys it answers to. */
+  const held: string[][] = [];
+  if (field === "players") {
+    const printed = new Map((card.playerLinks ?? []).map((l) => [l.playerId as string, l.nameOnCard]));
+    for (const playerId of card.playerIds ?? []) {
+      const names = [(await ctx.db.get(playerId))?.name, printed.get(playerId)];
+      held.push(names.filter((n): n is string => n !== undefined).map(normalizeEntityName));
+    }
+    for (const name of card.pendingPlayerNames ?? []) held.push([normalizeEntityName(name)]);
+  } else {
+    for (const teamId of card.teamOnCardIds ?? []) {
+      const team = await ctx.db.get(teamId);
+      held.push(team ? [normalizeEntityName(teamFullName(team))] : []);
+    }
+    for (const name of card.pendingTeamNames ?? []) held.push([normalizeEntityName(name)]);
+    if (value.length === 0 && card.teamNoneConfirmedAt === undefined) return false;
+  }
+  const wanted = cleanPickNames(value).map(normalizeEntityName);
+  return (
+    wanted.length === held.length &&
+    held.every((keys) => keys.some((k) => wanted.includes(k))) &&
+    wanted.every((k) => held.some((keys) => keys.includes(k)))
+  );
+}
+
 async function setTeamsFlow(st: PageState, teamIds: Id<"teams">[]): Promise<void> {
   const { ctx } = st;
   const wanted = [...new Set(teamIds)];
@@ -1037,7 +1075,12 @@ async function dispatch(st: PageState): Promise<void> {
       return await noTeamFlow(st);
     case "pickSource":
       return await oneCard(st, async (card) => {
-        if (!entryFor(card, answer.field)) return already(card._id);
+        if (!entryFor(card, answer.field)) {
+          // NEO-1020 — with no disagreement open, "already so" only when the card holds that value.
+          return (await cardHoldsValue(ctx, card, answer.field, answer.value))
+            ? already(card._id)
+            : refused(card._id, NO_DISAGREEMENT);
+        }
         await pickSourceValueImpl(ctx, st.userId, {
           cardId: card._id,
           field: answer.field,

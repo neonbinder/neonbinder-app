@@ -11,6 +11,7 @@ import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import {
   SETS_TO_BUILD_CAP,
+  SET_SEARCH_LIMIT,
   setNoBaseProbeBudgetForTest,
   setWalkBudgetForTest,
 } from "./setsToBuild";
@@ -1329,5 +1330,225 @@ describe("setsToBuild: one query per year (NEO-1159)", () => {
     const out = await readList(t);
     expect(setIds(out)).toEqual([...values].reverse().map((y) => sets[y]));
     expect(out).toMatchObject({ total: 20, truncated: false });
+  });
+});
+
+// NEO-1142 — every set is reachable: a page is `SETS_TO_BUILD_CAP` rows, and
+// `nextCursor` names the place the next one starts.
+describe("setsToBuild: pages (NEO-1142)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const page = (t: T, args: { sportId?: string; cursor?: string } = {}) =>
+    asAdmin(t).action(api.setsToBuild.setsToBuild, args);
+
+  /** Every page from the first, following `nextCursor`. */
+  async function allPages(t: T, args: { sportId?: string } = {}) {
+    const pages = [await page(t, args)];
+    while (pages[pages.length - 1].nextCursor !== undefined) {
+      pages.push(await page(t, { ...args, cursor: pages[pages.length - 1].nextCursor }));
+    }
+    return pages;
+  }
+
+  /** `perYear` sets in each of 2026 and 2027, created alternately; ids oldest first. */
+  async function twoYearsOfSets(t: T, perYear: number) {
+    const sport = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    const brands: Id<"selectorOptions">[] = [];
+    for (const value of ["2026", "2027"]) {
+      brands.push(await row(t, "manufacturer", "Topps", await row(t, "year", value, sport)));
+    }
+    await storeOldest(t, 2026);
+    pinClock();
+    const ids: Id<"selectorOptions">[] = [];
+    for (let i = 0; i < perYear * 2; i++) {
+      ids.push((await seedSet(t, brands[i % 2], `Set ${i}`, { cards: [] })).setId);
+    }
+    return { sport, brands, ids };
+  }
+
+  const idsOf = (pages: { sets: { setId: Id<"selectorOptions"> }[] }[]) =>
+    pages.flatMap((p) => p.sets.map((s) => s.setId));
+
+  test("the pages hold every set once, newest first across years, with the same total", async () => {
+    const t = makeT();
+    const { ids } = await twoYearsOfSets(t, SETS_TO_BUILD_CAP + 1);
+
+    const pages = await allPages(t);
+    expect(pages.map((p) => p.sets.length)).toEqual([SETS_TO_BUILD_CAP, SETS_TO_BUILD_CAP, 2]);
+    expect(idsOf(pages)).toEqual([...ids].reverse());
+    expect(pages.map((p) => p.total)).toEqual([102, 102, 102]);
+    expect(pages.map((p) => p.capped)).toEqual([true, true, false]);
+    expect(pages.map((p) => typeof p.nextCursor)).toEqual(["string", "string", "undefined"]);
+  });
+
+  test("exactly one page of sets has no next cursor", async () => {
+    const t = makeT();
+    await twoYearsOfSets(t, SETS_TO_BUILD_CAP / 2);
+    expect((await page(t)).nextCursor).toBeUndefined();
+  });
+
+  test("a set built between pages, the cursor's own included, repeats and skips nothing", async () => {
+    const t = makeT();
+    const { ids } = await twoYearsOfSets(t, SETS_TO_BUILD_CAP);
+    const first = await page(t);
+
+    // The last set of the first page and one not yet read leave the list.
+    const built = [first.sets[first.sets.length - 1].setId, ids[10]];
+    await t.run(async (ctx) => {
+      for (const setId of built) await ctx.db.patch(setId, { platformData: {} });
+    });
+
+    const second = await page(t, { cursor: first.nextCursor });
+    expect(second.sets.map((s) => s.setId)).toEqual(
+      [...ids].reverse().slice(SETS_TO_BUILD_CAP).filter((id) => id !== ids[10]),
+    );
+    expect(second.total).toBe(SETS_TO_BUILD_CAP * 2 - 2);
+    expect(second.nextCursor).toBeUndefined();
+  });
+
+  test("a sport's pages are its own", async () => {
+    const t = makeT();
+    const { sport, ids } = await twoYearsOfSets(t, SETS_TO_BUILD_CAP / 2 + 1);
+    const other = await row(t, "sport", "Football", undefined, "football-bsc");
+    const brand = await row(t, "manufacturer", "Topps", await row(t, "year", "2027", other));
+    await seedSet(t, brand, "Gridiron", { cards: [] });
+
+    const pages = await allPages(t, { sportId: sport });
+    expect(idsOf(pages)).toEqual([...ids].reverse());
+    expect(pages.map((p) => p.total)).toEqual([52, 52]);
+  });
+
+  test.each(["", "nonsense", "|abc", "12|", "x|abc"])(
+    "a cursor that is none of ours (%j) is refused",
+    async (cursor) => {
+      const t = makeT();
+      await world(t);
+      await expect(page(t, { cursor })).rejects.toThrow("That page cursor isn't from this list.");
+    },
+  );
+});
+
+// NEO-1142 — find any set by name, built or not.
+describe("setsToBuild.search (NEO-1142)", () => {
+  const search = (t: T, query: string, sportId?: string) =>
+    asAdmin(t).query(api.setsToBuild.search, { query, ...(sportId ? { sportId } : {}) });
+
+  async function catalogue(t: T) {
+    const baseball = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    const y2024 = await row(t, "year", "2024", baseball);
+    const y2025 = await row(t, "year", "2025", baseball);
+    const topps2024 = await row(t, "manufacturer", "Topps", y2024);
+    const topps2025 = await row(t, "manufacturer", "Topps", y2025);
+    // No marketplace ids anywhere under Football.
+    const football = await row(t, "sport", "Football");
+    const panini = await row(t, "manufacturer", "Panini", await row(t, "year", "2024", football));
+    const built = await seedSet(t, topps2024, "Topps Chrome", {
+      cards: [{ number: "1", bsc: "c1" }],
+    });
+    const unbuilt = await seedSet(t, topps2025, "Topps Chrome", { cards: [] });
+    const unlinked = await seedSet(t, panini, "Chrome Prizm", {
+      bsc: null,
+      cards: [],
+      subtreeCardCount: 0,
+    });
+    return { baseball, football, built: built.setId, unbuilt: unbuilt.setId, unlinked: unlinked.setId };
+  }
+
+  const found = (out: { sets: { setId: Id<"selectorOptions"> }[] }) =>
+    out.sets.map((s) => s.setId).sort();
+
+  test("finds built and unbuilt sets, with and without marketplace ids", async () => {
+    const t = makeT();
+    const c = await catalogue(t);
+    const out = await search(t, "chrome");
+    expect(found(out)).toEqual([c.built, c.unbuilt, c.unlinked].sort());
+    expect(out.truncated).toBe(false);
+    expect(out.sets.find((s) => s.setId === c.built)).toEqual({
+      setId: c.built,
+      label: "2024 Topps Topps Chrome",
+      sportLabel: "Baseball",
+    });
+  });
+
+  test("a year word, a brand or sport word and a sport id each narrow it", async () => {
+    const t = makeT();
+    const c = await catalogue(t);
+    expect(found(await search(t, "2025 chrome"))).toEqual([c.unbuilt]);
+    expect(found(await search(t, "panini chrome"))).toEqual([c.unlinked]);
+    expect(found(await search(t, "chrome baseball"))).toEqual([c.built, c.unbuilt].sort());
+    expect(found(await search(t, "chrome", c.football))).toEqual([c.unlinked]);
+    expect(found(await search(t, "chrome", "nope"))).toEqual([]);
+  });
+
+  test("a year alone, a single letter and nothing at all find nothing", async () => {
+    const t = makeT();
+    await catalogue(t);
+    for (const query of ["2024", "c", "", '""']) {
+      expect(await search(t, query)).toEqual({ sets: [], truncated: false });
+    }
+  });
+
+  test("more matches than the limit says truncated", async () => {
+    const t = makeT();
+    const { brand } = await world(t);
+    for (let i = 0; i < SET_SEARCH_LIMIT; i++) {
+      await seedSet(t, brand, `Chrome ${i}`, { cards: null });
+    }
+    expect(await search(t, "chrome")).toMatchObject({ truncated: false });
+    await seedSet(t, brand, "Chrome Extra", { cards: null });
+    const out = await search(t, "chrome");
+    expect(out.sets).toHaveLength(SET_SEARCH_LIMIT);
+    expect(out.truncated).toBe(true);
+  });
+
+  test("no marketplace id is in the answer", async () => {
+    const t = makeT();
+    await catalogue(t);
+    expect(JSON.stringify(await search(t, "chrome"))).not.toContain("bsc");
+  });
+
+  test.each([
+    ["anonymous", null, "Not authenticated"],
+    ["a signed-in non-admin", SIGNED_IN, "Admin access required"],
+  ])("refuses %s", async (_who, identity, message) => {
+    const t = makeT();
+    const caller = identity ? t.withIdentity(identity) : t;
+    await expect(caller.query(api.setsToBuild.search, { query: "chrome" })).rejects.toThrow(message);
+  });
+});
+
+// NEO-1138 — an empty Base the parallels pass over (`baseCountsForParallels`) is
+// no Base here either: any one BSC-linked card under the set takes it off.
+describe("setsToBuild: an empty Base beside built parallels (NEO-1138)", () => {
+  const listed = async (t: T) =>
+    (await asAdmin(t).action(api.setsToBuild.setsToBuild, {})).sets.map((s) => s.setId);
+
+  /** A set with an empty Base and a Parallel type holding one built list. */
+  async function emptyBaseSet(t: T, opts: { baseBsc?: string; cardBsc?: string } = {}) {
+    const { brand } = await world(t);
+    const setId = await row(t, "setName", "Colours", brand, "bsc-colours");
+    await row(t, "variantType", "Base", setId, opts.baseBsc, 0);
+    const typeId = await row(t, "variantType", "Parallels", setId, undefined, 1);
+    const list = await countedRow(t, "insert", "Gold", typeId, { cardCount: 1, subtreeCardCount: 1 });
+    await cardsOn(t, list, [{ number: "1", bsc: opts.cardBsc }]);
+    return setId;
+  }
+
+  test("the set is off the list once a card under its parallels is linked", async () => {
+    const t = makeT();
+    await emptyBaseSet(t, { cardBsc: "c1" });
+    expect(await listed(t)).toEqual([]);
+  });
+
+  test("with no linked card under it, the set stays listed", async () => {
+    const t = makeT();
+    const setId = await emptyBaseSet(t);
+    expect(await listed(t)).toEqual([setId]);
+  });
+
+  test("an empty Base with a marketplace link is still the Base, so the set stays listed", async () => {
+    const t = makeT();
+    const setId = await emptyBaseSet(t, { baseBsc: "base-bsc", cardBsc: "c1" });
+    expect(await listed(t)).toEqual([setId]);
   });
 });

@@ -62,7 +62,7 @@ import {
 } from "./features/cardAttention";
 import { bornCardPrintRun } from "./features/deriveCardFeatures";
 import { printRunFromToken } from "./lib/bscAttributeTokens";
-import { refreshedListingDescription } from "./cardDescriptionRefresh";
+import { regenerateListingNow } from "./tidyListingText";
 import {
   STICKER_CAPTION_FIT,
   captionLevel,
@@ -491,10 +491,13 @@ export type UsePrintRunArgs = Infer<typeof usePrintRunArgs>;
  *   refuses when the row has none. A cross-listed guest is read at its own
  *   `selectorOptionId`, which is the row the card hangs from.
  * - Writes `printRun`, drops any raw print-run token (`SN<n>`, `1/1`) that is
- *   not that run from `attributes` (every other chip is kept), and refreshes an
- *   unedited description the way `applyBscAttributeFill` does.
- * - Leaves the title alone (as `updateCard` does for a run edit) and schedules
- *   the row's derived-run refresh. Bumps `lastUpdated`: the content changed.
+ *   not that run from `attributes` (every other chip is kept).
+ * - NEO-1016 — then rebuilds the title, description and caption from what is
+ *   stored (`regenerateListingNow`), a typed one too, and queues the card for
+ *   eBay when the title moves (Jason, NEO-645: "whenever we make a change to
+ *   anything in this dialog we should be regenerating the title & description").
+ * - Schedules the row's derived-run refresh. Bumps `lastUpdated`: the content
+ *   changed.
  * - Writes nothing when the card already reads as the row's run.
  * - Keeping the card's run is not a write: there is nothing to answer.
  */
@@ -525,9 +528,8 @@ export async function usePrintRunImpl(ctx: MutationCtx, args: UsePrintRunArgs): 
   });
   if (kept.length !== attributes.length) patch.attributes = kept;
   if (Object.keys(patch).length === 0) return null;
-  const listingDescription = await refreshedListingDescription(ctx, card, patch);
-  if (listingDescription !== undefined) patch.listingDescription = listingDescription;
   await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
+  await regenerateListingNow(ctx, card._id);
   await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
     selectorOptionId: card.selectorOptionId,
   });

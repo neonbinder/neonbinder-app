@@ -137,6 +137,13 @@ describe("sessionStorage", () => {
     expect(loadSitting("leaf2")).toEqual(EMPTY_SITTING);
   });
 
+  it("keeps a sitting's to-fix-first order across a refresh, and reads nothing else as it (NEO-1086)", () => {
+    saveSitting("leaf1", { ...EMPTY_SITTING, fixFirst: true });
+    expect(loadSitting("leaf1")).toEqual({ ...EMPTY_SITTING, fixFirst: true });
+    window.sessionStorage.setItem("nb:tidy-walk:leaf1", JSON.stringify({ passed: [], fixFirst: "yes" }));
+    expect(loadSitting("leaf1")).toEqual(EMPTY_SITTING);
+  });
+
   it("reads a sitting saved before reviews were kept as not reviewing", () => {
     window.sessionStorage.setItem("nb:tidy-walk:leaf1", JSON.stringify({ passed: ["a"], trail: ["a"] }));
     expect(loadSitting("leaf1")).toEqual({ passed: ["a"], trail: ["a"], reviewing: [] });

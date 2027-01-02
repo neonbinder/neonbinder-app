@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useConvex, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -27,7 +27,7 @@ import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
-import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useRetryAllJobs, useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { setsToBuildReturnPath } from "@/components/SetUp/steps";
 import type { SetUpStepProps } from "./step-types";
 
@@ -41,6 +41,8 @@ import type { SetUpStepProps } from "./step-types";
  *   Tidy Up       the real Tidy Up walk for that row's cards (`?tidy=` and
  *                 `row=` in the URL, so Back and a refresh work).
  *   Try again     builds the row once more.
+ *   Retry all     above the rows, once two or more have failed: Try again for each of them
+ *                 (`setUp.retryAll`, NEO-1115). Held while a parallel pick is owed.
  *   Skip          beside Try again: sets the row aside (its parallels with it).
  *                 It is not built here (the single variant builder can still
  *                 build it later) and counts as finished, so Done unlocks.
@@ -63,6 +65,15 @@ const LINK_REMAINING_LABEL = "Link remaining cards";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
 /** Beside the held Build it while a set with no Base has not said which parallel the others copy from. */
 const PICK_PARALLEL_FIRST_TEXT = "Pick a parallel to copy from first.";
+const RETRY_ALL_LABEL = "Retry all";
+const RETRY_ALL_FAILED_TEXT = "Retry all didn't go through. Press Retry all to try again.";
+
+/** What Retry all says it did. With more pages still to come, the server's count isn't the whole. */
+function retriedText(retried: number, hasMore: boolean): string {
+  if (hasMore) return "Trying every failed row again.";
+  if (retried === 0) return "No rows left to try again.";
+  return `Trying ${retried} ${retried === 1 ? "row" : "rows"} again.`;
+}
 
 /**
  * The ledger as it will be the moment the run exists: one Waiting line for each
@@ -82,13 +93,12 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
   );
   // NEO-791: a set with no Base builds from the parallel the operator picked. That parallel is a
   // checklist row of its own (unindented); the type's other parallels are built from it (indented).
-  const noBase = !facts.base;
-  const plan = useBaseParallelsPlan(noBase && facts.parallelType ? facts.parallelType._id : null);
-  const chosen = noBase ? plan?.source : undefined;
+  // NEO-1138: which it is, is the server's answer (an empty Base may not count).
+  const plan = useBaseParallelsPlan(facts.parallelType?._id ?? null);
+  const chosen = plan?.source?.kind === "chosenParallel" ? plan.source : undefined;
   const ready =
     (!facts.insertType || insertTree !== undefined) &&
-    (!facts.parallelType || baseParallels !== undefined) &&
-    (!(noBase && facts.parallelType) || plan !== undefined);
+    (!facts.parallelType || (baseParallels !== undefined && plan !== undefined));
   const rows = useMemo<BuildLedgerRow[]>(() => {
     const waiting = (key: string, name: string, indented: boolean): BuildLedgerRow => ({
       key,
@@ -131,9 +141,12 @@ function ParallelSourcePick({
   parallelTypeId,
   options,
   parkFocusRef,
+  questionId,
 }: {
   parallelTypeId: Id<"selectorOptions">;
   options: ReadonlyArray<{ _id: Id<"selectorOptions">; value: string }>;
+  /** The question's id, so a failed row's Try again can be described by it. */
+  questionId: string;
   parkFocusRef: RefObject<HTMLElement | null>;
 }) {
   const convex = useConvex();
@@ -165,6 +178,7 @@ function ParallelSourcePick({
     <div className="space-y-3">
       <ModeRadioGroup
         label={PICK_SOURCE_QUESTION}
+        labelId={questionId}
         value={picked?._id ?? ""}
         options={options.map((option) => ({ value: option._id, label: option.value }))}
         onChange={(next) => {
@@ -213,6 +227,7 @@ export default function BuildStep({
   const retry = useRetryJob();
   const skip = useSkipJob();
   const start = useStartBuild(setId);
+  const retryAllJobs = useRetryAllJobs(setId);
 
   const [matchingJobId, setMatchingJobId] = useState<Id<"setUpJobs"> | null>(null);
   const closeMatch = useCallback(() => setMatchingJobId(null), []);
@@ -317,6 +332,31 @@ export default function BuildStep({
     },
     [skip],
   );
+  // NEO-1115: Retry all. The ref stops a second press before the busy state has rendered.
+  const retryAllInFlight = useRef(false);
+  // Pressed, and its button not yet seen to go away.
+  const retryAllPressed = useRef(false);
+  const [retryingAll, setRetryingAll] = useState(false);
+  const [retryAllSaid, setRetryAllSaid] = useState("");
+  const [retryAllFailed, setRetryAllFailed] = useState(false);
+  const retryAll = useCallback(async () => {
+    if (retryAllInFlight.current) return;
+    retryAllInFlight.current = true;
+    retryAllPressed.current = true;
+    setRetryingAll(true);
+    setRetryAllSaid("");
+    setRetryAllFailed(false);
+    try {
+      const { retried, hasMore } = await retryAllJobs();
+      setRetryAllSaid(retriedText(retried, hasMore));
+    } catch {
+      retryAllPressed.current = false;
+      setRetryAllFailed(true);
+    } finally {
+      retryAllInFlight.current = false;
+      setRetryingAll(false);
+    }
+  }, [retryAllJobs]);
   const rows = useMemo<BuildLedgerRow[]>(
     () =>
       derived.map(({ job, state, text }) => {
@@ -377,6 +417,16 @@ export default function BuildStep({
     [derived, openTidy, retry, skipRow],
   );
   const summary = summarizeBuild(rows);
+  const failedCount = rows.filter((row) => row.state === "failed").length;
+
+  // Retry all goes once fewer than two rows have failed: if its press is what took the rows away,
+  // focus lands on the ledger's headline rather than nowhere. Focus moved elsewhere is left alone.
+  useEffect(() => {
+    if (!retryAllPressed.current || failedCount >= 2) return;
+    retryAllPressed.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || !at.isConnected) headingRef.current?.focus();
+  }, [failedCount]);
 
   // The skipped row has no button now: focus goes to the next row that needs you
   // (after it, then from the top), else the ledger's headline.
@@ -411,13 +461,25 @@ export default function BuildStep({
 
   // NEO-791: a set with no Base builds from a parallel the operator picks. While that pick is owed
   // nothing starts, on its own or by Build it; the server refuses the same case (`setUp.go`).
+  // NEO-1138: the server also says when an empty Base doesn't count, so the plan is asked beside a
+  // Base too, but only while a pick could be owed: before a run, or with a row that failed (the plan
+  // is a heavy read to keep subscribed through a build).
   const noRun = jobs !== undefined && jobs.length === 0;
-  const parallelTypeId = !facts.base ? facts.parallelType?._id : undefined;
+  const failed = jobs?.some((job) => job.status === "failed") === true;
+  const parallelTypeId =
+    !facts.base || jobs === undefined || noRun || failed ? facts.parallelType?._id : undefined;
   const plan = useBaseParallelsPlan(parallelTypeId ?? null);
   const planLoading = parallelTypeId !== undefined && plan === undefined;
   const pickNeeded = plan?.sourcePickable === true && !plan.source;
-  const pickOwed = pickNeeded && noRun;
+  const pickOwed = pickNeeded && (noRun || failed);
   const picked = plan?.source;
+  // With a pick owed above the ledger, a failed row's Try again is described by the question.
+  const questionId = useId();
+  const ledgerRows = pickOwed
+    ? rows.map((row) =>
+        row.state === "failed" && row.action ? { ...row, action: { ...row.action, describedBy: questionId } } : row,
+      )
+    : rows;
 
   // Safe to start twice (a leaf that has a job is left alone), so a refresh on this step is harmless.
   const autoStarted = useRef(false);
@@ -446,9 +508,16 @@ export default function BuildStep({
       <h2 ref={stepHeadingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
         Build
       </h2>
-      {pickOwed && parallelTypeId && plan ? (
-        <ParallelSourcePick parallelTypeId={parallelTypeId} options={plan.parallels} parkFocusRef={stepHeadingRef} />
-      ) : (jobs === undefined || noRun) && starting ? (
+      {pickOwed && parallelTypeId && plan && (
+        <ParallelSourcePick
+          parallelTypeId={parallelTypeId}
+          options={plan.parallels}
+          parkFocusRef={stepHeadingRef}
+          questionId={questionId}
+        />
+      )}
+      {/* Before a run the pick stands alone; with failed rows it sits above their ledger. */}
+      {pickOwed && noRun ? null : (jobs === undefined || noRun) && starting ? (
         <PlannedLedger facts={facts} />
       ) : jobs === undefined ? (
         <p className="text-sm text-ink-3">Loading…</p>
@@ -456,11 +525,27 @@ export default function BuildStep({
         <p className="text-sm text-ink-2">{NOTHING_BUILDING_TEXT}</p>
       ) : (
         <BuildLedger
-          rows={rows}
+          rows={ledgerRows}
           actionRefs={actionRefs}
           headingRef={headingRef}
           tidyAll={{ label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: openTidyAll }}
+          retryAll={{
+            label: RETRY_ALL_LABEL,
+            ariaLabel: RETRY_ALL_LABEL,
+            onPress: () => void retryAll(),
+            busy: retryingAll,
+            ...(pickOwed ? { disabledReason: PICK_PARALLEL_FIRST_TEXT } : {}),
+            ...(retryAllFailed ? { failedText: RETRY_ALL_FAILED_TEXT } : {}),
+          }}
         />
+      )}
+
+      {/* NEO-1115: mounted while Retry all is offered or running (the rows can read Waiting before
+          its answer), so its words are announced when they arrive. */}
+      {(failedCount >= 2 || retryingAll || retryAllSaid !== "") && (
+        <p role="status" className="sr-only">
+          {retryAllSaid}
+        </p>
       )}
 
       {matchRefusal && (
@@ -497,7 +582,7 @@ export default function BuildStep({
       />
 
       {/* NEO-791: the parallel the others copy from, once picked. Always mounted so it is announced. */}
-      {parallelTypeId && noRun && plan?.sourcePickable === true && (
+      {parallelTypeId && (noRun || failed) && plan?.sourcePickable === true && (
         <p role="status" className="text-sm text-ink-2">
           {picked ? copyingFromText(picked.value) : ""}
         </p>

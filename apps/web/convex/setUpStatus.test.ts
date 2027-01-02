@@ -499,6 +499,107 @@ describe("setUpStatus.forSet: the Build step's parallel pick (NEO-940)", () => {
   });
 });
 
+describe("setUpStatus.forSet: what a Fetch left for the admin (NEO-1176)", () => {
+  const ROW_SENTINEL = "NOTICE_SENTINEL_marketplace_id";
+
+  test("no notice: empty lists", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    expect((await forSet(t, w.set))!.fetch.notices).toEqual({ removedLinks: [], removedLinksTotal: 0, sameNameLists: [] });
+  });
+
+  test("the removed links and the same-name lists, by name, with no marketplace id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("selectorSyncStatus", {
+        level: "variantType",
+        parentId: w.set,
+        status: "done",
+        unlinked: [{ id: w.inserts, value: "Inserts", side: "bsc" }],
+        unlinkedTotal: 2,
+        updatedAt: NOW,
+      });
+      await ctx.db.insert("selectorSyncStatus", {
+        level: "insert",
+        parentId: w.inserts,
+        status: "done",
+        twinsLeft: [{ name: "Aces", bsc: [ROW_SENTINEL, `${ROW_SENTINEL}_2`], sportlots: [ROW_SENTINEL] }],
+        twinsLeftTotal: 3,
+        updatedAt: NOW,
+      });
+    });
+
+    const status = await forSet(t, w.set);
+    expect(status!.fetch.notices).toEqual({
+      removedLinks: [{ type: "Inserts", side: "bsc" }],
+      removedLinksTotal: 2,
+      sameNameLists: [{ type: "Inserts", names: ["Aces"], total: 3 }],
+    });
+    expect(JSON.stringify(status)).not.toContain(ROW_SENTINEL);
+    expect(JSON.stringify(status)).not.toContain(PLATFORM_SENTINEL);
+  });
+
+  test("a column still syncing, or in error, reports nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("selectorSyncStatus", {
+        level: "variantType",
+        parentId: w.set,
+        status: "syncing",
+        unlinked: [{ id: w.inserts, value: "Inserts", side: "bsc" }],
+        updatedAt: NOW,
+      });
+      await ctx.db.insert("selectorSyncStatus", {
+        level: "insert",
+        parentId: w.inserts,
+        status: "error",
+        twinsLeft: [{ name: "Aces", bsc: [], sportlots: [] }],
+        updatedAt: NOW,
+      });
+    });
+    expect((await forSet(t, w.set))!.fetch.notices).toEqual({ removedLinks: [], removedLinksTotal: 0, sameNameLists: [] });
+  });
+});
+
+describe("setUpStatus.forSet compact (NEO-1006)", () => {
+  test("settled lines are counted, not listed; everything else is the same", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    await t.run(async (ctx) => {
+      const line = (requestKey: string, status: "waiting" | "failed" | "ok") =>
+        ctx.db.insert("marketplaceFetchCache", {
+          setId: w.set,
+          side: "bsc",
+          kind: "checklist",
+          requestKey,
+          domain: "d",
+          status,
+          generation: 0,
+          createdByUserId: ADMIN.subject,
+        });
+      // Newly written lines: a waiting line reads as waiting at the real clock.
+      await line("b", "waiting");
+      await line("c", "failed");
+      await line("d", "ok");
+    });
+
+    const full = (await forSet(t, w.set))!;
+    const compact = (await t.withIdentity(ADMIN).query(api.setUpStatus.forSet, { setId: w.set, compact: true }))!;
+
+    expect(full.fetch).not.toHaveProperty("lineCounts");
+    expect(compact.fetch.lines.map((l) => l.status).sort()).toEqual(full.fetch.lines.map((l) => l.status).filter((s) => s !== "ok").sort());
+    expect(compact.fetch.lines.some((l) => l.status === "ok")).toBe(false);
+    const counted = compact.fetch.lineCounts!;
+    expect(counted.waiting + counted.fetching + counted.ok + counted.failed).toBe(full.fetch.lines.length);
+    expect(counted.ok).toBe(full.fetch.lines.filter((l) => l.status === "ok").length);
+    const { fetch: _a, ...restFull } = full;
+    const { fetch: _b, ...restCompact } = compact;
+    expect(restCompact).toEqual(restFull);
+  });
+});
+
 describe("who may read", () => {
   test("a signed-out caller and a member are refused", async () => {
     const t = convexTest(schema, modules);

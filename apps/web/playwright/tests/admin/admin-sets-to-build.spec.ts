@@ -32,6 +32,10 @@
 //   columns show the set); that link was replaced, not stacked, so Back returns to the tab. The Set
 //   Builder synced the set's Variant Types there, so it has one Base and no cards: back on the tab
 //   its door, read again, is "Set up" (the door follows the set's own data).
+// - Show more (NEO-1142): the list comes a page of 50 at a time. Read from 2024 (over 100 sets), the
+//   button under the list, pressed by keyboard, adds the next 50 below the first 50 ("Showing 100
+//   sets"), keeps the keyboard, and leaves the URL alone. A Sport change, a reload and a new Oldest
+//   year each return to the first page.
 // - Leaves the list: the Base's checklist fetched from BSC (with the set's checklist pasted first,
 //   GUIDE "Checklist first") saves BSC-linked cards, and the tab reloaded lists the set no more.
 // - A `?set=` link to something that is not a set opens the plain Set Builder with a line saying so.
@@ -45,8 +49,8 @@
 // late on purpose: another worker that read "nothing saved" has long since saved its 2026 by then, so
 // its save cannot land over the older year.
 //
-// THE LIST IS SHARED, NEWEST FIRST AND CUT AT 50 ROWS (NEO-788). It holds every sport's sets, so
-// another shard's year-wide sync (CI saw Football 2026's, hundreds of sets) can land newer sets at
+// THE LIST IS SHARED, NEWEST FIRST, AND SHOWS 50 ROWS UNTIL "SHOW MORE" (NEO-788, NEO-1142). It holds
+// every sport's sets, so another shard's year-wide sync (CI saw Football 2026's, hundreds of sets) can land newer sets at
 // any moment and push this spec's rows past the cut. Each row this spec reads is therefore judged
 // against a snapshot taken BEFORE its own sync (`before`): every set listed then is older than this
 // spec's sets, so while one of them is still shown, or the heading's count equals the rows shown,
@@ -100,7 +104,7 @@ import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 const SECTION_NAME = /^Sets to Build\s*,\s*\d[\d,]*\+?$/;
 const ON_THE_TAB = /\/catalog\/sets-to-build$/;
 const GONE_LINE = "That set isn't around anymore. Pick one below.";
-/** The most rows the list shows: `SETS_TO_BUILD_CAP` in convex/setsToBuild.ts (newest first). */
+/** One page of the list, all it shows until "Show more": `SETS_TO_BUILD_CAP` in convex/setsToBuild.ts (newest first). */
 const LIST_CAP = 50;
 
 /** The owned set: its ancestors, its name in the Sets column, and its label on the list. */
@@ -112,6 +116,8 @@ const FIXTURE_YEAR = Number(FIXTURE.year);
 const OLDER_YEAR = 2024;
 /** How many sets the older year must add: far more than other workers can add or build between two reads. */
 const WIDER_BY = 50;
+/** The sport whose 2024 sets the seed lists by the hundred, so its filtered list runs past two pages too. */
+const SEEDED_SPORT = "Baseball";
 /** A set of the same year with no Variant Types (so no Base): the wizard refuses it, its door is Sync. */
 const NO_BASE = { brand: "Topps", set: "Topps Graphite" } as const;
 const NO_BASE_LABEL = `${FIXTURE.year} ${NO_BASE.brand} ${NO_BASE.set}`;
@@ -462,7 +468,50 @@ test(
     await expect(page).toHaveURL(ON_THE_TAB);
     await page.reload();
     expect(await oldestYearShown(page), "the reload keeps the older year").toBe(OLDER_YEAR);
+
+    // ══ NEO-1142: Show more adds the next page, by keyboard, and every new list starts at page one ══
+    const showMore = filterRegion.getByRole("button", { name: "Show more", exact: true });
+    /** `pages` full pages of the list are on screen: the line's count and the rows agree, and more remain. */
+    const expectPagesShown = async (pages: number, sport?: string) => {
+      const shown = pages * LIST_CAP;
+      await expect(resultLine).toHaveText(`Showing ${shown} sets${sport ? ` in ${sport}` : ""}`);
+      await expect(rows).toHaveCount(shown);
+      await expect(showMore, "sets remain, so the button stays").toBeEnabled();
+    };
+    /** From page one, one press of the focused button: page two is added, and the button keeps the keyboard. */
+    const showPageTwo = async (key: "Enter" | "Space", sport?: string) => {
+      await expectPagesShown(1, sport);
+      const first = await readList(section);
+      // R2 precondition: a third page exists, so the button outlives this press (on the last page it goes).
+      expect(first.total, "the list runs past two pages").toBeGreaterThan(2 * LIST_CAP);
+      const url = page.url();
+      await showMore.focus();
+      await expect(showMore).toBeFocused();
+      await page.keyboard.press(key);
+      await expectPagesShown(2, sport);
+      await expect(showMore, "the button keeps the keyboard").toBeFocused();
+      const both = await readList(section);
+      expect(both.keys.slice(0, LIST_CAP), "the first page stays put, above").toEqual(first.keys);
+      expect(both.keys.slice(LIST_CAP).filter((key) => first.keys.includes(key)), "no row of the first page comes again").toEqual([]);
+      expect(page.url(), "the pages are not in the URL").toBe(url);
+    };
+    await showPageTwo("Enter");
+    if (isMobile) {
+      await expectInsidePhoneWidth(page, showMore, "Show more");
+      await expectInsidePhoneWidth(page, rows.last().getByRole("link"), "the last added row's door");
+    }
+    await expectAccessible(page, { label: "Sets to Build with a second page shown" });
+    // Another sport is another list: its first page alone.
+    await sportFilter.selectOption({ label: SEEDED_SPORT });
+    await showPageTwo("Space", SEEDED_SPORT);
+    // So is a reload: the sport is kept (in the URL), the second page is not.
+    await page.reload();
+    await showPageTwo("Enter", SEEDED_SPORT);
+    // So is a new Oldest year.
     await saveOldestYear(page, FIXTURE_YEAR);
+    await expect(resultLine).toHaveText(new RegExp(`^Showing \\d+ sets? in ${SEEDED_SPORT}$`));
+    const newYear = await readList(section);
+    expect(newYear.keys, "a new oldest year shows its first page alone").toHaveLength(Math.min(LIST_CAP, newYear.total));
     await page.reload();
     expect(await oldestYearShown(page), "2026 again, and kept").toBe(FIXTURE_YEAR);
 

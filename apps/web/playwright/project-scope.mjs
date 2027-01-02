@@ -59,6 +59,8 @@ export const PROJECT_IGNORE = {
     "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-setup-from-checklist-text-to-build.spec.ts",
     "admin/mcp-set-setup-maps-base-and-reconciles-bsc-sets.spec.ts",
+    "admin/mcp-card-edit-swaps-a-team-and-carries-to-parallels.spec.ts",
+    "admin/mcp-set-build-links-remaining-cards-after-a-fetch.spec.ts",
     "admin/mcp-reconnects-reuse-one-session.spec.ts",
   ],
 };

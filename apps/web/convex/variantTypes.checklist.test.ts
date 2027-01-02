@@ -164,6 +164,20 @@ describe("Sync Variant Types from the set's checklist (NEO-496 D16)", () => {
     expect(await typeTitles(t, setId)).toEqual(["Base", "Insert", "Parallels"]);
   });
 
+  test.each([
+    ["holds a built list", 12, ["Inserts", "Parallels"]],
+    ["is empty", 0, ["Base", "Inserts", "Parallels"]],
+  ])("NEO-1138: a Parallel type that %s decides whether Base comes back", async (_name, cards, titles) => {
+    const t = convexTest(schema, modules);
+    const { setId, types } = await seed(t, ["Parallels"]);
+    await t.run(async (ctx) => ctx.db.patch(types.Parallels, { subtreeCardCount: cards }));
+    await upload(t, setId, ["Base", "Base Red", "Ballpark Stars"]);
+
+    await syncVariantTypes(t, setId);
+
+    expect(await typeTitles(t, setId)).toEqual(titles);
+  });
+
   test("a checklist with no base-children adds no Parallels; no base section adds no Base", async () => {
     const t = convexTest(schema, modules);
     const { setId } = await seed(t);

@@ -4,11 +4,13 @@
  * `BuildDialogs` the way BuildStep.test.tsx does; what is pinned here is the wiring: the URL the
  * start writes, the host outliving the button, where focus returns, and a pasted `row`.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createRef, useLayoutEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SetTidyUpAll from "./SetTidyUpAll";
+import { useBuildTidyAll } from "./useBuildTidyAll";
+import { EMPTY_SITTING, loadSitting, resetSitting, saveSitting } from "@/components/SetSelector/tidy/walk-order";
 import type { SetUpJobView } from "./setUpApi";
 
 const hoisted = vi.hoisted(() => ({
@@ -134,6 +136,19 @@ describe("SetTidyUpAll", () => {
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     expect(where()).toBe(BASE_URL);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("starts every row's sitting anew, a row with nothing to tidy yet too", async () => {
+    hoisted.attention = { i1: PINK, i2: CLEAN };
+    for (const id of ["i1", "i2"]) resetSitting(id);
+    const skipped = { passed: ["c1"], trail: ["c1"], reviewing: [] };
+    saveSitting("i1", skipped);
+    saveSitting("i2", skipped);
+    renderIt([job("i1"), job("i2")]);
+    await waitFor(() => expect(button()).not.toBeNull());
+    fireEvent.click(button()!);
+    expect(loadSitting("i1")).toEqual(EMPTY_SITTING);
+    expect(loadSitting("i2")).toEqual(EMPTY_SITTING);
   });
 
   it("keeps the same walk mounted when the last pink card clears mid-walk", async () => {
@@ -307,5 +322,19 @@ describe("SetTidyUpAll", () => {
       expect(status().textContent).toBe("");
       expect(status().className).toContain("sr-only");
     });
+  });
+});
+
+describe("useBuildTidyAll's rows (NEO-1147)", () => {
+  it("redraws a row when only the names waiting for a lookup changed", () => {
+    const jobs = [job("i1")];
+    const { result } = renderHook(() => useBuildTidyAll(jobs), { wrapper: MemoryRouter });
+    const text = () => result.current.derived[0].text;
+    act(() => result.current.reportAttention("i1", { ...CLEAN, namesAwaitingLookup: 2 }));
+    expect(text()).toBe("Built 10 cards · 2 names waiting on a team lookup");
+    act(() => result.current.reportAttention("i1", { ...CLEAN, namesAwaitingLookup: 1 }));
+    expect(text()).toBe("Built 10 cards · 1 name waiting on a team lookup");
+    act(() => result.current.reportAttention("i1", CLEAN));
+    expect(text()).toBe("Built 10 cards");
   });
 });

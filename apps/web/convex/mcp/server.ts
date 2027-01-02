@@ -37,6 +37,8 @@
  *    credential (one constant answer, like /machine/token), pointing the client
  *    at the protected-resource metadata so it can start an OAuth sign-in.
  *  - 502 Clerk did not answer; 503 not configured.
+ *  - A tool that failed is a result with `isError`: NeonBinder's own refusal
+ *    sentence, or a fixed one. toolError.ts is the only judge of which.
  *
  * ## Reporting to Clerk
  *
@@ -119,6 +121,12 @@ import {
   type McpSessionFrom,
   type McpSessionStore,
 } from "./session";
+import {
+  TOOL_FAILED_TEXT,
+  toolFailure,
+  type ToolFailure,
+  type ToolFailureReason,
+} from "./toolError";
 
 const SERVER_INFO = { name: "neonbinder", version: "0.1.0" } as const;
 
@@ -143,10 +151,6 @@ const LOGGED_METHODS = new Set([
   "tools/list",
   "tools/call",
 ]);
-
-/** What a tool failure tells the model. Constant: no upstream text leaks. */
-const TOOL_FAILED_TEXT =
-  "NeonBinder could not run this tool for this account. It may not be signed in as an admin, or the service may be unavailable. Try again, or ask the admin to check their access.";
 
 /** One tool call, as the usage event sees it. Never the inputs or the answers. */
 export type McpUsageEvent = {
@@ -554,7 +558,17 @@ async function handleVerified(
     const refused = sessionRefused();
     if (refused) return refuseSession(refused);
   }
-  const server = buildServer(tools, ctx, caller, sessionFrom, deps, config);
+  // What a failed call needs to know of the session, without opening one.
+  const explain = (error: unknown) => {
+    const opened = client;
+    return toolFailure(error, {
+      missing: session?.ok === false,
+      ...(opened
+        ? { isAdmin: async () => (await opened.query(api.mcpAccess.whoami, {})).isAdmin }
+        : {}),
+    });
+  };
+  const server = buildServer(tools, ctx, caller, sessionFrom, deps, config, explain);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -583,14 +597,15 @@ async function handleVerified(
 
 /**
  * One audit line per tool call: who (the Clerk user and the PUBLIC credential
- * id), which tool, how it ended. Never the inputs, the key, a token or the JWT.
+ * id), which tool, how it ended and, when it failed, a reason CODE. Never the
+ * inputs, an error's words, the key, a token or the JWT.
  */
 function toolCallLine(
   tool: string,
   caller: McpCaller,
   ok: boolean,
   from: McpSessionFrom | undefined,
-  reason?: "rate_limited",
+  reason?: "rate_limited" | ToolFailureReason,
 ): string {
   return JSON.stringify({
     msg: "mcp_tool_call",
@@ -657,6 +672,7 @@ function buildServer(
   sessionFrom: () => McpSessionFrom | undefined,
   deps: McpDeps,
   config: McpConfig,
+  explain: (error: unknown) => Promise<ToolFailure>,
 ): McpServer {
   const server = new McpServer(SERVER_INFO, { instructions: mcpGuide(ctx.feedbackOffered) });
   // Before any tool is registered, so every tool call, initialize and list
@@ -704,12 +720,15 @@ function buildServer(
             content: [{ type: "text" as const, text: out.text }],
             ...(out.structured ? { structuredContent: out.structured } : {}),
           };
-        } catch {
-          console.warn(toolCallLine(tool.name, caller, false, sessionFrom()));
+        } catch (error) {
+          const failure = await explain(error);
+          console.warn(
+            toolCallLine(tool.name, caller, false, sessionFrom(), failure.reason),
+          );
           report(false);
           return {
             isError: true,
-            content: [{ type: "text" as const, text: TOOL_FAILED_TEXT }],
+            content: [{ type: "text" as const, text: failure.text }],
           };
         }
       },
@@ -734,17 +753,26 @@ function buildServer(
           if (!isAdmin) throw new Error("not an admin");
           const result = await feedback.callback(input, extra);
           const ok = result.isError !== true;
-          const line = toolCallLine(feedback.name, caller, ok, sessionFrom());
+          const line = toolCallLine(
+            feedback.name,
+            caller,
+            ok,
+            sessionFrom(),
+            ok ? undefined : "failed",
+          );
           if (ok) console.log(line);
           else console.warn(line);
           reportUsage(deps, caller, usage, started, ok);
           return result;
-        } catch {
-          console.warn(toolCallLine(feedback.name, caller, false, sessionFrom()));
+        } catch (error) {
+          const failure = await explain(error);
+          console.warn(
+            toolCallLine(feedback.name, caller, false, sessionFrom(), failure.reason),
+          );
           reportUsage(deps, caller, usage, started, false);
           return {
             isError: true,
-            content: [{ type: "text" as const, text: TOOL_FAILED_TEXT }],
+            content: [{ type: "text" as const, text: failure.text }],
           };
         }
       }) as never,

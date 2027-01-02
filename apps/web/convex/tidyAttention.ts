@@ -37,6 +37,7 @@ import { careerGapPairs, careerGapsByCardFrom } from "./lib/careerGapPairs";
 import { cardWaitsOnSettle } from "./lib/settleWaiting";
 import { walkOrder, type CareerGapsByCard } from "./lib/tidyWalkOrder";
 import { loadTagMap } from "./lib/attributeTagStore";
+import { namesAwaitingLookupKeys } from "./lib/tidyQuestions";
 
 /**
  * Most per-card projections one `leafAttention({cards: true})` call returns. A
@@ -70,6 +71,8 @@ export type LeafAttentionResult = {
   awaitingTeamLookup: number;
   /** Cards the server can settle (`cardWaitsOnSettle`). */
   settleWaiting: number;
+  /** NEO-1147: distinct names on the cards still waiting on the team lookup (`setWorklist`'s count). */
+  namesAwaitingLookup: number;
   cards?: LeafAttentionCard[];
 };
 
@@ -116,6 +119,12 @@ export async function leafAttentionOf(
     blocking: cards.some((c) => blocksParallelBuild(c)),
     awaitingTeamLookup: cards.filter((c) => isAwaitingTeamLookup(c)).length,
     settleWaiting: cards.filter(cardWaitsOnSettle).length,
+    namesAwaitingLookup: namesAwaitingLookupKeys(
+      cards.map((c) => ({
+        awaitingTeamLookup: isAwaitingTeamLookup(c),
+        pendingPlayerNames: c.pendingPlayerNames,
+      })),
+    ).size,
   };
   if (opts.withCards) {
     if (entries.length > LEAF_ATTENTION_MAX_CARDS) {
@@ -152,6 +161,7 @@ export const leafAttention = query({
     blocking: v.boolean(),
     awaitingTeamLookup: v.number(),
     settleWaiting: v.number(),
+    namesAwaitingLookup: v.number(),
     cards: v.optional(
       v.array(
         v.object({

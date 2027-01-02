@@ -365,3 +365,8 @@
 - [Parallel from its section, left-out cards](patterns_parallel_from_section_and_left_out_fixtures.md) — NEO-1107: foil CSV for runs, variation in the section, Unlink+Remove, Card titles dialog, plant --expect self-match
 - [Simulate Reconcile with tsx](patterns_simulate_reconcile_opening_state_with_tsx.md) — Ready/Pending for a fixture; no Base = nothing kept in Parallels
 - [Reset a real set via the UI](patterns_reset_a_real_set_through_the_ui.md) — fresh-only rerun with no re-seed; AU mark = pink; one-marketplace lists read the slug
+- [MCP read-back and edit tools](patterns_mcp_read_back_and_edit_tools_spec.md) — NEO-1115: two one-card rows prove every filter; `defaultPrintRun` makes the blue question; preview plants
+- [Empty Base beside a built parallel](patterns_empty_base_beside_a_built_parallel.md) — NEO-1138: reached through "Continue set up" after a card is added by hand
+- [MCP bulk card edit](patterns_mcp_bulk_card_edit_spec.md) — no-Base quick fixture, swap/carry controls, team by league, plants
+- [MCP linkRemaining spec](patterns_mcp_link_remaining_cards_spec.md) — hand card in the parallel before the build; refusal order; "BSC source:" tag; plants
+- [A commit during a plant ships the break](patterns_a_commit_during_a_plant_ships_the_break.md) — compare HEAD before/after; `git diff HEAD` must be empty

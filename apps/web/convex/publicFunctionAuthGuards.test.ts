@@ -1953,15 +1953,26 @@ async function scheduledCount(t: ReturnType<typeof convexTest>): Promise<number>
 // signed-out caller and a member; this pins WHICH functions are public, so a
 // seventh added by copying a neighbour cannot ship without an entry here and a
 // gate of its own.
-describe("NEO-681: setUp's public surface is the nine admin-gated calls (NEO-940 adds kick)", () => {
+describe("NEO-681: setUp's public surface is the ten admin-gated calls (NEO-940 adds kick, NEO-1115 retryAll)", () => {
   const src = readFileSync(join(__dirname, "setUp.ts"), "utf8");
   const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
 
-  test("exactly eligibility, go, claim, renew, report, retry, skip, jobs and kick", () => {
-    expect(publicFns.sort()).toEqual(["claim", "eligibility", "go", "jobs", "kick", "renew", "report", "retry", "skip"]);
+  test("exactly eligibility, go, claim, renew, report, retry, retryAll, skip, jobs and kick", () => {
+    expect(publicFns.sort()).toEqual([
+      "claim",
+      "eligibility",
+      "go",
+      "jobs",
+      "kick",
+      "renew",
+      "report",
+      "retry",
+      "retryAll",
+      "skip",
+    ]);
   });
 
-  test.each(["eligibility", "go", "claim", "renew", "report", "retry", "skip", "jobs", "kick"])(
+  test.each(["eligibility", "go", "claim", "renew", "report", "retry", "retryAll", "skip", "jobs", "kick"])(
     "%s calls requireAdmin first",
     (name) => {
       const at = src.indexOf(`export const ${name} = `);
@@ -1973,6 +1984,7 @@ describe("NEO-681: setUp's public surface is the nine admin-gated calls (NEO-940
 
   test("continueGo is internal", () => {
     expect(src).toContain("export const continueGo = internalMutation({");
+    expect(src).toContain("export const continueRetryAll = internalMutation({");
   });
 });
 
@@ -2180,6 +2192,7 @@ describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", 
         }),
     ],
     ["setUp.retry", (t, w) => t.mutation(api.setUp.retry, { jobId: w.failed })],
+    ["setUp.retryAll", (t, w) => t.mutation(api.setUp.retryAll, { setId: w.setId })],
     ["setUp.skip", (t, w) => t.mutation(api.setUp.skip, { jobId: w.failed })],
     ["setUp.kick", (t, w) => t.mutation(api.setUp.kick, { setId: w.setId })],
     ["setUpTotals.fillOfferedTotals", (t, w) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: w.setId })],

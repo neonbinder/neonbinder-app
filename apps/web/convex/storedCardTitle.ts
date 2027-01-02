@@ -436,16 +436,46 @@ export function generatedTextForms(
   options: { cameoNames?: ReadonlyArray<string> } = {},
 ): { titles: string[]; descriptions: string[] } {
   const builds = [inputs, ...earlierBuildInputs(inputs)];
-  const withCameos = options.cameoNames === undefined ? {} : { cameoNames: options.cameoNames };
   return {
     titles: [...new Set(builds.map((b) => assessListingTitle(b).title))],
-    descriptions: [
-      ...new Set(
-        builds.flatMap((b) => [
-          generateListingDescription(b, withCameos),
-          generateListingDescription(b, { cameoNames: [] }),
-        ]),
-      ),
-    ],
+    descriptions: descriptionFormsOf(builds, options),
   };
+}
+
+/** The description of every build, with and without the cameo line, no duplicates. */
+function descriptionFormsOf(
+  builds: ReadonlyArray<ListingCardInputs>,
+  options: { cameoNames?: ReadonlyArray<string> },
+): string[] {
+  const withCameos = options.cameoNames === undefined ? {} : { cameoNames: options.cameoNames };
+  return [
+    ...new Set(
+      builds.flatMap((b) => [
+        generateListingDescription(b, withCameos),
+        generateListingDescription(b, { cameoNames: [] }),
+      ]),
+    ),
+  ];
+}
+
+/**
+ * NEO-992 — `generatedTextForms(inputs, options).descriptions` without building
+ * any title. A title costs far more to build than a description, and a writer
+ * that walks many cards spends Convex's per-mutation time on titles it throws
+ * away.
+ */
+export function generatedDescriptionForms(
+  inputs: ListingCardInputs,
+  options: { cameoNames?: ReadonlyArray<string> } = {},
+): string[] {
+  return descriptionFormsOf([inputs, ...earlierBuildInputs(inputs)], options);
+}
+
+/**
+ * NEO-992 — `generatedTextForms(inputs).titles.includes(stored)`, building
+ * today's title first and the older ones only when it does not match.
+ */
+export function isGeneratedTitle(inputs: ListingCardInputs, stored: string): boolean {
+  if (assessListingTitle(inputs).title === stored) return true;
+  return earlierBuildInputs(inputs).some((b) => assessListingTitle(b).title === stored);
 }

@@ -768,7 +768,7 @@ describe("setWorklist: cursor, budget and caps", () => {
     expect(out.leaves).toHaveLength(3);
   });
 
-  test("past the question cap a call returns the cap and says how many more, keeping its place", async () => {
+  test("past the question cap a page lists the cap, says how many more, and the next page carries on", async () => {
     const t = newT();
     const w = await world(t);
     await t.run(async (ctx) => {
@@ -786,12 +786,23 @@ describe("setWorklist: cursor, budget and caps", () => {
       questionsMax: 5,
     });
     expect(out.questions).toHaveLength(5);
-    expect(out.counts).toMatchObject({ questions: 5, questionsMore: 2 });
+    // `questions` is every question on the page's checklists, listed or not.
+    expect(out.counts).toMatchObject({ questions: 7, questionsMore: 2 });
     expect(out.complete).toBe(false);
-    expect(out.continueCursor).toBeNull();
+    const next = await t.action(internal.tidyWorklist.setWorklistAs, {
+      userId: "user_worklist_admin",
+      setId: w.set,
+      questionsMax: 5,
+      cursor: out.continueCursor!,
+    });
+    expect(next.questions).toHaveLength(2);
+    expect(new Set([...out.questions, ...next.questions].map((q) => q.key)).size).toBe(7);
+    // The first page read every checklist, so the next one ends the walk.
+    expect(next.complete).toBe(true);
+    expect(next.continueCursor).toBeNull();
   });
 
-  test("a later leaf that would pass the cap waits for the next call", async () => {
+  test("the asked limit cuts the listing only: every leaf is read and counted", async () => {
     const t = newT();
     const w = await world(t);
     const extra = await manyLeaves(t, w, 8);
@@ -807,8 +818,8 @@ describe("setWorklist: cursor, budget and caps", () => {
       setId: w.set,
       questionsMax: 3,
     });
-    expect(first.questions.map((q) => q.printed)).toEqual(["Name One", "Name Two"]);
-    expect(first.counts.questionsMore).toBe(0);
+    expect(first.questions.map((q) => q.printed)).toEqual(["Name One", "Name Two", "Name Three"]);
+    expect(first.counts).toMatchObject({ leaves: 11, leavesTotal: 11, cards: 4, fix: 4, questions: 4, questionsMore: 1 });
     expect(first.complete).toBe(false);
     const second = await t.action(internal.tidyWorklist.setWorklistAs, {
       userId: "user_worklist_admin",
@@ -816,7 +827,29 @@ describe("setWorklist: cursor, budget and caps", () => {
       questionsMax: 3,
       cursor: first.continueCursor!,
     });
-    expect(second.questions.map((q) => q.printed)).toEqual(["Name Three", "Name Four"]);
+    expect(second.questions.map((q) => q.printed)).toEqual(["Name Four"]);
+    expect(second.complete).toBe(true);
+  });
+
+  test("a later leaf that would pass WORKLIST_QUESTIONS_MAX waits, whatever limit was asked", async () => {
+    const t = newT();
+    const w = await world(t);
+    await t.run(async (ctx) => {
+      // One blue question a card: 600 in Base and 600 in Insert.
+      const long = { teamOnCardIds: [w.padres], cardName: "Checklist", cardVariation: "v".repeat(200) };
+      for (const leaf of [w.base, w.insert]) {
+        for (let i = 0; i < 600; i += 1) await printCard(ctx, w, { leaf, number: String(i + 1), extra: long });
+      }
+    });
+    for (const listing of [{ countsOnly: true }, { questionsMax: 1 }, { questionsMax: 700 }, {}]) {
+      const out = await t.action(internal.tidyWorklist.setWorklistAs, {
+        userId: "user_worklist_admin",
+        setId: w.set,
+        ...listing,
+      });
+      expect(out.counts).toMatchObject({ leaves: 1, leavesTotal: 3, cards: 600, check: 600 });
+      expect(out.complete).toBe(false);
+    }
   });
 
   test("leafIds outside the set are refused", async () => {

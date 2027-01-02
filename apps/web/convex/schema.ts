@@ -7827,6 +7827,9 @@ export default defineSchema({
     fetchAskAgain: v.optional(v.boolean()),
     // Retry all is under way.
     fetchRetrying: v.optional(v.boolean()),
+    // NEO-1176: when the marketplace lists were last asked for (never stamped by anything else).
+    // `setUp.linkRemaining` on a built run is gated on it; absent = not asked since before the field.
+    fetchAskedAt: v.optional(v.number()),
   }).index("by_set", ["setId"]),
 
   /**

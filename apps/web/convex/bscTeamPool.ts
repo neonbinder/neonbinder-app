@@ -298,10 +298,17 @@ function readItemResult(result: RunResult): BscTeamCheckItemResult | null {
   return { outcome: "failed" };
 }
 
+/** NEO-1122 — after this transaction commits, never inside it (`setUpWake`). */
+async function scheduleSetUpWake(ctx: MutationCtx, cardChecklistId: Id<"cardChecklist">): Promise<void> {
+  await ctx.scheduler.runAfter(0, internal.setUpWake.afterTeamLookup, { cardChecklistId });
+}
+
 /**
  * One card's item finished. Writes only that card's own row (a give-up) or
  * enqueues that card again, so batched-inline completions cannot interfere
- * (the NEO-170 shared-document trap does not apply).
+ * (the NEO-170 shared-document trap does not apply). The Set Up wake, which
+ * reads the source and writes the run's row, is scheduled as its own mutation
+ * (`setUpWake.afterTeamLookup`), so its failure cannot roll any of this back.
  */
 export const onBscTeamCheckComplete = bscTeamPool.defineOnComplete({
   context: bscTeamCheckItemValidator,
@@ -316,7 +323,11 @@ export const onBscTeamCheckComplete = bscTeamPool.defineOnComplete({
     // operator (no lookup was attempted).
     if (!read) return;
     const step = nextBscTeamCheckStep(read, context, Date.now());
-    if (step.kind === "done") return;
+    if (step.kind === "done") {
+      // NEO-1122: the card has its answer, which may free a queued parallel.
+      await scheduleSetUpWake(ctx, context.cardChecklistId);
+      return;
+    }
     if (step.kind === "retry") {
       await enqueueItem(ctx, { ...context, pass: step.pass }, step.runAt);
       console.warn(
@@ -336,6 +347,8 @@ export const onBscTeamCheckComplete = bscTeamPool.defineOnComplete({
       return;
     }
     const flagged = await markBscTeamCheckGivenUpImpl(ctx, context.cardChecklistId);
+    // NEO-1122: giving up ends the wait too.
+    await scheduleSetUpWake(ctx, context.cardChecklistId);
     console.warn(
       JSON.stringify({
         msg: "bsc_team_check_gave_up",

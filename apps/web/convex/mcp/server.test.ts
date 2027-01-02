@@ -14,15 +14,29 @@ import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
 import { MAX_PRESENTED_KEY_CHARS } from "../lib/clerkMachine";
+import { z } from "zod";
+import { SEARCH_TEXT_MAX } from "../cardEdits";
+import { UPDATE_CARDS_MAX_ROWS } from "../cardFeaturesResolve";
+import { cardEditSetValidator, cardEditValidator, cardSwapValidator } from "../lib/cardEdits/shapes";
 import { mcpGuide } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { MCP_TOOLS } from "./registry";
+import { MCP_TOOLS, NOT_A_PARALLEL_REASON, PARALLEL_NOT_OFFERED_REASON, cardEditInput } from "./registry";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
 import {
   REPORT_WAIT_CAP_MS,
   takeOutbox,
   type ClerkReportBatch,
 } from "./reporting";
+import { ConvexError } from "convex/values";
+import {
+  EVERY_ROW_BUILT,
+  FETCH_STILL_RUNNING,
+  NOTHING_LEFT_TO_LINK,
+  NOTHING_TO_BUILD,
+  STILL_BUILDING,
+} from "../setUp";
+import { ALREADY_HAS_TYPE_MESSAGES } from "../setUpVariantType";
+import { NOT_ADMIN_TEXT, TIMED_OUT_TEXT, TOOL_FAILED_TEXT, TOO_LARGE_TEXT } from "./toolError";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -69,19 +83,24 @@ const WRITE_TOOLS = [
   "set_fetch",
   "set_build",
   "set_build_job",
+  "set_variant_type_add",
   ...STAGE_WRITES,
   "match_cards_confirm",
   "set_autolink",
   "set_answer",
+  "card_edit",
+  "set_update_cards",
 ];
 const ALL_TOOLS = [
   "guide",
   "set_builder_skill",
   "sets_to_build",
+  "set_search",
   "set_setup",
   "set_fetch",
   "set_build",
   "set_build_job",
+  "set_variant_type_add",
   ...STAGE_READS,
   ...STAGE_WRITES,
   "match_cards_questions",
@@ -91,6 +110,10 @@ const ALL_TOOLS = [
   "set_questions",
   "set_answer_preview",
   "set_answer",
+  "set_cards",
+  "card_edit_preview",
+  "card_edit",
+  "set_update_cards",
   "player_search",
   "team_search",
   "league_list",
@@ -891,6 +914,28 @@ const NAME_ANSWER = {
   playerId: PLAYER,
 };
 
+const CARD_EDIT = { setId: SET, edits: [{ cardIds: [CARD], set: { rookie: true } }] };
+const editResult = (dryRun: boolean, applied = 1) => ({
+  ok: true,
+  dryRun,
+  complete: true,
+  continueCursor: null,
+  counts: { applied, alreadySo: 0, refused: 0, typedTitleKept: 0 },
+  cards: [{ cardId: CARD, status: "applied" }],
+  cardsMore: 0,
+  notCarried: [],
+});
+const updateResult = (applied: boolean) => ({
+  ok: true,
+  applied,
+  complete: true,
+  continueCursor: null,
+  rows: [{ rowId: ROW, name: "Aces" }],
+  titles: [],
+  countTruncated: false,
+  walkTruncated: false,
+});
+
 /** Each tool: what it sends, the Convex function it must reach and the arguments it must pass. */
 const HAPPY: Array<{
   tool: string;
@@ -901,6 +946,20 @@ const HAPPY: Array<{
   after?: Array<[string, Record<string, unknown>]>;
   result: Record<string, unknown>;
 }> = [
+  {
+    tool: "set_search",
+    args: { query: "2026 Topps", sportId: "k1sport" },
+    fn: "setsToBuild:search",
+    expectArgs: { query: "2026 Topps", sportId: "k1sport" },
+    result: { sets: [{ setId: SET, label: "2026 Topps", sportLabel: "Baseball" }], truncated: false },
+  },
+  {
+    tool: "set_variant_type_add",
+    args: { setId: SET, type: "base" },
+    fn: "setUpVariantType:add",
+    expectArgs: { setId: SET, type: "base" },
+    result: { ok: true, variantTypeId: ROW },
+  },
   {
     tool: "set_setup",
     args: { setId: SET },
@@ -922,7 +981,7 @@ const HAPPY: Array<{
     expectArgs: { setId: SET },
     after: [
       ["setUpTotals:fillOfferedTotals", { setId: SET }],
-      ["setUp:go", { setId: SET }],
+      ["setUp:go", { setId: SET, onlyNew: true }],
     ],
     result: { runId: "k1run0000000000000000000000000", created: 3, hasMore: false },
   },
@@ -1050,7 +1109,7 @@ const HAPPY: Array<{
     tool: "set_questions",
     args: { setId: SET },
     fn: "tidyWorklist:setWorklist",
-    expectArgs: { setId: SET, budgetMs: 20_000 },
+    expectArgs: { setId: SET, budgetMs: 20_000, questionsMax: 100 },
     result: worklistResult([]),
   },
   {
@@ -1067,6 +1126,36 @@ const HAPPY: Array<{
     expectArgs: { setId: SET, answers: [NAME_ANSWER] },
     after: [["setUp:kick", { setId: SET }]],
     result: { dryRun: false, results: [{ key: NAME_ANSWER.key, status: "applied" }] },
+  },
+  {
+    tool: "set_cards",
+    args: { setId: SET, rowId: ROW, name: "Gwynn", flag: "RC", limit: 10, cursor: "c1" },
+    fn: "cardEdits:list",
+    expectArgs: { setId: SET, rowId: ROW, name: "Gwynn", flag: "RC", limit: 10, cursor: "c1" },
+    result: { ok: true, complete: true, continueCursor: null, scanned: 1, cards: [{ cardId: CARD, rowId: ROW, number: "1" }] },
+  },
+  {
+    tool: "card_edit_preview",
+    args: CARD_EDIT,
+    fn: "cardEdits:edit",
+    expectArgs: { ...CARD_EDIT, dryRun: true },
+    result: editResult(true),
+  },
+  {
+    tool: "card_edit",
+    args: CARD_EDIT,
+    fn: "cardEdits:edit",
+    expectArgs: { ...CARD_EDIT, dryRun: false },
+    after: [["setUp:kick", { setId: SET }]],
+    result: editResult(false),
+  },
+  {
+    tool: "set_update_cards",
+    args: { setId: SET, rowIds: [ROW], apply: true },
+    fn: "cardFeaturesResolve:updateCards",
+    expectArgs: { setId: SET, rowIds: [ROW], apply: true },
+    after: [["setUp:kick", { setId: SET }]],
+    result: updateResult(true),
   },
   {
     tool: "set_answer",
@@ -1111,6 +1200,7 @@ function worklistResult(questions: Array<{ key: string; kind: string }>, over: R
       fix: questions.length,
       check: 0,
       awaitingTeamLookup: 0,
+      namesAwaitingLookup: 0,
       questions: questions.length,
       questionsMore: 0,
     },
@@ -1141,7 +1231,7 @@ describe("every set-building tool runs its public Convex function under the call
     const deps = fakeDeps(async () => worklistResult([]));
     await callTool("set_questions", { setId: SET, budgetMs: 1, role: "admin" } as never, deps);
     // Unknown properties are dropped by the schema; the budget is ours.
-    expect(deps.ran[0][1]).toEqual({ setId: SET, budgetMs: 20_000 });
+    expect(deps.ran[0][1]).toEqual({ setId: SET, budgetMs: 20_000, questionsMax: 100 });
   });
 
   test("player_search sends allNamesakes only with a sport", async () => {
@@ -1212,16 +1302,18 @@ describe("the Set Up tools (NEO-940)", () => {
       ["setUpStatus:forSet", { setId: SET }],
       ["parallelTypeSource:setParallelTypeSource", { parallelTypeId: PARALLEL_TYPE, sourceId: SOURCE }],
       ["setUpTotals:fillOfferedTotals", { setId: SET }],
-      ["setUp:go", { setId: SET }],
+      ["setUp:go", { setId: SET, onlyNew: true }],
     ]);
     expect(json?.result.structuredContent).toEqual({ built: true, runId: "r1", created: 2, hasMore: false });
   });
 
-  test("set_build with a parallel that is gone writes nothing and answers the constant tool error", async () => {
+  test("set_build with a parallel that is gone writes nothing and says which ids to pass", async () => {
     stubClerk();
     const deps = fakeDeps(async () => null);
     const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
-    expect(json?.result.isError).toBe(true);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ built: false, reason: NOT_A_PARALLEL_REASON });
+    expect(deps.mutation).not.toHaveBeenCalled();
     expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "selectorOptions:getSelectorOptionById"]);
   });
 
@@ -1238,7 +1330,8 @@ describe("the Set Up tools (NEO-940)", () => {
       return null;
     });
     const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
-    expect(json?.result.isError).toBe(true);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ built: false, reason: PARALLEL_NOT_OFFERED_REASON });
     expect(deps.mutation).not.toHaveBeenCalled();
     expect(deps.ran.map(([name]) => name)).toEqual([
       "setUp:jobs",
@@ -1274,21 +1367,68 @@ describe("the Set Up tools (NEO-940)", () => {
     expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
   });
 
-  test("set_build on a finished build calls neither the totals fill nor go and hands the fixed sentence back as data, even with a pick", async () => {
+  test("set_build on a finished build skips the totals fill and lets go decide, and hands its reason back as data", async () => {
     stubClerk();
     const deps = fakeDeps(async (name) => {
       if (name === "setUp:jobs") return [{ status: "built" }, { status: "skipped" }];
-      return null;
+      return { runId: "r1", created: 0, hasMore: false, reason: EVERY_ROW_BUILT };
     });
-    const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
+    const { json } = await callTool("set_build", { setId: SET }, deps);
     expect(json?.result.isError).toBeUndefined();
-    expect(json?.result.structuredContent).toEqual({
-      built: false,
-      reason: "This set is already built. Linking the remaining cards is done in the Build step by the admin.",
-    });
-    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs"]);
-    expect(deps.mutation).not.toHaveBeenCalled();
+    expect(json?.result.structuredContent).toEqual({ built: false, reason: EVERY_ROW_BUILT });
+    expect(deps.ran).toEqual([
+      ["setUp:jobs", { setId: SET }],
+      ["setUp:go", { setId: SET, onlyNew: true }],
+    ]);
   });
+
+  test.each([
+    ["no flag", {}],
+    ["linkRemaining false", { linkRemaining: false }],
+    ["a pick as well", { parallelSourceId: SOURCE }],
+  ])("a plain set_build never sends a linking call, finished or not: %s", async (_label, extra) => {
+    for (const rows of [[], [{ status: "built" }], [{ status: "queued" }]]) {
+      stubClerk();
+      const deps = fakeDeps(async (name) => {
+        if (name === "setUp:jobs") return rows;
+        if (name === "selectorOptions:getSelectorOptionById") return { _id: SOURCE, parentId: PARALLEL_TYPE };
+        if (name === "setUpStatus:forSet") return offering([SOURCE]);
+        return { runId: "r1", created: 0, hasMore: false };
+      });
+      await callTool("set_build", { setId: SET, ...extra }, deps);
+      expect(deps.ran.filter(([name]) => name === "setUp:go")).toEqual([
+        ["setUp:go", { setId: SET, onlyNew: true }],
+      ]);
+    }
+  });
+
+  test("set_build with linkRemaining true sends linkRemaining alone, and fills no totals on a finished build", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:jobs") return [{ status: "built" }];
+      return { runId: "r1", created: 0, hasMore: false };
+    });
+    const { json } = await callTool("set_build", { setId: SET, linkRemaining: true }, deps);
+    expect(deps.ran).toEqual([
+      ["setUp:jobs", { setId: SET }],
+      ["setUp:go", { setId: SET, linkRemaining: true }],
+    ]);
+    expect(json?.result.structuredContent).toEqual({ built: true, runId: "r1", created: 0, hasMore: false });
+  });
+
+  test.each([NOTHING_LEFT_TO_LINK, FETCH_STILL_RUNNING, STILL_BUILDING])(
+    "a linking ask go turns down comes back as built false with its sentence: %s",
+    async (reason) => {
+      stubClerk();
+      const deps = fakeDeps(async (name) => {
+        if (name === "setUp:go") return { created: 0, hasMore: false, reason };
+        return [];
+      });
+      const { json } = await callTool("set_build", { setId: SET, linkRemaining: true }, deps);
+      expect(json?.result.isError).toBeUndefined();
+      expect(json?.result.structuredContent).toEqual({ built: false, reason });
+    },
+  );
 
   test("set_build fills the totals when the job rows cannot be read, as a step still loading would", async () => {
     stubClerk();
@@ -1301,7 +1441,7 @@ describe("the Set Up tools (NEO-940)", () => {
     expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
   });
 
-  test("set_build answers the constant tool error when Build it is refused, and says nothing of why", async () => {
+  test("set_build answers the fixed tool error when go throws a plain Error, and says nothing of why", async () => {
     stubClerk();
     const deps = fakeDeps(async (name) => {
       if (name === "setUp:go") throw new Error("There is nothing to build: SENTINEL_REFUSAL");
@@ -1359,6 +1499,44 @@ describe("the Set Up tools (NEO-940)", () => {
     expect(preview.ran.map(([name]) => name)).toEqual(["tidyAnswers:answer"]);
   });
 
+  test("set_setup sends compact only when it is true", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => null);
+    await callTool("set_setup", { setId: SET, compact: true }, deps);
+    await callTool("set_setup", { setId: SET, compact: false }, deps);
+    expect(deps.ran).toEqual([
+      ["setUpStatus:forSet", { setId: SET, compact: true }],
+      ["setUpStatus:forSet", { setId: SET }],
+    ]);
+  });
+
+  test("sets_to_build passes the cursor on, hands nextCursor back and says in its schema that it can", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ ...SETS_RESULT, capped: true, nextCursor: "1700000000000|k1" }));
+    const { json } = await callTool("sets_to_build", { sportId: "s1", cursor: "1700000000001|k2" }, deps);
+    expect(deps.ran).toEqual([["setsToBuild:setsToBuild", { sportId: "s1", cursor: "1700000000001|k2" }]]);
+    expect(json?.result.structuredContent).toMatchObject({ nextCursor: "1700000000000|k1" });
+    const listed = await call(rpc("tools/list"));
+    const tool = (listed.json?.result.tools as Array<Record<string, any>>).find((t) => t.name === "sets_to_build");
+    expect(Object.keys(tool?.outputSchema.properties)).toContain("nextCursor");
+    expect(tool?.outputSchema.required).not.toContain("nextCursor");
+  });
+
+  test("set_search sends no sportId it was not given", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ sets: [], truncated: false }));
+    await callTool("set_search", { query: "Topps" }, deps);
+    expect(deps.ran).toEqual([["setsToBuild:search", { query: "Topps" }]]);
+  });
+
+  test("set_variant_type_add hands a refusal back as data", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ ok: false, message: ALREADY_HAS_TYPE_MESSAGES.base }));
+    const { json } = await callTool("set_variant_type_add", { setId: SET, type: "base" }, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ ok: false, message: ALREADY_HAS_TYPE_MESSAGES.base });
+  });
+
   test("set_setup answers null for an id that is not a set", async () => {
     stubClerk();
     const deps = fakeDeps(async () => null);
@@ -1367,43 +1545,49 @@ describe("the Set Up tools (NEO-940)", () => {
   });
 });
 
-describe("set_questions: limit is presentation only", () => {
+describe("set_questions: the server cuts the page (NEO-1086)", () => {
   const many = Array.from({ length: 120 }, (_, i) => ({ key: `q${i}`, kind: "playerName" }));
 
-  test("lists 100 by default, in the server's order, and says it left some off and where to resume", async () => {
+  test("every question and the server's cursor come back as sent: nothing is cut here", async () => {
     stubClerk();
-    const deps = fakeDeps(async () =>
-      worklistResult(many, { complete: true, continueCursor: null }),
-    );
-    const { json } = await callTool("set_questions", { setId: SET, cursor: "c1" }, deps);
-    const out = json?.result.structuredContent;
-    expect(out.questions.map((q: { key: string }) => q.key)).toEqual(many.slice(0, 100).map((q) => q.key));
-    expect(out.questionsOmitted).toBe(20);
-    // Counts are the server's, untouched.
-    expect(out.counts.questions).toBe(120);
-    // The omitted questions must come back: ask again from this call's own place.
-    expect(out.complete).toBe(false);
-    expect(out.continueCursor).toBe("c1");
-  });
-
-  test("a limit past the questions changes nothing the server said", async () => {
-    stubClerk();
-    const server = worklistResult(many.slice(0, 3), { continueCursor: "leafX", complete: false });
+    const server = worklistResult(many, { complete: false, continueCursor: "leafX" });
     const deps = fakeDeps(async () => server);
-    const { json } = await callTool("set_questions", { setId: SET, limit: 500 }, deps);
-    expect(json?.result.structuredContent).toEqual({ ...server, questionsOmitted: 0 });
+    const { json } = await callTool("set_questions", { setId: SET, cursor: "c1", limit: 5 }, deps);
+    expect(json?.result.structuredContent).toEqual(server);
+    expect(deps.ran[0][1]).toEqual({ setId: SET, cursor: "c1", budgetMs: 20_000, questionsMax: 5 });
   });
 
-  test("limit 0 is the counts only: no questions, the server's counts and cursor", async () => {
+  test("limit 0 asks the server for the counts only", async () => {
     stubClerk();
-    const deps = fakeDeps(async () => worklistResult(many, { complete: false, continueCursor: "leafX" }));
-    const { json } = await callTool("set_questions", { setId: SET, limit: 0 }, deps);
-    const out = json?.result.structuredContent;
-    expect(out.questions).toEqual([]);
-    expect(out.questionsOmitted).toBe(120);
-    expect(out.counts.questions).toBe(120);
-    expect(out.continueCursor).toBe("leafX");
-    expect(out.complete).toBe(false);
+    const deps = fakeDeps(async () => worklistResult([]));
+    await callTool("set_questions", { setId: SET, limit: 0 }, deps);
+    expect(deps.ran[0][1]).toEqual({ setId: SET, budgetMs: 20_000, countsOnly: true });
+  });
+
+  test("mustFix, rowId, rows and includeWaiting are the server's mustFix, leafIds, withLeaves and includeWaiting", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => worklistResult([]));
+    await callTool("set_questions", { setId: SET, mustFix: true, rowId: ROW, rows: false, includeWaiting: true }, deps);
+    await callTool("set_questions", { setId: SET, mustFix: false, rows: true, includeWaiting: false }, deps);
+    expect(deps.ran.map(([, args]) => args)).toEqual([
+      {
+        setId: SET,
+        budgetMs: 20_000,
+        questionsMax: 100,
+        mustFix: true,
+        leafIds: [ROW],
+        withLeaves: false,
+        includeWaiting: true,
+      },
+      { setId: SET, budgetMs: 20_000, questionsMax: 100 },
+    ]);
+  });
+
+  test("the description says what a page covers and that a page with nothing can go on", () => {
+    const description = MCP_TOOLS.find((t) => t.name === "set_questions")!.description;
+    expect(description).toContain("cover only the checklists on that page");
+    expect(description).toContain("merge rows by `leafId` and questions by `key`");
+    expect(description).toContain("A page may list no question and still not be the last.");
   });
 
   test("a limit over 500 or below 0 is refused before any call", async () => {
@@ -1414,6 +1598,51 @@ describe("set_questions: limit is presentation only", () => {
       expect(json?.result?.isError ?? json?.error).toBeTruthy();
     }
     expect(deps.ran).toEqual([]);
+  });
+});
+
+describe("correcting built cards (NEO-1002, NEO-1020, NEO-1016)", () => {
+  test("card_edit_preview is always a dry run and card_edit never one, whatever the caller sends", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (_name, args) => editResult(args.dryRun as boolean));
+    await callTool("card_edit_preview", { ...CARD_EDIT, dryRun: false } as never, deps);
+    expect(deps.ran).toEqual([["cardEdits:edit", { ...CARD_EDIT, dryRun: true }]]);
+    expect(deps.mutation).not.toHaveBeenCalled();
+    deps.ran.length = 0;
+    await callTool("card_edit", { ...CARD_EDIT, dryRun: true } as never, deps);
+    expect(deps.ran[0]).toEqual(["cardEdits:edit", { ...CARD_EDIT, dryRun: false }]);
+  });
+
+  test("a swap and its cursor go through as sent; an edit that applied nothing wakes no build", async () => {
+    stubClerk();
+    const swap = { kind: "team", playerId: PLAYER, fromTeamId: "k1teama", toTeamId: "k1teamb", rowId: ROW };
+    const cursor = JSON.stringify({ c: "x".repeat(600), k: "a.b.c" });
+    const deps = fakeDeps(async () => editResult(false, 0));
+    await callTool("card_edit", { setId: SET, swap, replaceTypedTitles: true, cursor }, deps);
+    expect(deps.ran).toEqual([
+      ["cardEdits:edit", { setId: SET, swap, replaceTypedTitles: true, cursor, dryRun: false }],
+    ]);
+  });
+
+  test("set_update_cards previews unless apply is true, and a preview wakes no build", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => updateResult(false));
+    await callTool("set_update_cards", { setId: SET, rowIds: [ROW] }, deps);
+    expect(deps.ran).toEqual([["cardFeaturesResolve:updateCards", { setId: SET, rowIds: [ROW], apply: false }]]);
+  });
+
+  test("the inputs are cardEdits' own shapes, and the caps are the server's", () => {
+    const edit = cardEditInput.edits.unwrap().element;
+    expect(Object.keys(edit.shape).sort()).toEqual(Object.keys(cardEditValidator.fields).sort());
+    expect(Object.keys(edit.shape.set.shape).sort()).toEqual(Object.keys(cardEditSetValidator.fields).sort());
+    const swaps = cardEditInput.swap.unwrap().options.map((o) => Object.keys(o.shape).sort());
+    expect(swaps).toEqual(cardSwapValidator.members.map((m) => Object.keys(m.fields).sort()));
+    const rowIds = MCP_TOOLS.find((t) => t.name === "set_update_cards")!.inputSchema.rowIds as z.ZodTypeAny;
+    expect(rowIds.safeParse(Array.from({ length: UPDATE_CARDS_MAX_ROWS }, () => ROW)).success).toBe(true);
+    expect(rowIds.safeParse(Array.from({ length: UPDATE_CARDS_MAX_ROWS + 1 }, () => ROW)).success).toBe(false);
+    const name = MCP_TOOLS.find((t) => t.name === "set_cards")!.inputSchema.name as z.ZodTypeAny;
+    expect(name.safeParse("x".repeat(SEARCH_TEXT_MAX)).success).toBe(true);
+    expect(name.safeParse("x".repeat(SEARCH_TEXT_MAX + 1)).success).toBe(false);
   });
 });
 
@@ -1445,18 +1674,153 @@ describe("scope refusal per tool", () => {
     expect(preview.res.status).toBe(200);
     const real = await callTool("set_answer", { setId: SET, answers: [NAME_ANSWER] });
     expect(real.res.status).toBe(403);
+    const deps = fakeDeps(async () => editResult(true));
+    expect((await callTool("card_edit_preview", CARD_EDIT, deps)).res.status).toBe(200);
+    expect((await callTool("card_edit", CARD_EDIT, deps)).res.status).toBe(403);
+    expect(deps.ran).toEqual([["cardEdits:edit", { ...CARD_EDIT, dryRun: true }]]);
+  });
+});
+
+describe("a failed tool call says why (NEO-1188)", () => {
+  /** One call of `tool` whose Convex function throws `error`: the answer and the audit line. */
+  async function failed(
+    error: unknown,
+    opts: Parameters<typeof fakeDeps>[1] = {},
+    tool = "sets_to_build",
+    args: Record<string, unknown> = {},
+  ) {
+    stubClerk();
+    const logs = captureLogs();
+    const deps = fakeDeps(async () => {
+      throw error;
+    }, opts);
+    const { res, json, text } = await callTool(tool, args, deps);
+    logs.restore();
+    const lines = logs.lines.filter((l) => l.includes("mcp_tool_call"));
+    expect(res.status).toBe(200);
+    expect(json?.result.isError).toBe(true);
+    expect(lines).toHaveLength(1);
+    return {
+      said: json?.result.content[0].text as string,
+      line: JSON.parse(lines[0]) as Record<string, unknown>,
+      wire: text,
+      logged: logs.lines.join("\n"),
+      deps,
+    };
+  }
+
+  test("a refusal NB wrote reaches the agent; the log holds its code and none of its words", async () => {
+    const out = await failed(new ConvexError(NOTHING_TO_BUILD), {}, "set_build", { setId: SET });
+    expect(out.said).toBe(NOTHING_TO_BUILD);
+    expect(out.line).toMatchObject({ tool: "set_build", ok: false, reason: "refused" });
+    expect(out.logged).not.toContain(NOTHING_TO_BUILD);
+    expect(out.logged).not.toContain(SET);
+    // The event is what it was: no reason, no words.
+    expect(Object.keys(out.deps.usage[0].event).sort()).toEqual(
+      ["credentialId", "dryRun", "ms", "ok", "tool", "via"],
+    );
+  });
+
+  test.each([
+    ["a URL", new ConvexError("Could not reach https://internal.example/SENTINEL.")],
+    ["a request id", new ConvexError("[Request ID: SENTINEL] Server Error")],
+    ["a stack", new ConvexError("SENTINEL broke\n    at handler (convex/setUp.ts:12:3)")],
+    ["a machine code", new ConvexError("NAME_TAKEN:SENTINEL")],
+    ["an unknown shape", new ConvexError({ SENTINEL: "some private thing" })],
+    ["a plain Error", new Error("SENTINEL is a sentence of upstream text.")],
+  ])("%s never reaches the agent or the log", async (_label, error) => {
+    const out = await failed(error);
+    expect(out.said).toBe(TOOL_FAILED_TEXT);
+    expect(out.line).toMatchObject({ reason: "failed" });
+    expect(out.wire).not.toContain("SENTINEL");
+    expect(out.logged).not.toContain("SENTINEL");
+  });
+
+  test("an object with extra fields gives up its message alone", async () => {
+    const out = await failed(
+      new ConvexError({ code: "X", message: "Pick that player.", matches: ["SENTINEL"] }),
+    );
+    expect(out.said).toBe("Pick that player.");
+    expect(out.wire).not.toContain("SENTINEL");
+  });
+
+  test("a very long refusal is cut to 500 characters", async () => {
+    const out = await failed(new ConvexError("word ".repeat(10_000)));
+    expect(out.said.length).toBeLessThanOrEqual(500);
+    expect(out.line).toMatchObject({ reason: "refused" });
+  });
+
+  test.each([
+    ["too_large", "Too many bytes read in a single function execution (limit: 8 bytes). SENTINEL", TOO_LARGE_TEXT],
+    ["timed_out", "Your request timed out performing too many system operations. SENTINEL", TIMED_OUT_TEXT],
+  ])("%s has its own sentence", async (reason, message, sentence) => {
+    const out = await failed(new Error(message));
+    expect(out.said).toBe(sentence);
+    expect(out.line).toMatchObject({ reason });
+    expect(out.wire).not.toContain("SENTINEL");
+  });
+
+  test("a signed-in non-admin is told so, whatever production left of the error", async () => {
+    const out = await failed(new Error("[Request ID: 1] Server Error"), { isAdmin: false });
+    expect(out.said).toBe(NOT_ADMIN_TEXT);
+    expect(out.line).toMatchObject({ reason: "not_admin" });
+  });
+
+  test("an admin probe that fails leaves the fixed sentence", async () => {
+    const out = await failed(new Error("down"), { isAdmin: "throws" });
+    expect(out.said).toBe(TOOL_FAILED_TEXT);
+    expect(out.line).toMatchObject({ reason: "failed" });
+  });
+
+  test("no session: the fixed sentence, logged as no_session", async () => {
+    stubClerk({ mint: { status: 500, body: {} } });
+    const logs = captureLogs();
+    const deps = fakeDeps();
+    const { json } = await callTool("sets_to_build", {}, deps);
+    logs.restore();
+    expect(json?.result.content[0].text).toBe(TOOL_FAILED_TEXT);
+    const line = logs.lines.find((l) => l.includes("mcp_tool_call"))!;
+    expect(JSON.parse(line)).toMatchObject({ ok: false, reason: "no_session" });
+    expect(deps.query).not.toHaveBeenCalled();
+  });
+
+  test("a failure before the tool reached Convex opens no session to ask who called", async () => {
+    const calls = stubClerk();
+    const deps = fakeDeps();
+    deps.takeCall = async (_who, budget) => {
+      if (budget === "writes") throw new Error("component unavailable");
+      return { ok: true };
+    };
+    const { json } = await callTool("set_answer", { setId: SET, answers: [NAME_ANSWER] }, deps);
+    expect(json?.result.content[0].text).toBe(TOOL_FAILED_TEXT);
+    expect(deps.sessionsTaken).toEqual([]);
+    expect(deps.query).not.toHaveBeenCalled();
+    expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
+  });
+
+  test("the report to Clerk does not carry the refusal's words", async () => {
+    stubClerk();
+    const { deps, reports } = reportingDeps(
+      fakeDeps(async () => {
+        throw new ConvexError("SENTINEL_NAME is already on that card.");
+      }),
+    );
+    const { json } = await callTool("player_search", { query: "x" }, deps);
+    expect(json?.result.content[0].text).toBe("SENTINEL_NAME is already on that card.");
+    expect(eventsOf(reports)[0]).toMatchObject({ tool_name: "player_search", status: "error" });
+    expect(reports.map((r) => r.batch).join("")).not.toContain("SENTINEL_NAME");
   });
 });
 
 describe("a caller who is not an admin", () => {
   const REFUSAL = "Admin access required: internal detail do-not-echo";
 
-  test.each(HAPPY.map((h) => h.tool))("%s answers the constant tool error, never Convex's text", async (tool) => {
+  test.each(HAPPY.map((h) => h.tool))("%s says the account is not an admin, never Convex's text", async (tool) => {
     stubClerk();
     const happy = HAPPY.find((h) => h.tool === tool)!;
     const deps = fakeDeps(async () => {
       throw new Error(REFUSAL);
-    });
+    }, { isAdmin: false });
     const { res, json } = await callTool(tool, happy.args, deps);
     expect(res.status).toBe(200);
     expect(json?.result.isError).toBe(true);
@@ -1464,7 +1828,7 @@ describe("a caller who is not an admin", () => {
     expect(text).not.toContain("do-not-echo");
     expect(text).not.toContain("Admin access required");
     // The same words for every tool.
-    expect(json?.result.content[0].text).toMatch(/could not run this tool/);
+    expect(json?.result.content[0].text).toBe(NOT_ADMIN_TEXT);
   });
 
   test("tools/list is empty for a signed-in non-admin, and the call is still refused by Convex", async () => {
@@ -1903,7 +2267,23 @@ describe("tool inputs are capped", () => {
     ["set_answer", { setId: SET, answers: Array.from({ length: 26 }, () => NAME_ANSWER) }],
     ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, cardIds: Array.from({ length: 201 }, () => CARD) }] }],
     ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, printed: "x".repeat(301) }] }],
+    ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, key: "x".repeat(301) }] }],
     ["set_answer", { setId: SET, answers: [{ kind: "notAKind", key: "k", cardIds: [CARD] }] }],
+    ["sets_to_build", { cursor: "x".repeat(201) }],
+    ["set_search", { query: "x".repeat(201) }],
+    ["set_search", { query: "" }],
+    ["set_variant_type_add", { setId: SET, type: "promo" }],
+    ["set_build", { setId: SET, linkRemaining: "yes" }],
+    ["set_setup", { setId: SET, compact: "yes" }],
+    ["set_cards", { setId: SET, limit: 201 }],
+    ["set_cards", { setId: SET, flag: "AUTO" }],
+    ["card_edit", { setId: SET, edits: [] }],
+    ["card_edit", { setId: SET, edits: Array.from({ length: 51 }, () => CARD_EDIT.edits[0]) }],
+    ["card_edit", { setId: SET, edits: [{ cardIds: Array.from({ length: 201 }, () => CARD), set: { relic: true } }] }],
+    ["card_edit", { setId: SET, swap: { kind: "name", fromPlayerId: PLAYER, toPlayerId: PLAYER } }],
+    ["card_edit_preview", { setId: SET, edits: [{ cardIds: [CARD], set: { autograph: "Cut" } }] }],
+    ["card_edit_preview", { ...CARD_EDIT, cursor: "x".repeat(4097) }],
+    ["set_update_cards", { setId: SET, rowIds: [] }],
   ])("%s refuses an oversize or malformed input before any call", async (tool, args) => {
     stubClerk();
     const deps = fakeDeps();
@@ -2350,12 +2730,12 @@ describe("submit_feedback: a read tool like the others", () => {
     ]);
   });
 
-  test("a non-admin who calls it anyway gets the constant refusal and nothing reaches Clerk", async () => {
+  test("a non-admin who calls it anyway is told so and nothing reaches Clerk", async () => {
     stubClerk();
     const deps = fakeDeps(undefined, { isAdmin: false, reporting: true });
     const { json } = await callTool(FEEDBACK_TOOL, FEEDBACK, deps);
     expect(json?.result.isError).toBe(true);
-    expect(json?.result.content[0].text).toMatch(/could not run this tool/);
+    expect(json?.result.content[0].text).toBe(NOT_ADMIN_TEXT);
     expect(feedbackPosts).toEqual([]);
     expect(deps.usage[0]?.event).toMatchObject({ tool: FEEDBACK_TOOL, ok: false });
   });

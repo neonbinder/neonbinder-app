@@ -20,16 +20,28 @@
  *  - a guest card (cross-listed into another leaf) counts in its HOME leaf,
  *    where it is printed, not in the leaf it visits;
  *  - a card still waiting on the automatic team lookup asks nothing yet (D8): it
- *    is counted (`awaitingTeamLookup`), not asked;
- *  - a call works through the set's leaves until a time budget or the question
- *    cap is spent and hands back `continueCursor`. Questions are grouped across
- *    the leaves of ONE call, so a name printed in leaves of two calls arrives as
- *    two questions with the same `key`: callers merge by `key`.
+ *    is counted (`awaitingTeamLookup`, and the names on it as
+ *    `namesAwaitingLookup`, NEO-1147), not asked. `includeWaiting` lists those
+ *    name questions, marked `awaiting`;
+ *  - a call is one page (NEO-1086). It takes leaves until a time budget,
+ *    `WORKLIST_PAGE_CARDS_MAX` cards or `WORKLIST_QUESTIONS_MAX` questions are
+ *    spent, and lists questions up to `questionsMax` and about
+ *    `WORKLIST_PAGE_BYTES_MAX` bytes, then hands back `continueCursor`.
+ *    `questionsMax` and the byte bound cut the listing only, never which leaves
+ *    are read and counted. Every page takes a leaf or lists a question. Questions are grouped across the leaves of ONE page, so a name
+ *    printed in leaves of two pages arrives as two questions with the same
+ *    `key`: callers merge by `key`;
+ *  - every count is of the leaves this page covers (`leaves`,
+ *    `counts.leaves` of `counts.leavesTotal`), over all their cards, whatever
+ *    `mustFix` or `countsOnly` say; only `counts.questions` and
+ *    `counts.questionsMore` follow `mustFix`. A page that carries on inside the
+ *    same leaves (their questions did not fit) reports those leaves again.
  *
  * Caps refuse or page, never truncate silently: a set over
- * `WORKLIST_LEAVES_MAX` leaves is refused; a call past `WORKLIST_QUESTIONS_MAX`
- * questions returns that many and says how many more (`counts.questionsMore`);
- * a question lists `QUESTION_CARDS_MAX` cards and says `cardsMore`.
+ * `WORKLIST_LEAVES_MAX` leaves is refused; a page past its question or byte
+ * bound says how many more of its leaves' questions are still to come
+ * (`counts.questionsMore`); a question lists `QUESTION_CARDS_MAX` cards and
+ * says `cardsMore`.
  *
  *   - `setWorklist`   public, admin action.
  *   - `setWorklistAs` internal: the same for a user the server names (the MCP).
@@ -74,14 +86,20 @@ import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   WORKLIST_QUESTIONS_MAX,
   answersFor,
+  compareQuestionCards,
+  decodeQuestionCursor,
+  encodeQuestionCursor,
   groupQuestions,
+  namesAwaitingLookupKeys,
+  pageLength,
+  positionAfter,
+  questionsAfter,
   type Question,
   type WorklistCard,
 } from "./lib/tidyQuestions";
 import type { GateItem } from "./lib/tidyAnswerDecisions";
 import { AUTOGRAPH_FORMATS } from "./features/deriveCardFeatures";
 import { teamFullName } from "../lib/teams/team-name";
-import { compareCardNumbers } from "../lib/cards/card-number";
 
 /** A call refuses a set with more card-bearing leaves than this. */
 export const WORKLIST_LEAVES_MAX = 1000;
@@ -89,8 +107,12 @@ export const WORKLIST_LEAVES_MAX = 1000;
 export const WORKLIST_LEAF_CARDS_MAX = 20_000;
 /** A `setWorklist` call stops starting leaves after this long and hands back a cursor. */
 export const WORKLIST_BUDGET_MS = 4 * 60 * 1000;
-/** Leaves scanned at the same time. */
+/** Most leaves scanned at the same time; fewer when their card counts are large. */
 export const WORKLIST_LEAF_CONCURRENCY = 8;
+/** NEO-1086 — a page stops taking leaves at about this many cards (it always takes one). */
+export const WORKLIST_PAGE_CARDS_MAX = 6000;
+/** NEO-1086 — about the most a page's leaves and questions weigh as JSON (it always lists one question). */
+export const WORKLIST_PAGE_BYTES_MAX = 2 * 1024 * 1024;
 /** Names one evidence read answers (`tidyLookups.enqueue`'s cost note: ~28 calls each at worst). */
 export const WORKLIST_NAME_EVIDENCE_PAGE = 50;
 /** Team lines one evidence read answers (each reads its players' stored cards and careers). */
@@ -108,6 +130,7 @@ const levelValidator = v.union(v.literal("fix"), v.literal("check"));
 const flaggedCardValidator = v.object({
   cardId: v.id("cardChecklist"),
   cardNumber: v.string(),
+  createdAt: v.number(),
   cardName: v.string(),
   level: levelValidator,
   items: v.array(v.any()),
@@ -128,6 +151,7 @@ const flaggedCardValidator = v.object({
 type FlaggedCard = {
   cardId: Id<"cardChecklist">;
   cardNumber: string;
+  createdAt: number;
   cardName: string;
   level: "fix" | "check";
   items: TidyAttentionItem[];
@@ -197,6 +221,7 @@ function flaggedOf(
   return {
     cardId: card._id,
     cardNumber: card.cardNumber,
+    createdAt: card._creationTime,
     cardName: card.cardName,
     level: attention.level as "fix" | "check",
     items: attention.items,
@@ -321,6 +346,17 @@ export const worklistGapCards = internalQuery({
       );
       if (attention.level !== "none") out.push(flaggedOf(card, attention));
     }
+    return out;
+  },
+});
+
+/** Each leaf's stored card count (NEO-358's), null where it was never counted. Internal. */
+export const worklistLeafCounts = internalQuery({
+  args: { leafIds: v.array(v.id("selectorOptions")) },
+  returns: v.array(v.union(v.number(), v.null())),
+  handler: async (ctx, args): Promise<Array<number | null>> => {
+    const out: Array<number | null> = [];
+    for (const leafId of args.leafIds) out.push((await ctx.db.get(leafId))?.cardCount ?? null);
     return out;
   },
 });
@@ -874,16 +910,18 @@ function questionsOf(
   names: { team: (id: string) => string; player: (id: string) => string },
   holdLeaves: ReadonlySet<string>,
   setSportId: string,
+  includeWaiting: boolean,
 ): Question[] {
   const byLeaf = new Map(scans.map((s) => [s.leafId as string, s] as const));
   const cards: WorklistCard[] = [];
   for (const scan of scans) {
-    const sorted = [...scan.cards.values()].sort((a, b) => compareCardNumbers(a.cardNumber, b.cardNumber));
+    const sorted = [...scan.cards.values()].sort(compareQuestionCards);
     for (const card of sorted) {
       cards.push({
         cardId: card.cardId,
         leafId: scan.leafId,
         cardNumber: card.cardNumber,
+        createdAt: card.createdAt,
         cardName: card.cardName,
         level: card.level,
         items: card.items,
@@ -902,6 +940,7 @@ function questionsOf(
     }
   }
   return groupQuestions(cards, {
+    includeWaiting,
     sportOf: (leafId, kind, name) => {
       const scan = byLeaf.get(leafId);
       return (
@@ -917,9 +956,23 @@ function questionsOf(
 }
 
 /** An upper bound on the questions a leaf can add: every item of every card that asks. */
-function questionBound(scan: LeafScan): number {
+function questionBound(scan: LeafScan, includeWaiting: boolean): number {
   let n = 0;
-  for (const card of scan.cards.values()) if (!card.awaitingTeamLookup) n += card.items.length;
+  for (const card of scan.cards.values()) {
+    if (includeWaiting || !card.awaitingTeamLookup) n += card.items.length;
+  }
+  return n;
+}
+
+/** How many of `items`, from the first, weigh at most `budget` bytes as JSON: at least one. */
+function fitting(items: readonly unknown[], budget: number): number {
+  const encoder = new TextEncoder();
+  let used = 0;
+  let n = 0;
+  for (; n < items.length; n += 1) {
+    used += encoder.encode(JSON.stringify(items[n])).length;
+    if (used > budget && n > 0) break;
+  }
   return n;
 }
 
@@ -936,6 +989,7 @@ const questionCardValidator = v.object({
   cardName: v.string(),
   teams: v.array(v.object({ teamId: v.string(), name: v.string() })),
   detail: v.optional(v.any()),
+  awaiting: v.optional(v.literal(true)),
 });
 
 const worklistQuestionValidator = v.object({
@@ -951,6 +1005,8 @@ const worklistQuestionValidator = v.object({
   teamsDiffer: v.optional(v.boolean()),
   /** Some card on it keeps parallels waiting on this leaf from building; these sort first. */
   holdsParallels: v.boolean(),
+  /** NEO-1147: every card on it is still waiting on the team lookup. */
+  awaiting: v.optional(v.literal(true)),
   evidence: v.any(),
   answers: v.array(answerOptionValidator),
 });
@@ -963,12 +1019,11 @@ const holdReasonValidator = v.union(
 
 const worklistResultValidator = v.object({
   set: v.object({ setId: v.id("selectorOptions"), label: v.string() }),
-  /** Every leaf this call asked is done. */
+  /** Every leaf asked for is covered and every question of theirs listed. */
   complete: v.boolean(),
   /**
-   * Pass it back as `cursor` to carry on. Null once every leaf is done, and also
-   * (with `complete: false`) when this call's questions overflowed the cap: ask
-   * again from the same place once they are answered.
+   * Pass it back as `cursor` to carry on, whether or not this page's questions
+   * were answered first. Opaque. Null once `complete`.
    */
   continueCursor: v.union(v.string(), v.null()),
   counts: v.object({
@@ -979,8 +1034,11 @@ const worklistResultValidator = v.object({
     fix: v.number(),
     check: v.number(),
     awaitingTeamLookup: v.number(),
+    /** NEO-1147: distinct names on cards still waiting on the team lookup. */
+    namesAwaitingLookup: v.number(),
+    /** Every question on this page's leaves, listed on this page or not. */
     questions: v.number(),
-    /** Questions past `WORKLIST_QUESTIONS_MAX` this call left off: answer these, then call again. */
+    /** How many of them are still to be listed: they come on the next pages (`countsOnly`: 0). */
     questionsMore: v.number(),
   }),
   leaves: v.array(
@@ -991,6 +1049,7 @@ const worklistResultValidator = v.object({
       fix: v.number(),
       check: v.number(),
       awaitingTeamLookup: v.number(),
+      namesAwaitingLookup: v.number(),
       build: v.optional(
         v.object({
           status: v.string(),
@@ -1003,7 +1062,7 @@ const worklistResultValidator = v.object({
   questions: v.array(worklistQuestionValidator),
 });
 
-type WorklistQuestion = Question & {
+type WorklistQuestion = Omit<Question, "first"> & {
   evidence: Record<string, unknown>;
   answers: ReturnType<typeof answersFor>;
 };
@@ -1018,6 +1077,7 @@ type WorklistResult = {
     fix: number;
     check: number;
     awaitingTeamLookup: number;
+    namesAwaitingLookup: number;
     questions: number;
     questionsMore: number;
   };
@@ -1028,6 +1088,7 @@ type WorklistResult = {
     fix: number;
     check: number;
     awaitingTeamLookup: number;
+    namesAwaitingLookup: number;
     build?: {
       status: string;
       failure?: string;
@@ -1037,20 +1098,33 @@ type WorklistResult = {
   questions: WorklistQuestion[];
 };
 
-/** The set's questions, a call's worth. Reads only; nothing is written. */
-export async function setWorklistPass(
-  ctx: ActionCtx,
-  args: {
-    setId: Id<"selectorOptions">;
-    leafIds?: Array<Id<"selectorOptions">>;
-    cursor?: string;
-    budgetMs?: number;
-    questionsMax?: number;
-  },
-): Promise<WorklistResult> {
+type WorklistArgs = {
+  setId: Id<"selectorOptions">;
+  leafIds?: Array<Id<"selectorOptions">>;
+  cursor?: string;
+  budgetMs?: number;
+  questionsMax?: number;
+  countsOnly?: boolean;
+  mustFix?: boolean;
+  withLeaves?: boolean;
+  includeWaiting?: boolean;
+  /** Tests only (`setWorklistAs`): the page bounds. */
+  pageCardsMax?: number;
+  pageBytesMax?: number;
+};
+
+/** The set's questions, one page. Reads only; nothing is written. */
+export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promise<WorklistResult> {
   const started = Date.now();
   const budget = args.budgetMs ?? WORKLIST_BUDGET_MS;
-  const questionsMax = args.questionsMax ?? WORKLIST_QUESTIONS_MAX;
+  const questionsMax = Math.max(
+    1,
+    Math.min(WORKLIST_QUESTIONS_MAX, Math.floor(args.questionsMax ?? WORKLIST_QUESTIONS_MAX)),
+  );
+  const cardsMax = args.pageCardsMax ?? WORKLIST_PAGE_CARDS_MAX;
+  const bytesMax = args.pageBytesMax ?? WORKLIST_PAGE_BYTES_MAX;
+  const countsOnly = args.countsOnly === true;
+  const includeWaiting = args.includeWaiting === true;
 
   // 1. The leaves, in tree order. Past the cap the call is refused, not cut short.
   if (args.leafIds && args.leafIds.length > WORKLIST_LEAVES_MAX) {
@@ -1074,44 +1148,77 @@ export async function setWorklistPass(
     const asked = new Set(args.leafIds.map((id) => id as string));
     wanted = all.filter((id) => asked.has(id as string));
   }
-  // A cursor that names no leaf starts over: a worklist is safe to ask again.
-  const after = args.cursor ? wanted.findIndex((id) => (id as string) === args.cursor) : -1;
+  // The cursor is a leaf id (carry on after it) or a place inside a page's questions.
+  // One that names no leaf starts over: a worklist is safe to ask again.
+  const inside = args.cursor ? decodeQuestionCursor(args.cursor) : null;
+  const leafCursor = inside ? inside.from : (args.cursor ?? "");
+  const after = leafCursor === "" ? -1 : wanted.findIndex((id) => (id as string) === leafCursor);
+  const from = after < 0 ? "" : leafCursor;
+  // A counts-only call lists no question, so it has no place inside a page to hold.
+  const resume = inside && !countsOnly && (inside.from === "" || after >= 0) ? inside : null;
   const todo = wanted.slice(after + 1);
 
-  // 2. Scan the leaves, WORKLIST_LEAF_CONCURRENCY at a time, until the budget or the question cap.
+  // 2. Scan the leaves until the budget, the card bound or the question cap. A page that
+  // carries on inside its leaves takes the same number again. The cursor is the caller's to
+  // write, so that number is no licence: it stops at twice the card bound, or at the budget.
+  const span = resume?.span;
+  const cardsCeiling = span === undefined ? cardsMax : cardsMax * 2;
   const covered = new Map<string, boolean>();
   const accepted: LeafScan[] = [];
   let upper = 0;
-  let cutByCap = false;
-  let at = 0;
-  while (at < todo.length) {
+  let cards = 0;
+  let full = false;
+  while (!full && accepted.length < Math.min(todo.length, span ?? todo.length)) {
     if (accepted.length > 0 && Date.now() - started >= budget) break;
-    const chunk = todo.slice(at, at + WORKLIST_LEAF_CONCURRENCY);
-    const scans = await Promise.all(chunk.map((leafId) => scanLeaf(ctx, leafId)));
+    const room = Math.min(WORKLIST_LEAF_CONCURRENCY, (span ?? todo.length) - accepted.length);
+    const next = todo.slice(accepted.length, accepted.length + room);
+    // As many at once as their stored counts fit in what is left of the page.
+    const counts = await ctx.runQuery(internal.tidyWorklist.worklistLeafCounts, { leafIds: next });
+    let size = 0;
+    let planned = cards;
+    for (const count of counts) {
+      planned += count ?? CARD_LOAD_PAGE;
+      const over = planned > cardsCeiling;
+      if (over && (size > 0 || (count !== null && accepted.length > 0))) break;
+      size += 1;
+    }
+    if (size === 0) break;
+    const scans = await Promise.all(next.slice(0, size).map((leafId) => scanLeaf(ctx, leafId)));
     await applyCareerGaps(ctx, scans, covered);
     await Promise.all(scans.map((scan) => readFacts(ctx, scan)));
-    let took = 0;
     for (const scan of scans) {
-      const bound = questionBound(scan);
-      if (accepted.length > 0 && upper + bound > questionsMax) {
+      const bound = questionBound(scan, includeWaiting);
+      if (accepted.length > 0) {
+        if (cards + scan.total > cardsCeiling) {
+          full = true;
+          break;
+        }
+      }
+      // (Leaves that ask nothing never fill a page: `upper` is 0.) The bound is the fixed one:
+      // `questionsMax` cuts the listing below, never which leaves are read and counted.
+      if (span === undefined && upper > 0 && upper + bound > WORKLIST_QUESTIONS_MAX) {
         // The bound is an upper bound; the grouped count decides.
-        const trial = questionsOf([...accepted, scan], noNames, new Set(), "").length;
-        if (trial > questionsMax) {
-          cutByCap = true;
+        const trial = questionsOf([...accepted, scan], noNames, new Set(), "", includeWaiting).filter(
+          (q) => !args.mustFix || q.level === "fix",
+        ).length;
+        if (trial > WORKLIST_QUESTIONS_MAX) {
+          full = true;
           break;
         }
       }
       accepted.push(scan);
       upper += bound;
-      took += 1;
+      cards += scan.total;
     }
-    at += took;
-    if (cutByCap) break;
   }
-  const remaining = todo.length - at;
+  const remaining = todo.length - accepted.length;
+  // A resumed page that stopped short of its leaves drops its place: it lists those it did take
+  // from the start, so a question may come twice but none is missed, and the next span is smaller.
+  const position = resume && accepted.length >= Math.min(todo.length, resume.span) ? resume : null;
 
   // 3. Labels, the build, and the names the cards print.
-  const labelChunks = chunkOf(accepted.map((s) => s.leafId), 50);
+  const withLeaves = args.withLeaves !== false;
+  const labelChunks = chunkOf(withLeaves ? accepted.map((s) => s.leafId) : [], 50);
   if (labelChunks.length === 0) labelChunks.push([]);
   const labelPages = await inChunks(labelChunks, 1, (ids) =>
     ctx.runQuery(internal.tidyWorklist.worklistLabels, { setId: args.setId, leafIds: ids }),
@@ -1173,10 +1280,41 @@ export async function setWorklistPass(
     player: (id: string) => playerNames.get(id) ?? "Player",
   };
 
-  // 4. The questions, parallel holders first, capped (and the cap said).
-  const grouped = questionsOf(accepted, names, holdLeaves, setSportId ?? "");
-  const questionsMore = Math.max(0, grouped.length - questionsMax);
-  const asked = grouped.slice(0, questionsMax);
+  // 4. The leaves' rows, then the questions, parallel holders first, up to the page's bounds.
+  const buildOf = new Map(builds.map((b) => [b.leafId as string, b] as const));
+  const leaves = (withLeaves ? accepted : []).map((scan) => {
+    const b = buildOf.get(scan.leafId as string);
+    let build: WorklistResult["leaves"][number]["build"];
+    if (b?.job) {
+      build = { status: b.job.status, ...(b.job.failure !== undefined ? { failure: b.job.failure } : {}) };
+      if (b.source) {
+        const reason = holdOfSource.get(b.source.leafId as string) ?? undefined;
+        if (reason) build.holdBy = { leafId: b.source.leafId, reason };
+      }
+    }
+    return {
+      leafId: scan.leafId,
+      label: labelOf.get(scan.leafId as string) ?? "",
+      total: scan.total,
+      fix: scan.fix,
+      check: scan.check,
+      awaitingTeamLookup: scan.awaiting,
+      namesAwaitingLookup: namesAwaitingLookupKeys(scan.cards.values()).size,
+      ...(build ? { build } : {}),
+    };
+  });
+  const grouped = questionsOf(accepted, names, holdLeaves, setSportId ?? "", includeWaiting).filter(
+    (q) => !args.mustFix || q.level === "fix",
+  );
+  const leafIndex = new Map(accepted.map((s, i) => [s.leafId as string, i] as const));
+  const indexOfLeaf = (leafId: string) => leafIndex.get(leafId) ?? 0;
+  const pending = position ? questionsAfter(grouped, position.after, indexOfLeaf) : grouped;
+  const room = bytesMax - new TextEncoder().encode(JSON.stringify(leaves)).length;
+  // Cut by the cards' weight before the evidence is read, then again with it.
+  const cut = (list: Question[], wanted: number) =>
+    list.slice(0, pageLength(list, wanted, indexOfLeaf, position?.after));
+  const capped = countsOnly ? [] : cut(pending, questionsMax);
+  const asked = cut(capped, fitting(capped, room));
 
   // 5. Evidence: name lookups 50 at a time, team lines a few at a time.
   const evidence = new Map<string, Record<string, unknown>>();
@@ -1249,41 +1387,29 @@ export async function setWorklistPass(
   for (const page of teamReads) for (const r of page) evidence.set(r.key, r.evidence as Record<string, unknown>);
 
   // 6. The result.
-  const buildOf = new Map(builds.map((b) => [b.leafId as string, b] as const));
-  const leaves = accepted.map((scan) => {
-    const b = buildOf.get(scan.leafId as string);
-    let build: WorklistResult["leaves"][number]["build"];
-    if (b?.job) {
-      build = { status: b.job.status, ...(b.job.failure !== undefined ? { failure: b.job.failure } : {}) };
-      if (b.source) {
-        const reason = holdOfSource.get(b.source.leafId as string) ?? undefined;
-        if (reason) build.holdBy = { leafId: b.source.leafId, reason };
-      }
-    }
-    return {
-      leafId: scan.leafId,
-      label: labelOf.get(scan.leafId as string) ?? "",
-      total: scan.total,
-      fix: scan.fix,
-      check: scan.check,
-      awaitingTeamLookup: scan.awaiting,
-      ...(build ? { build } : {}),
-    };
+  const weighed: WorklistQuestion[] = asked.map((q) => {
+    const { first, ...question } = q;
+    void first;
+    return { ...question, evidence: evidence.get(q.key) ?? {}, answers: answersFor(q.kind) };
   });
-  const questions: WorklistQuestion[] = asked.map((q) => ({
-    ...q,
-    evidence: evidence.get(q.key) ?? {},
-    answers: answersFor(q.kind),
-  }));
+  const listed = cut(asked, fitting(weighed, room)).length;
+  const questions = weighed.slice(0, listed);
+  const questionsMore = countsOnly ? 0 : pending.length - questions.length;
 
-  // A call that stopped early, or whose first leaves alone overflow the cap, says to ask again.
   const complete = remaining <= 0 && questionsMore === 0;
-  const lastAccepted = accepted.length > 0 ? (accepted[accepted.length - 1].leafId as string) : (args.cursor ?? null);
-  // Questions left over (one leaf alone asked more than the cap): the cursor stays, to be asked again once these are answered.
+  const continueCursor = complete
+    ? null
+    : questionsMore > 0
+      ? encodeQuestionCursor({
+          from,
+          span: accepted.length,
+          after: positionAfter(asked.slice(0, questions.length), indexOfLeaf, position?.after),
+        })
+      : (accepted[accepted.length - 1]?.leafId ?? args.cursor ?? null);
   return {
     set: { setId: args.setId, label: setLabel },
     complete,
-    continueCursor: complete ? null : questionsMore > 0 ? (args.cursor ?? null) : lastAccepted,
+    continueCursor,
     counts: {
       leaves: accepted.length,
       leavesTotal: wanted.length,
@@ -1291,7 +1417,8 @@ export async function setWorklistPass(
       fix: accepted.reduce((n, s) => n + s.fix, 0),
       check: accepted.reduce((n, s) => n + s.check, 0),
       awaitingTeamLookup: accepted.reduce((n, s) => n + s.awaiting, 0),
-      questions: asked.length,
+      namesAwaitingLookup: namesAwaitingLookupKeys(accepted.flatMap((s) => [...s.cards.values()])).size,
+      questions: grouped.length,
       questionsMore,
     },
     leaves,
@@ -1327,11 +1454,26 @@ type TeamEvidenceItem = {
   sportId: Id<"selectorOptions"> | null;
 };
 
+const listingArgs = {
+  /**
+   * Most questions a page lists, 1 to `WORKLIST_QUESTIONS_MAX` (the default).
+   * One card asking more than a cursor remembers is finished on the page.
+   */
+  questionsMax: v.optional(v.number()),
+  /** List no question: the counts (and rows) only. */
+  countsOnly: v.optional(v.boolean()),
+  /** List the must-fix (pink) questions only; the counts are unchanged. */
+  mustFix: v.optional(v.boolean()),
+  /** False leaves `leaves` empty (NEO-1148). */
+  withLeaves: v.optional(v.boolean()),
+  /** NEO-1147: also list the names of cards still waiting on the team lookup. */
+  includeWaiting: v.optional(v.boolean()),
+};
+
 /**
  * Admin: everything a set still needs, pink and blue, grouped by question, with
- * the evidence and the answers each accepts. Reads only. A call works until the
- * budget is spent; `complete: false` and a `continueCursor` say to ask again
- * with it.
+ * the evidence and the answers each accepts. Reads only. A call is one page;
+ * `complete: false` and a `continueCursor` say to ask again with it.
  */
 export const setWorklist = action({
   args: {
@@ -1340,6 +1482,7 @@ export const setWorklist = action({
     cursor: v.optional(v.string()),
     /** NEO-928: a shorter budget for a client with a short window; clamped to [5 s, `WORKLIST_BUDGET_MS`]. */
     budgetMs: v.optional(v.number()),
+    ...listingArgs,
   },
   returns: worklistResultValidator,
   handler: async (ctx, args): Promise<WorklistResult> => {
@@ -1354,7 +1497,7 @@ export const setWorklist = action({
 /**
  * The same for a user the server names (the MCP, the set-building executor).
  * The reads carry no user; the id is the caller's identity for its own log.
- * `budgetMs` and `questionsMax` override the budget and the question cap (tests). Internal.
+ * `budgetMs`, `pageCardsMax` and `pageBytesMax` override the budget and the page bounds (tests). Internal.
  */
 export const setWorklistAs = internalAction({
   args: {
@@ -1363,7 +1506,9 @@ export const setWorklistAs = internalAction({
     leafIds: v.optional(v.array(v.id("selectorOptions"))),
     cursor: v.optional(v.string()),
     budgetMs: v.optional(v.number()),
-    questionsMax: v.optional(v.number()),
+    ...listingArgs,
+    pageCardsMax: v.optional(v.number()),
+    pageBytesMax: v.optional(v.number()),
   },
   returns: worklistResultValidator,
   handler: async (ctx, args): Promise<WorklistResult> => {

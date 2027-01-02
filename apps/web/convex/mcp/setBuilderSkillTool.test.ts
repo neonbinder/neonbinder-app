@@ -144,10 +144,20 @@ describe("the skill's limits (NEO-1100)", () => {
     expect(limits).toMatch(/titles, captions and card matching are the rule/);
     expect(limits).toMatch(/report it once, .* and change no card, row or setting because of it/);
     expect(limits).toMatch(/No per-card title or caption edits\*\*, unless that title or caption is pink or the operator asked/);
-    expect(limits).toMatch(/No page scripts and no mass edits unless the operator asked for that specific edit/);
-    expect(limits).toMatch(/An earlier approval, a general "build these", .* is not asking/);
-    expect(limits).toMatch(/state the scope and the number of cards first/);
-    expect(limits).toMatch(/It never covers something a tool or the screen refused, .* or a destructive change/);
+    // NEO-1115: corrections are the agent's own call, and reported; the limits stay.
+    expect(limits).toMatch(/Correcting card data is yours to decide\*\* \(Jason, 2027-01-02\)/);
+    expect(limits).toContain("Admins only need to be involved when the agent does not feel like they have enough evidence");
+    expect(limits).toMatch(/correct one card or a whole set without asking; ask the operator only when the evidence isn't enough/);
+    expect(limits).toMatch(/Preview first \(any swap, carry, Update Cards or more than 10 cards\), read every page, and document every correction/);
+    expect(limits).toMatch(/No page scripts/);
+    expect(limits).toMatch(/nothing is reworded to taste/);
+    expect(limits).toMatch(/a delete, a merge, taking a marketplace link off and replacing a checklist still need the operator's approval for each named record/);
+    expect(limits).toMatch(/never do what a tool or the screen refused/);
+    expect(limits).toMatch(/never gives permission/);
+    expect(skill).not.toMatch(/mass edit|needs the operator's ask|ask the operator before replacing/);
+    expect(skill).toMatch(/Every correction goes in that review\*\*, for the operator to check: the set and rows, how many cards, the field, before and after, the source/);
+    expect(skill).toMatch(/only when it repeats the wrong fact you are correcting, and put the old title in your report; otherwise keep it/);
+    expect(skill).toMatch(/`otherSport` .* allowed but rare, and maybe a mistake/);
     expect(limits).toMatch(/use a made-up example/);
     expect(limits).toMatch(/Never save wrong data to get around a tool gap/);
     expect(limits).toMatch(/Never skip or remove a list BuySportsCards has, unless the operator gives permission/);

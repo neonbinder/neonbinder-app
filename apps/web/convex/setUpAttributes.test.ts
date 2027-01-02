@@ -7,7 +7,7 @@
  * nothing was written.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
@@ -15,7 +15,7 @@ import { teamRowFields } from "./lib/teamRow";
 import { FEATURE_TEXT_MAX } from "./selectorOptions";
 import { ATTRIBUTE_TEXT_MAX, ATTRIBUTE_FEATURES, MAX_ATTRIBUTE_CHANGES } from "./lib/attributeFields";
 import { EXPECTED_FEATURES } from "./features/expectedFeatures";
-import { DOES_NOT_APPLY_MESSAGE, NOT_A_ROW_MESSAGE, NOT_A_SET_MESSAGE, NO_CHANGES_MESSAGE, TOO_MANY_CHANGES_MESSAGE, WHOLE_SET_ONLY_MESSAGE } from "./setUpAttributes";
+import { DOES_NOT_APPLY_MESSAGE, LEAGUES_WHOLE_SET_ONLY_MESSAGE, NOT_A_ROW_MESSAGE, NOT_A_SET_MESSAGE, NO_CHANGES_MESSAGE, TOO_MANY_CHANGES_MESSAGE, WHOLE_SET_ONLY_MESSAGE } from "./setUpAttributes";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -373,5 +373,102 @@ describe("the caps match the mutations", () => {
     for (const f of ATTRIBUTE_FEATURES) expect(EXPECTED_FEATURES).toContain(f);
     expect(ATTRIBUTE_FEATURES.map((f) => f.key)).not.toContain("league");
     expect(ATTRIBUTE_FEATURES.map((f) => f.key)).not.toContain("autographFormat");
+  });
+});
+
+// NEO-1057 — the set's League: read on the whole-set row, saved as the whole list through the League
+// control's own mutation.
+describe("the set's leagues", () => {
+  // A league change schedules the card cascade, which holds the set's lock until it has run.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const drain = (t: T) => t.finishAllScheduledFunctions(vi.runAllTimers);
+  const league = (t: T, sportId: SO, name: string) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("leagues", { sportId, name, nameNormalized: name.toLowerCase(), level: "major" as const, lastUpdated: NOW }),
+    );
+  const leaguesOfSetRow = async (t: T, setId: SO) => {
+    const out = await asAdmin(t).query(api.setUpAttributes.grid, { setId });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.rows.filter((r) => r.role !== "set").map((r) => r.leagues)).not.toContainEqual(expect.anything());
+    return out.rows.find((r) => r.role === "set")!.leagues;
+  };
+
+  test("the whole-set row returns them, and save replaces the list, then clears it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const ncaa = await league(t, w.sport, "NCAA");
+    const nfl = await league(t, w.sport, "NFL");
+    expect(await leaguesOfSetRow(t, w.set)).toEqual([]);
+
+    const first = await asAdmin(t).action(api.setUpAttributes.save, {
+      setId: w.set,
+      changes: [{ rowId: w.set, field: "leagues", leagueIds: [nfl] }],
+    });
+    expect(first).toMatchObject({ ok: true, applied: 1 });
+    expect(await leaguesOfSetRow(t, w.set)).toEqual([{ leagueId: nfl, name: "NFL" }]);
+
+    await drain(t);
+    await asAdmin(t).action(api.setUpAttributes.save, {
+      setId: w.set,
+      changes: [{ rowId: w.set, field: "leagues", leagueIds: [ncaa, nfl] }],
+    });
+    expect((await leaguesOfSetRow(t, w.set))!.map((l) => l.name).sort()).toEqual(["NCAA", "NFL"]);
+
+    await drain(t);
+    await asAdmin(t).action(api.setUpAttributes.save, {
+      setId: w.set,
+      changes: [{ rowId: w.set, field: "leagues", leagueIds: [] }],
+    });
+    expect(await leaguesOfSetRow(t, w.set)).toEqual([]);
+    expect((await rowOf(t, w.set))!.leagueIds).toBeUndefined();
+    await drain(t);
+  });
+
+  test("a set that already has cards takes a league too", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    await t.run(async (ctx) => ctx.db.patch(w.set, { subtreeCardCount: 12 }));
+    const nfl = await league(t, w.sport, "NFL");
+    const out = await asAdmin(t).action(api.setUpAttributes.save, {
+      setId: w.set,
+      changes: [{ rowId: w.set, field: "leagues", leagueIds: [nfl] }],
+    });
+    expect(out).toMatchObject({ ok: true, applied: 1 });
+    expect(await leaguesOfSetRow(t, w.set)).toEqual([{ leagueId: nfl, name: "NFL" }]);
+    await drain(t);
+  });
+
+  test("the control's own refusals come back, and only the whole set's row takes a league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const otherSport = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport", value: "Hockey", platformData: {}, children: [], lastUpdated: NOW,
+      }),
+    );
+    const nhl = await league(t, otherSport, "NHL");
+    const nfl = await league(t, w.sport, "NFL");
+    const out = await asAdmin(t).action(api.setUpAttributes.save, {
+      setId: w.set,
+      changes: [
+        { rowId: w.set, field: "leagues", leagueIds: [nhl] },
+        { rowId: w.aces, field: "leagues", leagueIds: [nfl] },
+      ],
+    });
+    expect(out).toEqual({
+      ok: true,
+      applied: 0,
+      results: [
+        { index: 0, ok: false, message: "NHL is a league in another sport." },
+        { index: 1, ok: false, message: LEAGUES_WHOLE_SET_ONLY_MESSAGE },
+      ],
+    });
+    expect((await rowOf(t, w.set))!.leagueIds).toBeUndefined();
+    expect((await rowOf(t, w.aces))!.leagueIds).toBeUndefined();
   });
 });

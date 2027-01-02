@@ -25,7 +25,7 @@ When the authorized operator provides one set, set URL, or queue (including "bui
 
 ## Decision record
 
-Use a concise Markdown log, optionally CSV companion when it improves engineering analysis. Capture as decisions occur. Operators should review **out of the ordinary** changes (pinks, captions, title overrides/drop flags, attributes, grouping, team/player/tag matches, source corrections, bugs, user/agent calls) rather than routine actions. Include sources, precise context and whether evidence was direct or inferred. When asked only for new findings, omit already established rules except where necessary to explain a new case.
+Use a concise Markdown log, optionally CSV companion when it improves engineering analysis. Capture as decisions occur. Operators should review **out of the ordinary** changes (pinks, captions, title overrides/drop flags, attributes, grouping, team/player/tag matches, source corrections, bugs, user/agent calls) rather than routine actions. Every correction to card data is listed, however routine (SKILL.md, section 6). Include sources, precise context and whether evidence was direct or inferred. When asked only for new findings, omit already established rules except where necessary to explain a new case.
 
 Template:
 

@@ -2,7 +2,7 @@
  * NEO-710 — `tidyCards.usePrintRun`: the Print run tile's one action. It takes
  * no value from the client; the server reads the card's home row's
  * `features.defaultPrintRun`, sets the card's run to it, drops raw run tokens
- * that disagree, refreshes an unedited description and leaves the title alone.
+ * that disagree, and (NEO-1016) rebuilds the title and description.
  */
 
 import { convexTest } from "convex-test";
@@ -108,7 +108,7 @@ describe("tidyCards.usePrintRun", () => {
     await drainScheduled(t);
   });
 
-  test("leaves the title alone and refreshes an unedited description", async () => {
+  test("rebuilds the title and the description from the row's run (NEO-1016)", async () => {
     const t = convexTest(schema, modules);
     const base = await seedBase(t, "99");
     const id = await addCard(t, base);
@@ -119,27 +119,35 @@ describe("tidyCards.usePrintRun", () => {
     const edited = await readCard(t, id);
     expect(edited?.printRun).toBe(50);
     expect(edited?.listingDescription).toContain("50");
-    const titleBefore = edited?.listingTitle;
+    await t.run((ctx) => ctx.db.patch(id, { listingTitle: "Hand Added /50" }));
     await use(t, id);
     const after = await readCard(t, id);
     expect(after?.printRun).toBe(99);
-    expect(after?.listingTitle).toBe(titleBefore);
+    expect(after?.listingTitle).toBe(born?.listingTitle);
     expect(after?.listingDescription).toContain("99");
     expect(after?.listingDescription).not.toContain("50");
     await drainScheduled(t);
   });
 
-  test("does not touch a description an operator wrote", async () => {
+  // Jason, NEO-645: "whenever we make a change to anything in this dialog we
+  // should be regenerating the title & description", a typed one included.
+  test("overwrites a typed title and description", async () => {
     const t = convexTest(schema, modules);
     const base = await seedBase(t, "99");
     const id = await addCard(t, base);
     await t.run((ctx) =>
-      ctx.db.patch(id, { printRun: 50, listingDescription: "My own words about this card." }),
+      ctx.db.patch(id, {
+        printRun: 50,
+        listingTitle: "My own title",
+        listingDescription: "My own words about this card.",
+      }),
     );
     await use(t, id);
     const card = await readCard(t, id);
     expect(card?.printRun).toBe(99);
-    expect(card?.listingDescription).toBe("My own words about this card.");
+    expect(card?.listingTitle).toContain("/99");
+    expect(card?.listingDescription).toContain("99");
+    expect(card?.listingDescription).not.toBe("My own words about this card.");
     await drainScheduled(t);
   });
 
@@ -152,6 +160,39 @@ describe("tidyCards.usePrintRun", () => {
     await use(t, id);
     expect(await readCard(t, id)).toEqual(before);
     await drainScheduled(t);
+  });
+
+  test("queues the card for eBay when the title moves (NEO-1016)", async () => {
+    const t = convexTest(schema, modules);
+    const base = await seedBase(t, "99");
+    const id = await addCard(t, base);
+    await asAdminUpdate(t, id, 50);
+    await drainScheduled(t);
+    await t.run(async (ctx) => {
+      const ownerId = "collector_usePrintRun";
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId,
+        platform: "ebay",
+        listingStartedAt: NOW,
+        lastUpdated: NOW,
+      });
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: NOW });
+      const row = (await ctx.db.get(base))!;
+      await ctx.db.insert("collectionCopies", {
+        ownerId,
+        cardId: id,
+        variantId: base,
+        setId: row.parentId!,
+        homeId,
+        quantity: 1,
+        lastUpdated: NOW,
+      });
+    });
+    await t.run((ctx) => ctx.db.patch(id, { listingTitle: "Old title /50" }));
+    await use(t, id);
+    await drainScheduled(t);
+    const queued = await t.run(async (ctx) => ctx.db.query("listingOutbox").collect());
+    expect(queued.map((r) => [r.cardId, r.platform])).toEqual([[id, "ebay"]]);
   });
 
   test("schedules the row's derived-run refresh", async () => {

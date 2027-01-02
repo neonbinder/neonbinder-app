@@ -10,6 +10,7 @@ import BuildLedger, {
   CONFIRMING_ROW_BROWSER_OTHER_TEXT,
   CONFIRMING_ROW_BROWSER_TEXT,
   CONFIRMING_ROW_TEXT,
+  RETRY_ALL_KEY,
   deriveBuildRows,
   reasonId,
   skipKey,
@@ -101,6 +102,39 @@ describe("deriveBuildRows", () => {
       ["done", "Built 24 cards", 0],
       ["tidy", "Built · 3 cards left", 3],
       ["done", "Built", 0],
+    ]);
+  });
+
+  it("adds the names waiting for a lookup to a built row, and nothing at none (NEO-1147)", () => {
+    const rows = deriveBuildRows(
+      ["a", "b", "c", "d"].map((leafId) => job({ name: leafId, leafId, status: "built" })),
+      new Map([
+        ["a", { ...facts(24), namesAwaitingLookup: 37 }],
+        ["b", { ...facts(30, 3), namesAwaitingLookup: 1 }],
+        ["c", { ...facts(24), namesAwaitingLookup: 0 }],
+        ["d", facts(24)],
+      ]),
+    );
+    expect(rows.map((r) => [r.state, r.text])).toEqual([
+      ["done", "Built 24 cards · 37 names waiting on a team lookup"],
+      ["tidy", "Built · 3 cards left · 1 name waiting on a team lookup"],
+      ["done", "Built 24 cards"],
+      ["done", "Built 24 cards"],
+    ]);
+  });
+
+  it("says both on a built row that has names waiting and something to check, the sentence last", () => {
+    const check = "1 marketplace card couldn't be placed: #12 Al Ash.";
+    const rows = deriveBuildRows(
+      ["a", "b"].map((leafId) => job({ name: leafId, leafId, status: "built", check })),
+      new Map([
+        ["a", { ...facts(24), namesAwaitingLookup: 2 }],
+        ["b", { ...facts(30, 3), namesAwaitingLookup: 1 }],
+      ]),
+    );
+    expect(rows.map((r) => [r.state, r.text])).toEqual([
+      ["done", `Built 24 cards · 2 names waiting on a team lookup · ${check}`],
+      ["tidy", `Built · 3 cards left · 1 name waiting on a team lookup · ${check}`],
     ]);
   });
 
@@ -366,5 +400,64 @@ describe("BuildLedger", () => {
       rerender(<BuildLedger rows={rows} tidyAll={tidyAll} actionRefs={actionRefs} />);
       expect(actionRefs.current.get(TIDY_ALL_KEY) ?? null).toBeNull();
     });
+  });
+});
+
+describe("Retry all (NEO-1115)", () => {
+  const press = vi.fn();
+  const retryAll = { label: "Retry all", ariaLabel: "Retry all", onPress: press };
+  const line = (key: string, name: string, state: BuildLedgerRow["state"]): BuildLedgerRow => ({
+    key,
+    name,
+    indented: false,
+    state,
+    text: "Didn't finish",
+  });
+  const oneFailed = [line("1", "Gold", "failed"), line("2", "Red", "queued")];
+  const twoFailed = [line("1", "Gold", "failed"), line("2", "Red", "failed")];
+
+  it("is drawn only once two rows have failed, and presses", () => {
+    press.mockClear();
+    const view = render(<BuildLedger rows={oneFailed} retryAll={retryAll} />);
+    expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
+    view.rerender(<BuildLedger rows={twoFailed} retryAll={retryAll} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    fireEvent.click(button);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  it("sits in the headline beside Tidy Up All, and in actionRefs under its own key", () => {
+    const actionRefs = { current: new Map<string, HTMLButtonElement | null>() };
+    const rows = [...twoFailed, line("3", "Blue", "tidy")];
+    const tidyAll = { label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: vi.fn() };
+    render(<BuildLedger rows={rows} retryAll={retryAll} tidyAll={tidyAll} actionRefs={actionRefs} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.parentElement).toBe(screen.getByRole("button", { name: "Tidy Up All" }).parentElement);
+    expect(actionRefs.current.get(RETRY_ALL_KEY)).toBe(button);
+  });
+
+  it("held, it stays focusable, says why, and presses nothing", () => {
+    press.mockClear();
+    render(<BuildLedger rows={twoFailed} retryAll={{ ...retryAll, disabledReason: "Pick a parallel to copy from first." }} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Pick a parallel to copy from first.",
+    );
+    fireEvent.click(button);
+    expect(press).not.toHaveBeenCalled();
+  });
+
+  it("busy, it says so and presses nothing", () => {
+    press.mockClear();
+    render(<BuildLedger rows={twoFailed} retryAll={{ ...retryAll, busy: true }} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(press).not.toHaveBeenCalled();
   });
 });

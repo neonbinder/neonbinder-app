@@ -765,6 +765,29 @@ describe.each<Mode>(["rebuild", "addNew"])("which cards a parallel gets — %s",
   });
 });
 
+describe("a set with no Base that counts: a parallel with its own section (NEO-1138, NEO-1107)", () => {
+  test("it takes that section's cards alone, from the picked parallel", async () => {
+    const t = convexTest(schema, modules);
+    const sport = await node(t, "sport", "Baseball", undefined, { platformData: {} });
+    const year = await node(t, "year", "2024", sport);
+    const set = await node(t, "setName", "Bowman", year);
+    // Nothing fills this Base: no link, no section, no job.
+    const base = await node(t, "variantType", "Base", set);
+    const type = await node(t, "variantType", "Parallel", set);
+    const picked = await node(t, "insert", "Gold", type);
+    const parallel = await node(t, "insert", "Anime Gold", type);
+    await addCard(t, picked, { number: "1", who: "Aaron Able" });
+    await addCard(t, picked, { number: "5", who: "Eve East" });
+    await t.run((ctx) => ctx.db.patch(type, { parallelSourceId: picked }));
+    await section(t, set, parallel, [row("1", "Aaron Able"), row("9", "Zed Zane")]);
+
+    await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["1 Aaron Able -", "9 Zed Zane -"]);
+    expect(await made(t, base)).toEqual([]);
+  });
+});
+
 describe("a parallel copied because no marketplace lists it, with one paused", () => {
   afterEach(() => vi.unstubAllEnvs());
 

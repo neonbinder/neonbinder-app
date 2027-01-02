@@ -19,6 +19,9 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  *   Skip          sets a failed row aside (beside Try again): it is not built,
  *                 and counts as finished so the admin can close out.
  *
+ * The headline holds the actions for the whole ledger: Retry all (two or more failed rows,
+ * NEO-1115) and Tidy Up All.
+ *
  * A parallel waits on its parent and starts on its own once the parent is
  * built and tidied. The same look as the Fetch ledger (modules/RunLedger).
  *
@@ -51,6 +54,8 @@ export interface BuildLedgerAction {
    * Match Cards waits until the confirm lets go).
    */
   disabledReason?: string;
+  /** Id of words elsewhere on the step that bear on this button (a pick still owed above the ledger). */
+  describedBy?: string;
 }
 
 export interface BuildLedgerRow {
@@ -65,6 +70,9 @@ export interface BuildLedgerRow {
   /** NEO-681 (Jason, 2026-11-28): Skip, drawn after `action` on a failed row. Its button sits in `actionRefs` under `skipKey(row.key)`. */
   secondaryAction?: BuildLedgerAction;
 }
+
+/** The `actionRefs` key of the headline's Retry all button. */
+export const RETRY_ALL_KEY = "retry-all";
 
 /** The `actionRefs` key of a row's secondary (Skip) button. */
 export const skipKey = (rowKey: string): string => `${rowKey}:skip`;
@@ -88,7 +96,13 @@ export interface LeafAttention {
   attention: number;
   /** A card holds the leaf's parallels back (production's `blocksParallelBuild`). */
   blocking: boolean;
+  /** NEO-1147: names on cards whose team lookup has not ended. Absent: none. */
+  namesAwaitingLookup?: number;
 }
+
+/** What a built row adds while names wait for their lookup; nothing at none. */
+const namesWaitingText = (count: number) =>
+  count > 0 ? ` · ${count} ${count === 1 ? "name" : "names"} waiting on a team lookup` : "";
 
 export interface DerivedBuildRow {
   job: SetUpJobView;
@@ -133,18 +147,19 @@ export function deriveBuildRows(
       }
       case "built": {
         const facts = attention.get(job.leafId);
-        // NEO-1107: the build's own "what to check" sentence, after the count. The row stays done.
+        const waiting = namesWaitingText(facts?.namesAwaitingLookup ?? 0);
+        // NEO-1107: the build's own "what to check" sentence, last (it is a full sentence). The row stays done.
         const check = job.check ? ` · ${job.check}` : "";
         if (facts && facts.attention > 0) {
           return {
             job,
             state: "tidy",
-            text: `Built · ${cardsLeftText(facts.attention)}${check}`,
+            text: `Built · ${cardsLeftText(facts.attention)}${waiting}${check}`,
             tidyCount: facts.attention,
           };
         }
         const built = facts ? `Built ${cardsText(facts.total)}` : "Built";
-        return { job, state: "done", text: `${built}${check}`, tidyCount: 0 };
+        return { job, state: "done", text: `${built}${waiting}${check}`, tidyCount: 0 };
       }
       case "queued": {
         const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;
@@ -191,6 +206,7 @@ export default function BuildLedger({
   actionRefs,
   headingRef,
   tidyAll,
+  retryAll,
 }: {
   rows: readonly BuildLedgerRow[];
   /** Each row's action button by row key, so the page can focus the first one and hand focus back. */
@@ -203,10 +219,19 @@ export default function BuildLedger({
    * `actionRefs` under `TIDY_ALL_KEY`.
    */
   tidyAll?: BuildLedgerAction;
+  /**
+   * NEO-1115: "Retry all", beside Tidy Up All. Shown only while two or more rows have failed; each
+   * row keeps its own Try again and Skip. `busy` while its press is in flight. Its button sits in
+   * `actionRefs` under `RETRY_ALL_KEY`. `failedText`: its press didn't go through, said under the
+   * headline so a long ledger never puts it off screen.
+   */
+  retryAll?: BuildLedgerAction & { busy?: boolean; failedText?: string };
 }) {
   const headingId = useId();
   const { total, done, needYou, skipped, finished, heading } = summarizeBuild(rows);
   const skippedText = skipped > 0 ? ` · ${skipped} skipped` : "";
+  const offersTidyAll = tidyAll !== undefined && rows.some((row) => row.state === "tidy");
+  const offersRetryAll = retryAll !== undefined && rows.filter((row) => row.state === "failed").length >= 2;
 
   const focusFirstAction = () => {
     // The first row that needs you and can be acted on now; a row whose button is held (a confirm is saving it) is
@@ -240,21 +265,57 @@ export default function BuildLedger({
           )}
           {!finished && skippedText}
         </p>
-        {tidyAll && rows.some((row) => row.state === "tidy") && (
-          <NeonButton
-            ref={(el: HTMLButtonElement | null) => {
-              actionRefs?.current.set(TIDY_ALL_KEY, el);
-            }}
-            variant="negative"
-            outline
-            size="1"
-            aria-label={tidyAll.ariaLabel}
-            onClick={tidyAll.onPress}
-          >
-            {tidyAll.label}
-          </NeonButton>
+        {(offersRetryAll || offersTidyAll) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {offersRetryAll && (
+              <NeonButton
+                ref={(el: HTMLButtonElement | null) => {
+                  actionRefs?.current.set(RETRY_ALL_KEY, el);
+                }}
+                variant="secondary"
+                outline
+                size="1"
+                aria-label={retryAll.ariaLabel}
+                aria-disabled={retryAll.disabledReason !== undefined || retryAll.busy ? true : undefined}
+                aria-busy={retryAll.busy ? true : undefined}
+                aria-describedby={
+                  retryAll.disabledReason !== undefined ? reasonId(RETRY_ALL_KEY) : retryAll.describedBy
+                }
+                onClick={() => {
+                  if (retryAll.disabledReason !== undefined || retryAll.busy) return;
+                  retryAll.onPress();
+                }}
+              >
+                {retryAll.label}
+              </NeonButton>
+            )}
+            {offersTidyAll && (
+              <NeonButton
+                ref={(el: HTMLButtonElement | null) => {
+                  actionRefs?.current.set(TIDY_ALL_KEY, el);
+                }}
+                variant="negative"
+                outline
+                size="1"
+                aria-label={tidyAll.ariaLabel}
+                onClick={tidyAll.onPress}
+              >
+                {tidyAll.label}
+              </NeonButton>
+            )}
+          </div>
         )}
       </div>
+      {offersRetryAll && retryAll.disabledReason !== undefined && (
+        <p id={reasonId(RETRY_ALL_KEY)} className="mt-1 text-xs text-ink-2 sm:text-right">
+          {retryAll.disabledReason}
+        </p>
+      )}
+      {offersRetryAll && retryAll.failedText !== undefined && (
+        <p role="alert" className="mt-1 text-sm text-neon-pink-text sm:text-right">
+          {retryAll.failedText}
+        </p>
+      )}
       <SleeveStrip
         items={rows.map((row) => ({ key: row.key, kind: KIND[row.state], title: `${row.name}: ${row.text}` }))}
       />
@@ -278,7 +339,7 @@ export default function BuildLedger({
                   size="1"
                   aria-label={row.action.ariaLabel}
                   aria-disabled={row.action.disabledReason !== undefined ? true : undefined}
-                  aria-describedby={row.action.disabledReason !== undefined ? reasonId(row.key) : undefined}
+                  aria-describedby={row.action.disabledReason !== undefined ? reasonId(row.key) : row.action.describedBy}
                   onClick={() => {
                     // Held: the button stays focusable and reachable, and does nothing.
                     if (row.action?.disabledReason !== undefined) return;

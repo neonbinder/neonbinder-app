@@ -61,10 +61,16 @@ export function LeafAttentionProbe({
   const total = counts ? counts.total : -1;
   const attention = counts?.fix ?? 0;
   const blocking = counts?.blocking ?? false;
+  const namesAwaitingLookup = counts?.namesAwaitingLookup ?? 0;
   useEffect(() => {
-    onChange(leafId, total < 0 ? undefined : { total, attention, blocking });
+    onChange(
+      leafId,
+      total < 0
+        ? undefined
+        : { total, attention, blocking, ...(namesAwaitingLookup > 0 ? { namesAwaitingLookup } : {}) },
+    );
     return () => onChange(leafId, undefined);
-  }, [leafId, total, attention, blocking, onChange]);
+  }, [leafId, total, attention, blocking, namesAwaitingLookup, onChange]);
 
   // NEO-681: the leaf's waiting names are settled once when the row is first read, and once more each
   // time its Tidy Up walk closes; never while the walk is open (see `useSettleLeafWhenWaiting`).

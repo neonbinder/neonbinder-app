@@ -16,7 +16,8 @@
  *
  *   eligibility  may this set be set up, does the run link its cards, has a run started
  *   go           make the run and a job for every leaf without one (a finished run on a
- *                set with unlinked cards is put back in the queue first)
+ *                set with unlinked cards is put back in the queue first). An agent's two asks:
+ *                `onlyNew` (rows never built, nothing requeued) and `linkRemaining`
  *   claim        take one queued job (lease, throttle, a parallel's holds)
  *   renew        the runner's heartbeat: extend the claim's lease
  *   report       the claimed job's outcome: built | parked | held | failed
@@ -85,6 +86,7 @@ import {
   resolveBuildSource,
   sourceOfParallelType,
 } from "./parallelChecklistBuild";
+import { baseCountsForParallels, rowHoldsCards } from "./baseForParallels";
 import { parallelBuildHold } from "./features/cardAttention";
 import { variantTypeKind } from "./variantRole";
 import { pausedSides } from "./marketplacePause";
@@ -102,7 +104,12 @@ import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
 import { MAX_NOTE_CHARS, type BuildNote } from "./lib/setUp/buildNote";
 import { stripInvisible } from "./lib/stripInvisible";
 import { isRunActor } from "./lib/setUp/confirmLease";
-import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
+import {
+  MAX_STATUS_LINES,
+  armIdleCheck,
+  effectiveStatus,
+  touchRunActivity,
+} from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
 import { recordUsageEvent } from "./usageEvents";
 import {
@@ -110,6 +117,7 @@ import {
   HELD_WINDOW_MS,
   effectiveActorOf,
   executorPaused,
+  fetchDriverStateOf,
   stampActor,
 } from "./lib/setUpRunState";
 
@@ -159,6 +167,19 @@ export const PICK_PARALLEL_SOURCE_FIRST =
 /** Why `go` stopped: the set has no Base, insert or parallel row to build. */
 export const NOTHING_TO_BUILD =
   "Nothing to build here: this set has no Base, inserts or parallels yet.";
+
+/** NEO-1048 — why an `onlyNew` go made nothing. */
+export const EVERY_ROW_BUILT = "Every row in this set is already built.";
+/** NEO-1176 — why a `linkRemaining` go did nothing. */
+export const NOTHING_LEFT_TO_LINK = "This set has no cards left to link.";
+/** NEO-1176 — a `linkRemaining` go with no fetch answered since the set was built. */
+export const FETCH_BEFORE_LINKING =
+  "Run set_fetch first and wait for it to settle, then ask to link the remaining cards.";
+/** NEO-1176 — the Fetch step's held reason: the marketplace fetch is still running. */
+export const FETCH_STILL_RUNNING = "Fetching from the marketplaces…";
+/** NEO-1176 — the Build step's held reasons for a run that has not finished. */
+export const STILL_BUILDING = "Still building.";
+export const stillNeedYou = (count: number) => `${count} still ${count === 1 ? "needs" : "need"} you.`;
 
 /** Longest batch id a parked report may carry (a minted id is a UUID, 36). */
 export const MAX_BATCH_ID_CHARS = 128;
@@ -539,6 +560,11 @@ export const eligibility = query({
  *     gets a checklist job and its siblings wait on it (NEO-791);
  *   - any other insert: a checklist job;
  *   - a parallel-level row: a parallel job (built from its insert).
+ *
+ * A Base that does not count (NEO-1138, `baseCountsForParallels`) gets no job: it has nothing to
+ * build from, and a queued job would make it count again. `onlyNew` (NEO-1048) also leaves out a
+ * leaf that already holds cards, which a build would write over.
+ * `leaves` is how many were seen before the walk stopped.
  */
 export async function enqueueLeaves(
   ctx: MutationCtx,
@@ -546,9 +572,10 @@ export async function enqueueLeaves(
   now: number,
   /** The most jobs one run may hold; a parameter only so a test can lower it. */
   cap: number = MAX_JOBS_PER_RUN,
-): Promise<{ created: number; hasMore: boolean; capped: boolean }> {
+  onlyNew: boolean = false,
+): Promise<{ created: number; hasMore: boolean; capped: boolean; leaves: number }> {
   const set = await ctx.db.get(run.setId);
-  if (!set || set.level !== "setName") return { created: 0, hasMore: false, capped: false };
+  if (!set || set.level !== "setName") return { created: 0, hasMore: false, capped: false, leaves: 0 };
 
   /**
    * Does this leaf already have a job in this run? One `by_leaf` read per leaf,
@@ -557,11 +584,7 @@ export async function enqueueLeaves(
    * them again).
    */
   const hasJob = async (leafId: Id<"selectorOptions">): Promise<boolean> =>
-    (await ctx.db
-      .query("setUpJobs")
-      .withIndex("by_leaf", (q) => q.eq("leafId", leafId))
-      .filter((q) => q.eq(q.field("runId"), run._id))
-      .first()) !== null;
+    (await jobOfLeaf(ctx, run, leafId)) !== null;
   /** Jobs the run held when the first one was about to be made (read once, lazily). */
   let held: number | null = null;
 
@@ -579,11 +602,14 @@ export async function enqueueLeaves(
   );
 
   let created = 0;
+  let leaves = 0;
   let hasMore = false;
   let capped = false;
   /** False once the page is full or the run is at its cap: the caller stops walking. */
   const add = async (leaf: Doc<"selectorOptions">, kind: "checklist" | "parallel") => {
+    leaves++;
     if (await hasJob(leaf._id)) return true;
+    if (onlyNew && (await rowHoldsCards(ctx, leaf))) return true;
     if (held === null) {
       held = (
         await ctx.db
@@ -617,6 +643,7 @@ export async function enqueueLeaves(
   for (const type of types) {
     const typeKind = variantTypeKind(type);
     if (typeKind === "base") {
+      if (!(await baseCountsForParallels(ctx, type, types))) continue;
       if (!(await add(type, "checklist"))) break;
       continue;
     }
@@ -656,7 +683,126 @@ export async function enqueueLeaves(
   if (capped) {
     console.warn(`[setUp] run holds ${cap} jobs, the most one set may queue; the rest are not made`);
   }
-  return { created, hasMore, capped };
+  return { created, hasMore, capped, leaves };
+}
+
+/** The leaf's job in this run, or null. */
+async function jobOfLeaf(ctx: QueryCtx, run: Doc<"setUpRuns">, leafId: Id<"selectorOptions">) {
+  return ctx.db
+    .query("setUpJobs")
+    .withIndex("by_leaf", (q) => q.eq("leafId", leafId))
+    .filter((q) => q.eq(q.field("runId"), run._id))
+    .first();
+}
+
+/** Jobs of the run that are not done, by status. */
+async function openJobCounts(ctx: QueryCtx, run: Doc<"setUpRuns">) {
+  const count = async (status: "queued" | "building" | "parked" | "failed") =>
+    (
+      await ctx.db
+        .query("setUpJobs")
+        .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+        .take(MAX_JOBS_PER_RUN)
+    ).length;
+  return {
+    queued: await count("queued"),
+    building: await count("building"),
+    parked: await count("parked"),
+    failed: await count("failed"),
+  };
+}
+
+const hasOpenJob = async (ctx: QueryCtx, run: Doc<"setUpRuns">) =>
+  Object.values(await openJobCounts(ctx, run)).some((count) => count > 0);
+
+/**
+ * NEO-1048 — a set with no run and no row left to build: it has leaves and every one holds cards.
+ * Read before a run is made, so an `onlyNew` go on a built set whose run was purged leaves nothing
+ * behind.
+ */
+async function everyLeafHoldsCards(ctx: QueryCtx, set: Doc<"selectorOptions">): Promise<boolean> {
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(MAX_VARIANT_TYPES_PER_SET);
+  let leaves = 0;
+  const built = async (leaf: Doc<"selectorOptions">) => {
+    leaves++;
+    return rowHoldsCards(ctx, leaf);
+  };
+  for (const type of types) {
+    if (variantTypeKind(type) === "base") {
+      if (!(await baseCountsForParallels(ctx, type, types))) continue;
+      if (!(await built(type))) return false;
+      continue;
+    }
+    const inserts = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", type._id))
+      .take(MAX_INSERTS_PER_TYPE);
+    for (const insert of inserts) {
+      if (!(await built(insert))) return false;
+      const parallels = await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) => q.eq("level", "parallel").eq("parentId", insert._id))
+        .take(MAX_PARALLELS_PER_INSERT);
+      for (const parallel of parallels) {
+        if (!(await built(parallel))) return false;
+      }
+    }
+  }
+  return leaves > 0;
+}
+
+/**
+ * NEO-1138 — the picked source of a Parallel type (NEO-673) is built from its checklist, never
+ * copied. A job made for it before the pick is a parallel job that cannot run, and its siblings
+ * wait on it for ever. Not yet built: it becomes a checklist job, built already when the row holds
+ * cards (a linking run queues it instead, to link them). A skipped row stays skipped.
+ */
+export async function takeUpChosenSources(
+  ctx: MutationCtx,
+  run: Doc<"setUpRuns">,
+  now: number,
+): Promise<void> {
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", run.setId))
+    .take(MAX_VARIANT_TYPES_PER_SET);
+  let markedBuilt = false;
+  for (const type of types) {
+    if (variantTypeKind(type) !== "parallel" || !type.parallelSourceId) continue;
+    const found = await sourceOfParallelType(ctx, type);
+    if (!("source" in found) || found.kind !== "chosenParallel") continue;
+    const job = await jobOfLeaf(ctx, run, found.source._id);
+    if (!job || job.kind !== "parallel") continue;
+    const shown = displayStatus(job, now);
+    if (shown !== "queued" && shown !== "failed") continue;
+    const built = run.linking !== true && (await rowHoldsCards(ctx, found.source));
+    await ctx.db.patch(job._id, {
+      kind: "checklist",
+      status: built ? "built" : "queued",
+      leaseExpiresAt: undefined,
+      failure: undefined,
+      note: undefined,
+      strandedLaps: undefined,
+      clerkWait: undefined,
+      updatedAt: now,
+    });
+    markedBuilt ||= built;
+  }
+  if (markedBuilt && (await purgeIfRunFinished(ctx, run))) await recordSetBuilt(ctx, run);
+}
+
+/** A set whose variant types can be built: at least one, not past the bound, at most one Base. */
+async function hasBuildableTypes(ctx: QueryCtx, set: Doc<"selectorOptions">): Promise<boolean> {
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(MAX_VARIANT_TYPES_PER_SET + 1);
+  if (types.length === 0 || types.length > MAX_VARIANT_TYPES_PER_SET) return false;
+  const picked = pickBaseVariantType(types);
+  return "base" in picked || picked.blockedReason === BLOCKED_NO_BASE;
 }
 
 /**
@@ -669,17 +815,21 @@ export async function enqueueLeaves(
  * A FINISHED run (every job built or skipped) on a set that has cards a marketplace
  * could still link is latched `linking` too (D4) and reported as `rearm`: `go` puts
  * its jobs back in the queue. A run in flight is only touched, as before.
+ *
+ * `onlyNew` (NEO-1048) never latches `linking` and never re-arms, and may make a run for a set
+ * that has cards and nothing to link: its rows never built are still buildable.
  */
 export async function ensureRunState(
   ctx: MutationCtx,
   set: Doc<"selectorOptions">,
   userId: string,
   now: number,
+  onlyNew: boolean = false,
 ): Promise<{ run: Doc<"setUpRuns">; rearm: boolean }> {
   const existing = await runOfSet(ctx, set._id);
   if (existing) {
     await touchRunActivity(ctx, existing, now);
-    if (!(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
+    if (onlyNew || !(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
     const state = await setUpStateOf(ctx, set);
     if (!state.linking) return { run: existing, rearm: false };
     // This door is also the fetch start's and the driver's: nothing here touches the fetch counters.
@@ -687,7 +837,9 @@ export async function ensureRunState(
     return { run: (await ctx.db.get(existing._id))!, rearm: true };
   }
   const state = await setUpStateOf(ctx, set);
-  if (!state.eligible) throw new ConvexError(NOT_A_NEW_SET);
+  if (!state.eligible && !(onlyNew && (await hasBuildableTypes(ctx, set)))) {
+    throw new ConvexError(NOT_A_NEW_SET);
+  }
   const runId = await ctx.db.insert("setUpRuns", {
     setId: set._id,
     startedByUserId: userId,
@@ -696,13 +848,14 @@ export async function ensureRunState(
     // NEO-940 (F1): inserted with the tombstone, so a run with neither field is a row written before
     // this deployed. Go / Retry / the fetch start stamp the actor and unset it.
     actorCleared: true as const,
-    ...(state.linking ? { linking: true as const } : {}),
+    ...(state.linking && !onlyNew ? { linking: true as const } : {}),
   });
   const run = (await ctx.db.get(runId))!;
   await armIdleCheck(ctx, run);
   // NEO-859 — a new Set Up run on a set with no cards reads its name once for a
-  // whole-set team and league (a `linking` run means the set has cards).
-  if (!state.linking) await fillSetTeamFromNameOnce(ctx, set, now);
+  // whole-set team and league (a `linking` run means the set has cards, and so
+  // does an `onlyNew` run on a set that is not eligible).
+  if (state.eligible && !state.linking) await fillSetTeamFromNameOnce(ctx, set, now);
   return { run, rearm: false };
 }
 
@@ -712,7 +865,8 @@ export async function ensureRun(
   userId: string,
   now: number,
 ): Promise<Doc<"setUpRuns">> {
-  return (await ensureRunState(ctx, set, userId, now)).run;
+  const { run } = await ensureRunState(ctx, set, userId, now);
+  return run;
 }
 
 /**
@@ -785,22 +939,135 @@ async function needsParallelSourcePick(ctx: QueryCtx, set: Doc<"selectorOptions"
   return false;
 }
 
+/**
+ * Is the run's marketplace fetch still running: its lists or a retry, or a card line not yet
+ * answered? A run never asked to fetch has none running.
+ */
+async function fetchUnderWay(ctx: QueryCtx, run: Doc<"setUpRuns">, now: number): Promise<boolean> {
+  if (run.fetchAsks === undefined) return false;
+  const driver = fetchDriverStateOf(run);
+  if (driver.listsState === "running" || driver.retrying) return true;
+  const headers = await ctx.db
+    .query("marketplaceFetchCache")
+    .withIndex("by_set_side_key", (q) => q.eq("setId", run.setId))
+    .take(MAX_STATUS_LINES);
+  return headers.some((header) => {
+    const status = effectiveStatus(header, now);
+    return header.kind === "checklist" && (status === "waiting" || status === "fetching");
+  });
+}
+
+/**
+ * NEO-1176 — the Build step's `fetchSettled`, read off the run: the latest lists ask answered, and
+ * on a built run it was asked after the last job finished (`fetchAskedAt`, stamped by each lists ask
+ * and by nothing else; the finished run's cache is gone). A run with no job yet has built nothing, so
+ * any answered ask counts. A retry or a card line still out is `fetchUnderWay`'s.
+ */
+async function fetchSettledSinceBuilt(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<boolean> {
+  const fetch = fetchDriverStateOf(run);
+  if (fetch.listsState !== "done" || fetch.settledAsk < fetch.asks) return false;
+  let builtAt = 0;
+  for (const status of ["built", "skipped"] as const) {
+    const jobs = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+      .take(MAX_JOBS_PER_RUN);
+    for (const job of jobs) builtAt = Math.max(builtAt, job.updatedAt);
+  }
+  return builtAt === 0 || (run.fetchAskedAt ?? 0) > builtAt;
+}
+
+/**
+ * NEO-1176 — why the set's remaining cards cannot be linked now, or null. The Build step's own
+ * gate for "Link remaining cards": a marketplace still has a part of the set to link
+ * (`setUpStateOf`), the fetch has settled, a run that was building has finished, and with no job
+ * open the fetch was asked after the build (`fetchSettledSinceBuilt`).
+ */
+async function linkRefusalOf(
+  ctx: QueryCtx,
+  set: Doc<"selectorOptions">,
+  run: Doc<"setUpRuns"> | null,
+  now: number,
+): Promise<string | null> {
+  if (run && (await fetchUnderWay(ctx, run, now))) return FETCH_STILL_RUNNING;
+  if (!(await setUpStateOf(ctx, set)).linking) return NOTHING_LEFT_TO_LINK;
+  if (!run) return FETCH_BEFORE_LINKING;
+  const open = await openJobCounts(ctx, run);
+  const needYou = open.parked + open.failed;
+  if (run.linking !== true) {
+    if (needYou > 0) return stillNeedYou(needYou);
+    if (open.queued + open.building > 0) return STILL_BUILDING;
+  }
+  // A linking run with rows still open keeps its cache; the ask it needs is a finished run's.
+  if (needYou + open.queued + open.building === 0 && !(await fetchSettledSinceBuilt(ctx, run))) {
+    return FETCH_BEFORE_LINKING;
+  }
+  return null;
+}
+
 export const go = mutation({
-  args: { setId: v.id("selectorOptions") },
+  args: {
+    setId: v.id("selectorOptions"),
+    /**
+     * NEO-1048 — build only the rows never built: nothing is requeued, `linking` is not latched,
+     * and a row with a job or with cards is left alone. The agent's plain "Build it".
+     */
+    onlyNew: v.optional(v.boolean()),
+    /**
+     * NEO-1176 — link the set's remaining cards, as the Build step's "Link remaining cards" and
+     * then "Build it" do. Ignored with `onlyNew`.
+     */
+    linkRemaining: v.optional(v.boolean()),
+  },
   returns: v.object({
-    runId: v.id("setUpRuns"),
+    /** Absent only with `reason`, on a set that has no run. */
+    runId: v.optional(v.id("setUpRuns")),
     /** Jobs made by this call. */
     created: v.number(),
     /** More leaves wait; a scheduled page is already making them. */
     hasMore: v.boolean(),
+    /** Nothing was written, and this says why (an `onlyNew` or `linkRemaining` ask only). */
+    reason: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") throw new ConvexError(NOT_A_NEW_SET);
     const now = Date.now();
+    const onlyNew = args.onlyNew === true;
+    const existing = await runOfSet(ctx, set._id);
+    const refuse = (reason: string) => ({
+      ...(existing ? { runId: existing._id } : {}),
+      created: 0,
+      hasMore: false,
+      reason,
+    });
 
-    const { run, rearm } = await ensureRunState(ctx, set, userId, now);
+    if (args.linkRemaining === true && !onlyNew) {
+      const refusal = await linkRefusalOf(ctx, set, existing, now);
+      if (refusal) return refuse(refusal);
+      // A run with no job yet has built nothing: it links, as a run made now would.
+      if (existing && existing.linking !== true) {
+        const anyJob = await ctx.db
+          .query("setUpJobs")
+          .withIndex("by_run_and_status", (q) => q.eq("runId", existing._id))
+          .first();
+        if (!anyJob) await ctx.db.patch(existing._id, { linking: true as const });
+      }
+    }
+
+    // NEO-1048: on a set with a run the rows are walked before the run is touched, so a go that
+    // finds nothing new writes nothing at all.
+    let made =
+      onlyNew && existing
+        ? await enqueueLeaves(ctx, existing, now, MAX_JOBS_PER_RUN, true)
+        : null;
+    if (made && made.created === 0 && !made.hasMore && made.leaves > 0 && !(await hasOpenJob(ctx, existing!))) {
+      return refuse(EVERY_ROW_BUILT);
+    }
+    if (onlyNew && !existing && (await everyLeafHoldsCards(ctx, set))) return refuse(EVERY_ROW_BUILT);
+
+    const { run, rearm } = await ensureRunState(ctx, set, userId, now, onlyNew);
     // NEO-940 (B1): Go makes the caller the run's actor, from `requireAdmin`'s own userId. The run
     // moved now: a held parallel is re-checked for the next 10 minutes.
     await stampActor(ctx, run, userId);
@@ -809,9 +1076,12 @@ export const go = mutation({
     // NEO-791: a set with no Base needs its Parallel type's source picked first
     // (the throw rolls back the run just made).
     if (await needsParallelSourcePick(ctx, set)) throw new ConvexError(PICK_PARALLEL_SOURCE_FIRST);
+    // NEO-1138: before any requeue, so only rows not yet built are turned into the source's job.
+    await takeUpChosenSources(ctx, run, now);
 
     const requeue = rearm ? await requeueFinishedJobs(ctx, run, now, now) : { hasMore: false };
-    const { created, hasMore, capped } = await enqueueLeaves(ctx, run, now);
+    made ??= await enqueueLeaves(ctx, run, now, MAX_JOBS_PER_RUN, onlyNew);
+    const { created, hasMore, capped } = made;
     // Refused whole: the page's jobs go with the throw, so a set too big for the
     // queue is never half-queued by this call.
     if (capped) throw new ConvexError(TOO_MANY_JOBS);
@@ -827,6 +1097,7 @@ export const go = mutation({
       await ctx.scheduler.runAfter(0, internal.setUp.continueGo, {
         runId: run._id,
         ...(requeue.hasMore ? { rearmedAt: now } : {}),
+        ...(onlyNew ? { onlyNew: true } : {}),
       });
     }
     await schedulePump(ctx, run._id);
@@ -890,7 +1161,12 @@ export async function sourceClaimHold(
 
 /** The next page of `go`: the same convergent walk, no identity needed. */
 export const continueGo = internalMutation({
-  args: { runId: v.id("setUpRuns"), rearmedAt: v.optional(v.number()) },
+  args: {
+    runId: v.id("setUpRuns"),
+    rearmedAt: v.optional(v.number()),
+    /** NEO-1048: the go this page belongs to builds only rows never built. */
+    onlyNew: v.optional(v.boolean()),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
@@ -900,11 +1176,18 @@ export const continueGo = internalMutation({
       args.rearmedAt !== undefined
         ? await requeueFinishedJobs(ctx, run, now, args.rearmedAt)
         : { hasMore: false };
-    const { created, hasMore } = await enqueueLeaves(ctx, run, now);
+    const { created, hasMore } = await enqueueLeaves(
+      ctx,
+      run,
+      now,
+      MAX_JOBS_PER_RUN,
+      args.onlyNew === true,
+    );
     if (hasMore || requeue.hasMore) {
       await ctx.scheduler.runAfter(0, internal.setUp.continueGo, {
         runId: run._id,
         ...(requeue.hasMore ? { rearmedAt: args.rearmedAt } : {}),
+        ...(args.onlyNew === true ? { onlyNew: true } : {}),
       });
     }
     // The jobs this page made (or put back in the queue) are the pump's to claim.
@@ -1216,6 +1499,34 @@ export const report = mutation({
 // retry
 // ---------------------------------------------------------------------------
 
+/** `retry`'s write to one failed job (shared with `retryAll`): back in the queue, its failure gone. */
+async function requeueFailedJob(ctx: MutationCtx, jobId: Id<"setUpJobs">, now: number): Promise<void> {
+  await ctx.db.patch(jobId, {
+    status: "queued",
+    failure: undefined,
+    note: undefined,
+    strandedLaps: undefined,
+    clerkWait: undefined,
+    updatedAt: now,
+  });
+}
+
+/** What follows an admin's retry, once: the run's activity, the actor, the run moved, one pump. */
+async function markRunRetried(
+  ctx: MutationCtx,
+  runId: Id<"setUpRuns">,
+  userId: string,
+  now: number,
+): Promise<void> {
+  const run = await ctx.db.get(runId);
+  if (!run) return;
+  await touchRunActivity(ctx, run, now);
+  // NEO-940 (B1): Retry makes the caller the run's actor (from `requireAdmin`), and the run moved.
+  await stampActor(ctx, run, userId);
+  await ctx.db.patch(run._id, { lastMovedAt: now });
+  await schedulePump(ctx, run._id);
+}
+
 export const retry = mutation({
   args: { jobId: v.id("setUpJobs") },
   returns: v.union(
@@ -1228,23 +1539,74 @@ export const retry = mutation({
     if (!job) return { ok: false as const, reason: "gone" as const };
     if (job.status !== "failed") return { ok: false as const, reason: "notFailed" as const };
     const now = Date.now();
-    await ctx.db.patch(job._id, {
-      status: "queued",
-      failure: undefined,
-      note: undefined,
-      strandedLaps: undefined,
-      clerkWait: undefined,
-      updatedAt: now,
-    });
-    const run = await ctx.db.get(job.runId);
-    if (run) {
-      await touchRunActivity(ctx, run, now);
-      // NEO-940 (B1): Retry makes the caller the run's actor (from `requireAdmin`), and the run moved.
-      await stampActor(ctx, run, userId);
-      await ctx.db.patch(run._id, { lastMovedAt: now });
-      await schedulePump(ctx, run._id);
-    }
+    await requeueFailedJob(ctx, job._id, now);
+    await markRunRetried(ctx, job.runId, userId, now);
     return { ok: true as const };
+  },
+});
+
+/**
+ * One page of `retryAll`: at most `GO_JOBS_PER_PAGE` failed jobs back in the queue. A job written
+ * after `askedAt` failed since the press and is left alone, so a later page never retries it twice
+ * (`requeueFinishedJobs`' own guard).
+ */
+async function requeueFailedPage(
+  ctx: MutationCtx,
+  runId: Id<"setUpRuns">,
+  now: number,
+  askedAt: number,
+): Promise<{ retried: number; hasMore: boolean }> {
+  const rows = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", runId).eq("status", "failed"))
+    .take(GO_JOBS_PER_PAGE + 1);
+  let retried = 0;
+  for (const job of rows.slice(0, GO_JOBS_PER_PAGE)) {
+    if (job.updatedAt > askedAt) continue;
+    await requeueFailedJob(ctx, job._id, now);
+    retried++;
+  }
+  return { retried, hasMore: rows.length > GO_JOBS_PER_PAGE && retried > 0 };
+}
+
+/**
+ * NEO-1115 — the Build step's "Retry all": every failed job of the set's run, each as `retry` puts
+ * it back. No other job is touched. With nothing failed it writes nothing.
+ */
+export const retryAll = mutation({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.object({
+    /** Jobs put back by this call. */
+    retried: v.number(),
+    /** More failed jobs wait; a scheduled page is already putting them back. */
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    const run = await runOfSet(ctx, args.setId);
+    if (!run) return { retried: 0, hasMore: false };
+    const now = Date.now();
+    const page = await requeueFailedPage(ctx, run._id, now, now);
+    if (page.retried === 0) return page;
+    await markRunRetried(ctx, run._id, userId, now);
+    if (page.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.setUp.continueRetryAll, { runId: run._id, askedAt: now });
+    }
+    return page;
+  },
+});
+
+/** The next page of `retryAll`. No identity needed: the first page made the caller the actor. */
+export const continueRetryAll = internalMutation({
+  args: { runId: v.id("setUpRuns"), askedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) return null;
+    const page = await requeueFailedPage(ctx, run._id, Date.now(), args.askedAt);
+    if (page.hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueRetryAll, args);
+    if (page.retried > 0) await schedulePump(ctx, run._id);
+    return null;
   },
 });
 

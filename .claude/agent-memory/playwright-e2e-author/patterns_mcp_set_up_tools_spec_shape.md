@@ -76,5 +76,19 @@ child call at 25–360 ms. Report it as measured (see
   `if (Date.now() > 0) throw`. `baseSetPicks` is server-only (BaseSetPicker keeps its own copy) and the
   checklist-step drop spec drops PNG/CSV only; plant those against an MCP spec and a PDF spec.
 
+**NEO-1115 (row added after the build, linkRemaining, variant type, leagues):**
+- An insert with no parallel shows NO Parallels column, so a parallel cannot be "+ Custom"ed there. Add
+  an insert by hand, then `set_group_save` placements under the source insert: it builds as a copy.
+- Proof that built rows were not rebuilt: delete one built card by hand first (the checklist still holds
+  it, so a rebuild brings it back), then compare `set_cards` whole, before and after `set_build`. A plant
+  that requeues built rows reds exactly there; job counts alone stay green.
+- `linkRemaining` on a set with no marketplace id answers "This set has no cards left to link."; the
+  "Run set_fetch first" refusal needs a real set with a part whose cards hold no ref. A linked part beside
+  an unlinked one needs a real set with Base plus an insert, and the small recorded ones all have an owner.
+- A hand-made set has no fetch lines: compact's `lineCounts` is all zero and `lines` is `[]`.
+- `set_variant_type_add` titles the type "Parallels"/"Inserts" (a hand-made one is usually "Parallel").
+- A Baseball set's `leagues` start as Major League Baseball; `league_list` rows carry `sportId` (NCAA may
+  exist in several sports: match the born league's).
+
 **Why:** NEO-940, NEO-941, 2026-12-23. **How to apply:** any spec driving `/mcp` tools that
 poll server work. Related: [[patterns-e2e-run-tool-in-practice]], [[reference-planted-break-on-convex-code]].
