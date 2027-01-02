@@ -189,8 +189,21 @@ describe("eBay recorder credentials", () => {
 describe("ebay-record", () => {
   const shipBody = { shippingServices: [{ shippingService: "USPSGroundAdvantage", description: "x", sellerOnlyField: "drop me" }] };
 
-  it("plans both pinned reads, or only the pinned ones missed; refuses any other eBay miss", () => {
-    assert.equal(ebayRecordPlan(null).todo.length, 2);
+  const aspectsMiss = (categoryId) => {
+    const r = canonicalRequest({ method: "GET", path: "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category", query: `category_id=${categoryId}` });
+    return { ns: "x", key: requestKey(r), kind: "catalogue", method: "GET", path: r.path, request: r, count: 1 };
+  };
+
+  it("a miss picks the aspects read of its own category: the two share a path (NEO-1182)", () => {
+    const queries = (misses) => ebayRecordPlan(misses).todo.map((p) => p.query);
+    assert.deepEqual(queries([aspectsMiss("261330")]), [[["category_id", "261330"]]]);
+    assert.deepEqual(queries([aspectsMiss("261328")]), [[["category_id", "261328"]]]);
+    assert.deepEqual(queries([aspectsMiss("261330"), aspectsMiss("261328"), aspectsMiss("261330")]), [[["category_id", "261330"]], [["category_id", "261328"]]]);
+    assert.deepEqual(ebayRecordPlan([aspectsMiss("261330")]).refused, []);
+  });
+
+  it("plans all three pinned reads, or only the pinned ones missed; refuses any other eBay miss", () => {
+    assert.equal(ebayRecordPlan(null).todo.length, 3);
     const req = canonicalRequest({ method: "GET", path: "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category", query: "category_id=261328" });
     const other = canonicalRequest({ method: "GET", path: "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category", query: "category_id=1" });
     const bsc = canonicalRequest({ method: "GET", path: "marketplace/card/abc/card-listing" });
@@ -209,10 +222,17 @@ describe("ebay-record", () => {
     const uploads = [];
     const report = [];
     const r = await runEbayRecord({ api: a, fake: { uploadRecording: async (x) => uploads.push(x) }, todo: ebayRecordPlan(null).todo, report: (l) => report.push(l) });
-    assert.equal(r.recorded, 2);
+    assert.equal(r.recorded, 3);
     assert.deepEqual(uploads[0].response.body, { shippingServices: [{ shippingService: "USPSGroundAdvantage", description: "x" }] });
     assert.equal(uploads[1].request.path, "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category");
     assert.deepEqual(uploads[1].request.query, [["category_id", "261328"]]);
+    assert.deepEqual(uploads[2].request.query, [["category_id", "261330"]]);
+    assert.deepEqual(
+      stub.calls.filter((c) => c.path.includes("get_item_aspects")).map((c) => c.query.category_id),
+      ["261328", "261330"],
+    );
+    // Each aspects read's report line names its own category.
+    assert.deepEqual(r.lines.filter((l) => l.includes("get_item_aspects")).map((l) => /category_id=(\d+): recorded$/.exec(l)?.[1]), ["261328", "261330"]);
     assert.ok(report.some((l) => l.includes("aspectValues")));
     assert.deepEqual(writesOf(stub.calls), []);
     assert.equal(stub.calls.find((c) => c.path.includes("get_item_aspects")).query.category_id, "261328");
@@ -475,6 +495,23 @@ describe("ebay-capture (sandbox)", () => {
     assert.ok(stub.calls.every((c) => c.host.includes("sandbox")));
     assert.ok(!JSON.stringify(s.stored).includes("ACCESS"), "a token value never reaches the fake");
     assert.equal(stub.calls.find((c) => c.path === "/sell/fulfillment/v1/order").query.limit, "1");
+  });
+
+  it("passes over a fulfillment policy a probe left behind (NBCAPTURE-...), which the sandbox cannot delete (NEO-1182)", async () => {
+    const policies = (list) => ({ "GET /sell/account/v1/fulfillment_policy": () => ({ status: 200, body: { total: list.length, fulfillmentPolicies: list } }) });
+    const leftover = { fulfillmentPolicyId: "77", name: "NBCAPTURE-SBX-20261101-ful" };
+    const run = async (list) => {
+      const { routes } = sandboxRoutes(policies(list));
+      const { api: a, stub } = api("sandbox", routes);
+      const out = await runSandboxCapture({ api: a, sink: sink(), now: NOW, publicKeyId: null, report: () => {} });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      return stub.calls.filter((c) => c.path === "/sell/inventory/v1/bulk_create_offer").map((c) => JSON.parse(c.body).requests[0].listingPolicies.fulfillmentPolicyId);
+    };
+    assert.deepEqual(await run([leftover, { fulfillmentPolicyId: "33", name: "f" }]), ["33"]);
+    // A policy with no name is still the seller's own.
+    assert.deepEqual(await run([leftover, { fulfillmentPolicyId: "34" }]), ["34"]);
+    // Nothing but leftovers: no offer is made, as with no policy at all.
+    assert.deepEqual(await run([leftover]), []);
   });
 
   it("deletes the offer before the item, and a refused (400) or missing (404) offer delete stores nothing and fails nothing (the item delete removes the offer)", async () => {

@@ -218,6 +218,26 @@ describe("eBay drift: compare", () => {
     assert.deepEqual([...EBAY_ASPECT_READ_PATHS].sort(), [...want].sort());
   });
 
+  it("row 7 #sets compares against the sets category's recording, never the singles one (NEO-1182)", async () => {
+    const SETS = `${ASPECTS} #sets`;
+    const probe = cleanProbe();
+    probe.shapes[SETS] = probeShape(ASPECTS_BODY);
+    probe.statuses[SETS] = 200;
+    const row = (out) => out.endpoints.find((e) => e.endpoint === SETS);
+    // Only 261328 recorded: the sets row is unrecorded, the singles row still compares.
+    const without = compareEbayDrift(probe, recorded).result;
+    assert.equal(row(without).verdict, "unrecorded pinned key");
+    assert.equal(without.endpoints.find((e) => e.endpoint === ASPECTS).verdict, "ok");
+    const names = [{ localizedAspectName: "League", aspectConstraint: { aspectRequired: false, aspectMaxLength: 65 } }];
+    const both = await catalogueWith([...RECORDINGS, rec("ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category", [["category_id", "261330"]], { aspects: names })]);
+    const ok = compareEbayDrift({ ...probe, hashes: { [SETS]: ebayCatalogueHash(["League"]), [ASPECTS]: ebayCatalogueHash(ASPECTS_BODY.aspects.map((a) => a.localizedAspectName)) } }, both).result;
+    assert.equal(row(ok).verdict, "ok");
+    assert.deepEqual(ok.warnings, []);
+    assert.equal(ok.outcome, "ok");
+    // Without the row in the payload (what the probe sends today), a missing 261330 recording changes nothing.
+    assert.equal(compareEbayDrift(cleanProbe(), recorded).result.outcome, "ok");
+  });
+
   it("rows 5 and 7 unrecorded are 'unrecorded pinned key'; a hash with no recording is a warning", async () => {
     const empty = await catalogueWith([]);
     const probe = { ...cleanProbe(), hashes: { [ASPECTS]: "0".repeat(64) } };
