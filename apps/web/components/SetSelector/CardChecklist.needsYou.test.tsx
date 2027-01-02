@@ -15,9 +15,9 @@
  * stubbed so the mocked Convex surface stays small.
  */
 
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import React from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { ParallelBuildRunner } from "./ParallelBuildPanel";
@@ -105,6 +105,8 @@ const state: {
 };
 
 const convexMutation = vi.fn(async (..._args: unknown[]) => undefined);
+// One client for the life of the file, as the real hook returns.
+const convexClient = { query: vi.fn(), action: vi.fn(), mutation: convexMutation };
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => {
@@ -121,7 +123,7 @@ vi.mock("convex/react", () => ({
   },
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
-  useConvex: () => ({ query: vi.fn(), action: vi.fn(), mutation: convexMutation }),
+  useConvex: () => convexClient,
 }));
 
 import CardChecklist, { needsYouLabel } from "./CardChecklist";
@@ -178,9 +180,20 @@ function awaitingLookup(n: number) {
   });
 }
 
+/** The browser's Back button. */
+function BrowserBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Browser back
+    </button>
+  );
+}
+
 function ui(parallelRun?: ParallelBuildRunner) {
   return (
     <MemoryRouter>
+      <BrowserBack />
       <CardChecklist
         variantId={VARIANT_ID}
         sourceChips={{}}
@@ -209,14 +222,19 @@ describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
     state.cards = [teamless(1), teamless(2), overLongTitle(3), unlinkedName(4), settled(5)];
   });
 
-  it("asks the set's build queue to look again, once, when Tidy Up closes (NEO-1122)", () => {
+  it.each([
+    ["its own close", "Close walker"],
+    ["the browser's Back", "Browser back"],
+  ])("asks the set's build queue to look again, once, when Tidy Up closes by %s (NEO-1122)", async (_how, button) => {
     state.chain = [{ _id: "set-1", level: "setName", value: "Chrome" }];
-    render(ui());
+    const view = render(ui());
     fireEvent.click(pill());
+    expect(await screen.findByRole("dialog", { name: "Walker stand-in" })).toBeTruthy();
     expect(convexMutation).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Close walker" }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Walker stand-in" })).toBeNull());
+    view.rerender(ui());
     expect(convexMutation.mock.calls).toEqual([["setUp.kick", { setId: "set-1" }]]);
-    expect(screen.queryByRole("dialog", { name: "Walker stand-in" })).toBeNull();
   });
 
   it("leaves out a card whose cut title the leaf's Drop Team setting releases; a guest still counts (NEO-711)", () => {

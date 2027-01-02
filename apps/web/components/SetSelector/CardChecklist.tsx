@@ -2736,20 +2736,24 @@ export default function CardChecklist({
     openTidyWalk();
   }, [editsHeld, openTidyWalk]);
 
+  const closeTidyWalk = useCallback(() => tidy.close(), [tidy]);
+
   // NEO-1122: what was tidied may free a queued parallel, and no page but Build asks the queue to
-  // look again. `kick` does nothing for a set with no run.
+  // look again. Asked once each time the walk goes from open to closed, however it closed (its own
+  // buttons, Back, leaving the page). `kick` does nothing for a set with no run.
   const tidySetId = ancestorChain?.find((c) => c.level === "setName")?._id;
-  const closeTidyWalk = useCallback(() => {
-    tidy.close();
-    if (!tidySetId) return;
-    void (async () => {
-      try {
-        await convex.mutation(api.setUp.kick, { setId: tidySetId });
-      } catch {
-        // The queue re-checks on its own; a missed ask costs a delay, never a build.
-      }
-    })();
-  }, [tidy, convex, tidySetId]);
+  useEffect(() => {
+    if (!tidyOpen || !tidySetId) return;
+    return () => {
+      void (async () => {
+        try {
+          await convex.mutation(api.setUp.kick, { setId: tidySetId });
+        } catch {
+          // The queue re-checks on its own; a missed ask costs a delay, never a build.
+        }
+      })();
+    };
+  }, [tidyOpen, tidySetId, convex]);
 
   // After a commit lands: open the walk when something needs a person (this
   // is the one self-opening the product wants, and it only follows the
