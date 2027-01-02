@@ -6229,6 +6229,19 @@ describe("NEO-780: setsToBuild is admin-gated", () => {
     expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
   });
 
+  const CALLS: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["setsToBuild.search", (t) => t.query(api.setsToBuild.search, { query: "Topps" })],
+  ];
+
+  test.each(CALLS)("%s rejects an anonymous caller", async (_name, call) => {
+    await expect(call(convexTest(schema, modules))).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(CALLS)("%s rejects a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules).withIdentity(SIGNED_IN);
+    await expect(call(t as never)).rejects.toThrow(/admin access required/i);
+  });
+
   test("setsToBuildDoor gates with requireAdmin ahead of any read", () => {
     const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
     const body = src.slice(src.indexOf("export const setsToBuildDoor = query("));

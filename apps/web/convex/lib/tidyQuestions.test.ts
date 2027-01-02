@@ -9,6 +9,7 @@ import { nameKeyOf } from "./tidyOpenPass";
 import {
   QUESTION_CARDS_MAX,
   answersFor,
+  compareQuestionCards,
   groupQuestions,
   type GroupOptions,
   type WorklistCard,
@@ -27,6 +28,7 @@ function card(extra: Partial<WorklistCard> & { items: TidyAttentionItem[] }): Wo
     cardId: `c${n}`,
     leafId: "leafA",
     cardNumber: String(n),
+    createdAt: n,
     cardName: `Card ${n}`,
     level: extra.items.some((i) => i.level === "fix") ? "fix" : "check",
     playerIds: [],
@@ -342,5 +344,23 @@ describe("answersFor", () => {
         note: "chip is 1 to 4 characters; with neither chip nor name the tag is left out of listings",
       },
     ]);
+  });
+});
+
+describe("compareQuestionCards: cards that share a number", () => {
+  test("come as they were made, whatever their ids say", () => {
+    const older = { cardNumber: "5", createdAt: 1, cardId: "z" };
+    const newer = { cardNumber: "5", createdAt: 2, cardId: "a" };
+    expect([newer, older].sort(compareQuestionCards)).toEqual([older, newer]);
+    // The number still comes first.
+    expect([{ ...older, cardNumber: "6" }, newer].sort(compareQuestionCards)[0]).toBe(newer);
+  });
+
+  test("a grouping keeps the place of the first card that asks, with its creation time", () => {
+    const [q] = groupQuestions(
+      [card({ cardId: "z", createdAt: 7, items: [playerName("Ty Cobb")] })],
+      options,
+    );
+    expect(q.first).toMatchObject({ cardId: "z", createdAt: 7 });
   });
 });

@@ -2,8 +2,9 @@
  * NEO-1122 — a source's last team lookup wakes its held parallels (`setUpWake`), with no page open.
  *
  * Driven through the lane's real completion (`bscTeamPool.onBscTeamCheckComplete`): the item itself
- * writes the card before it completes, so each step here stamps the card and then completes it.
- * Scheduled functions stay pending (fake setTimeout), so a test counts the pumps asked for.
+ * writes the card before it completes, so each step here stamps the card and then completes it, then
+ * runs the wake the completion scheduled. Scheduled functions stay pending (fake setTimeout), so a
+ * test counts the pumps asked for.
  */
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -18,6 +19,19 @@ import { insertTestCard } from "../lib/testing/card-row";
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
+
+/** The pump ask throws while this is on: a wake that fails. */
+const pumpFails = vi.hoisted(() => ({ on: false }));
+vi.mock("./setUp", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./setUp")>();
+  return {
+    ...real,
+    schedulePump: async (...args: Parameters<typeof real.schedulePump>) => {
+      if (pumpFails.on) throw new Error("the pump could not be asked");
+      return real.schedulePump(...args);
+    },
+  };
+});
 
 const NOW = 1_800_000_000_000;
 /** The run last moved long ago: the pump's own 10-second re-checks are over. */
@@ -35,6 +49,7 @@ beforeEach(() => {
   vi.spyOn(bscTeamPool, "enqueueAction").mockResolvedValue("work" as never);
 });
 afterEach(() => {
+  pumpFails.on = false;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -110,12 +125,22 @@ async function seed(t: T, opts: Opts = {}) {
   });
 }
 
-const pumps = (t: T) =>
+const pending = (t: T, name: string) =>
   t.run(async (ctx) =>
     (await ctx.db.system.query("_scheduled_functions").collect()).filter(
-      (f) => f.name === "setUpExecutor:pump" && f.state.kind === "pending",
+      (f) => f.name === name && f.state.kind === "pending",
     ),
   );
+const pumps = (t: T) => pending(t, "setUpExecutor:pump");
+const wakes = (t: T) => pending(t, "setUpWake:afterTeamLookup");
+
+/** Runs each scheduled wake as its own transaction, as the scheduler does, and drops it. */
+const runWakes = async (t: T) => {
+  for (const wake of await wakes(t)) {
+    await t.mutation(internal.setUpWake.afterTeamLookup, wake.args[0] as never);
+    await t.run(async (ctx) => ctx.scheduler.cancel(wake._id));
+  }
+};
 
 const answer = (t: T, card: Card) =>
   t.run(async (ctx) =>
@@ -127,7 +152,7 @@ const answer = (t: T, card: Card) =>
     }),
   );
 
-const complete = (
+const completeOnly = (
   t: T,
   card: Card,
   result: Record<string, unknown> = { kind: "success", returnValue: { outcome: "answered" } },
@@ -138,6 +163,17 @@ const complete = (
     context: { cardChecklistId: card, pass, firstQueuedAt: NOW },
     result,
   } as never);
+
+/** The completion, then the wake it scheduled. */
+const complete = async (
+  t: T,
+  card: Card,
+  result?: Record<string, unknown>,
+  pass?: number,
+) => {
+  await completeOnly(t, card, result, pass);
+  await runWakes(t);
+};
 
 describe("a source's last team lookup wakes the run", () => {
   test("a lane of N cards makes one pump, on the last card, and the held parallel is claimed", async () => {
@@ -169,6 +205,53 @@ describe("a source's last team lookup wakes the run", () => {
     expect(await pumps(t)).toHaveLength(1);
   });
 
+  test("a wake that throws does not undo the give-up", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { cards: 1 });
+    pumpFails.on = true;
+    await completeOnly(t, w.cards[0], { kind: "failed", error: "x" }, BSC_TEAM_CHECK_MAX_PASSES);
+
+    const card = await t.run(async (ctx) => ctx.db.get(w.cards[0]));
+    expect(card!.teamCheckOutcome).toBe("gaveUp");
+    expect(card!.teamCheckDoneAt).toBe(NOW);
+    const [wake] = await wakes(t);
+    await expect(
+      t.mutation(internal.setUpWake.afterTeamLookup, wake.args[0] as never),
+    ).rejects.toThrow("the pump could not be asked");
+  });
+
+  test("the completion only schedules the wake: it asks for no pump itself", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { cards: 1 });
+    await answer(t, w.cards[0]);
+    await completeOnly(t, w.cards[0]);
+    expect(await wakes(t)).toHaveLength(1);
+    expect(await pumps(t)).toHaveLength(0);
+    await runWakes(t);
+    expect(await pumps(t)).toHaveLength(1);
+  });
+
+  test("a card still waiting anywhere in the source holds the wake, whichever card finished", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { cards: 5 });
+    for (const card of w.cards) await answer(t, card);
+    const waiting = (card: Card, on: boolean) =>
+      t.run(async (ctx) =>
+        ctx.db.patch(card, {
+          teamCheckDoneAt: on ? undefined : NOW,
+          teamNoneConfirmedAt: on ? undefined : NOW,
+        }),
+      );
+    for (const other of w.cards) {
+      await waiting(other, true);
+      for (const done of w.cards) await complete(t, done);
+      expect(await pumps(t)).toHaveLength(0);
+      await waiting(other, false);
+    }
+    await complete(t, w.cards[2]);
+    expect(await pumps(t)).toHaveLength(1);
+  });
+
   test("a card pushed back, retried or cancelled wakes nothing", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { cards: 1 });
@@ -179,6 +262,7 @@ describe("a source's last team lookup wakes the run", () => {
       returnValue: { outcome: "deferred", until: NOW + 1_000 },
     });
     await complete(t, w.cards[0], { kind: "canceled" });
+    expect(await wakes(t)).toHaveLength(0);
     expect(await pumps(t)).toHaveLength(0);
   });
 });
@@ -227,5 +311,32 @@ describe("the added reads", () => {
     const w = await seed(t, { cards: 20 });
     await answer(t, w.cards[0]);
     expect(await documentsRead(t, w.cards[0])).toBe(5);
+  });
+
+  test("mid-lane with settled cards after the ones waiting: still one card", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { cards: 20 });
+    for (const n of [0, 1, 2]) await answer(t, w.cards[n]);
+    for (let n = 5; n < 20; n += 1) await answer(t, w.cards[n]);
+    expect(await documentsRead(t, w.cards[2])).toBe(5);
+  });
+
+  test("one old card waiting behind newer settled ones: two cards, not all of them", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { cards: 20 });
+    for (const card of w.cards.slice(1)) await answer(t, card);
+    // The card after the finished one (settled), then the source's first (waiting).
+    expect(await documentsRead(t, w.cards[5])).toBe(6);
+  });
+
+  test("none waiting: every other card is read once, and one pump is asked for", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { cards: 20 });
+    for (const card of w.cards) await answer(t, card);
+    const reads = await documentsRead(t, w.cards[7]);
+    // The card, two jobs, the run, the 19 others, and the pump ask's own read of the run.
+    expect(reads).toBeGreaterThanOrEqual(23);
+    expect(reads).toBeLessThanOrEqual(26);
+    expect(await pumps(t)).toHaveLength(1);
   });
 });

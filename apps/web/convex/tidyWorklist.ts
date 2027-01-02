@@ -24,10 +24,11 @@
  *    `namesAwaitingLookup`, NEO-1147), not asked. `includeWaiting` lists those
  *    name questions, marked `awaiting`;
  *  - a call is one page (NEO-1086). It takes leaves until a time budget,
- *    `WORKLIST_PAGE_CARDS_MAX` cards or the question cap is spent, and lists
- *    questions up to `questionsMax` and about `WORKLIST_PAGE_BYTES_MAX` bytes,
- *    then hands back `continueCursor`. Every page takes a leaf or lists a
- *    question. Questions are grouped across the leaves of ONE page, so a name
+ *    `WORKLIST_PAGE_CARDS_MAX` cards or `WORKLIST_QUESTIONS_MAX` questions are
+ *    spent, and lists questions up to `questionsMax` and about
+ *    `WORKLIST_PAGE_BYTES_MAX` bytes, then hands back `continueCursor`.
+ *    `questionsMax` and the byte bound cut the listing only, never which leaves
+ *    are read and counted. Every page takes a leaf or lists a question. Questions are grouped across the leaves of ONE page, so a name
  *    printed in leaves of two pages arrives as two questions with the same
  *    `key`: callers merge by `key`;
  *  - every count is of the leaves this page covers (`leaves`,
@@ -129,6 +130,7 @@ const levelValidator = v.union(v.literal("fix"), v.literal("check"));
 const flaggedCardValidator = v.object({
   cardId: v.id("cardChecklist"),
   cardNumber: v.string(),
+  createdAt: v.number(),
   cardName: v.string(),
   level: levelValidator,
   items: v.array(v.any()),
@@ -149,6 +151,7 @@ const flaggedCardValidator = v.object({
 type FlaggedCard = {
   cardId: Id<"cardChecklist">;
   cardNumber: string;
+  createdAt: number;
   cardName: string;
   level: "fix" | "check";
   items: TidyAttentionItem[];
@@ -218,6 +221,7 @@ function flaggedOf(
   return {
     cardId: card._id,
     cardNumber: card.cardNumber,
+    createdAt: card._creationTime,
     cardName: card.cardName,
     level: attention.level as "fix" | "check",
     items: attention.items,
@@ -917,6 +921,7 @@ function questionsOf(
         cardId: card.cardId,
         leafId: scan.leafId,
         cardNumber: card.cardNumber,
+        createdAt: card.createdAt,
         cardName: card.cardName,
         level: card.level,
         items: card.items,
@@ -1154,15 +1159,17 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
   const todo = wanted.slice(after + 1);
 
   // 2. Scan the leaves until the budget, the card bound or the question cap. A page that
-  // carries on inside its leaves takes the same number again, whatever they weigh now.
+  // carries on inside its leaves takes the same number again. The cursor is the caller's to
+  // write, so that number is no licence: it stops at twice the card bound, or at the budget.
   const span = resume?.span;
+  const cardsCeiling = span === undefined ? cardsMax : cardsMax * 2;
   const covered = new Map<string, boolean>();
   const accepted: LeafScan[] = [];
   let upper = 0;
   let cards = 0;
   let full = false;
   while (!full && accepted.length < Math.min(todo.length, span ?? todo.length)) {
-    if (span === undefined && accepted.length > 0 && Date.now() - started >= budget) break;
+    if (accepted.length > 0 && Date.now() - started >= budget) break;
     const room = Math.min(WORKLIST_LEAF_CONCURRENCY, (span ?? todo.length) - accepted.length);
     const next = todo.slice(accepted.length, accepted.length + room);
     // As many at once as their stored counts fit in what is left of the page.
@@ -1171,7 +1178,7 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
     let planned = cards;
     for (const count of counts) {
       planned += count ?? CARD_LOAD_PAGE;
-      const over = planned > cardsMax && span === undefined;
+      const over = planned > cardsCeiling;
       if (over && (size > 0 || (count !== null && accepted.length > 0))) break;
       size += 1;
     }
@@ -1181,21 +1188,22 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
     await Promise.all(scans.map((scan) => readFacts(ctx, scan)));
     for (const scan of scans) {
       const bound = questionBound(scan, includeWaiting);
-      if (span === undefined && accepted.length > 0) {
-        if (cards + scan.total > cardsMax) {
+      if (accepted.length > 0) {
+        if (cards + scan.total > cardsCeiling) {
           full = true;
           break;
         }
-        // (Leaves that ask nothing never fill a page: `upper` is 0.)
-        if (!countsOnly && upper > 0 && upper + bound > questionsMax) {
-          // The bound is an upper bound; the grouped count decides.
-          const trial = questionsOf([...accepted, scan], noNames, new Set(), "", includeWaiting).filter(
-            (q) => !args.mustFix || q.level === "fix",
-          ).length;
-          if (trial > questionsMax) {
-            full = true;
-            break;
-          }
+      }
+      // (Leaves that ask nothing never fill a page: `upper` is 0.) The bound is the fixed one:
+      // `questionsMax` cuts the listing below, never which leaves are read and counted.
+      if (span === undefined && upper > 0 && upper + bound > WORKLIST_QUESTIONS_MAX) {
+        // The bound is an upper bound; the grouped count decides.
+        const trial = questionsOf([...accepted, scan], noNames, new Set(), "", includeWaiting).filter(
+          (q) => !args.mustFix || q.level === "fix",
+        ).length;
+        if (trial > WORKLIST_QUESTIONS_MAX) {
+          full = true;
+          break;
         }
       }
       accepted.push(scan);
@@ -1204,6 +1212,9 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
     }
   }
   const remaining = todo.length - accepted.length;
+  // A resumed page that stopped short of its leaves drops its place: it lists those it did take
+  // from the start, so a question may come twice but none is missed, and the next span is smaller.
+  const position = resume && accepted.length >= Math.min(todo.length, resume.span) ? resume : null;
 
   // 3. Labels, the build, and the names the cards print.
   const withLeaves = args.withLeaves !== false;
@@ -1297,11 +1308,11 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
   );
   const leafIndex = new Map(accepted.map((s, i) => [s.leafId as string, i] as const));
   const indexOfLeaf = (leafId: string) => leafIndex.get(leafId) ?? 0;
-  const pending = resume ? questionsAfter(grouped, resume.after, indexOfLeaf) : grouped;
+  const pending = position ? questionsAfter(grouped, position.after, indexOfLeaf) : grouped;
   const room = bytesMax - new TextEncoder().encode(JSON.stringify(leaves)).length;
   // Cut by the cards' weight before the evidence is read, then again with it.
   const cut = (list: Question[], wanted: number) =>
-    list.slice(0, pageLength(list, wanted, indexOfLeaf, resume?.after));
+    list.slice(0, pageLength(list, wanted, indexOfLeaf, position?.after));
   const capped = countsOnly ? [] : cut(pending, questionsMax);
   const asked = cut(capped, fitting(capped, room));
 
@@ -1392,7 +1403,7 @@ export async function setWorklistPass(ctx: ActionCtx, args: WorklistArgs): Promi
       ? encodeQuestionCursor({
           from,
           span: accepted.length,
-          after: positionAfter(asked.slice(0, questions.length), indexOfLeaf, resume?.after),
+          after: positionAfter(asked.slice(0, questions.length), indexOfLeaf, position?.after),
         })
       : (accepted[accepted.length - 1]?.leafId ?? args.cursor ?? null);
   return {

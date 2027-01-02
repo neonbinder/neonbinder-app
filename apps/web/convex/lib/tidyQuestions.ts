@@ -91,20 +91,23 @@ export type QuestionPosition = {
   fix: boolean;
   leaf: number;
   cardNumber: string;
+  createdAt: number;
   cardId: string;
   listed: string;
 };
 
-/** The order two cards are handed to the grouping in, inside one leaf. */
+/** The order two cards are handed to the grouping in, inside one leaf: by number, then as made. */
 export function compareQuestionCards(
-  a: { cardNumber: string; cardId: string },
-  b: { cardNumber: string; cardId: string },
+  a: { cardNumber: string; createdAt: number; cardId: string },
+  b: { cardNumber: string; createdAt: number; cardId: string },
 ): number {
   return (
     compareCardNumbers(
       a.cardNumber.slice(0, POSITION_NUMBER_MAX),
       b.cardNumber.slice(0, POSITION_NUMBER_MAX),
-    ) || (a.cardId < b.cardId ? -1 : a.cardId > b.cardId ? 1 : 0)
+    ) ||
+    a.createdAt - b.createdAt ||
+    (a.cardId < b.cardId ? -1 : a.cardId > b.cardId ? 1 : 0)
   );
 }
 
@@ -116,6 +119,7 @@ function placeOf(question: Question, leafIndex: (leafId: string) => number): Pla
     fix: question.level === "fix",
     leaf: leafIndex(question.first.leafId),
     cardNumber: question.first.cardNumber.slice(0, POSITION_NUMBER_MAX),
+    createdAt: question.first.createdAt,
     cardId: question.first.cardId,
   };
 }
@@ -200,6 +204,7 @@ export function encodeQuestionCursor({ from, span, after }: QuestionCursor): str
     after.fix ? 1 : 0,
     after.leaf,
     after.listed,
+    after.createdAt,
     after.cardId,
   ];
   // The card number last: it may hold the separator.
@@ -210,8 +215,8 @@ export function encodeQuestionCursor({ from, span, after }: QuestionCursor): str
 export function decodeQuestionCursor(cursor: string): QuestionCursor | null {
   if (!cursor.startsWith(CURSOR_PREFIX)) return null;
   const parts = cursor.slice(CURSOR_PREFIX.length).split("~");
-  if (parts.length < 8) return null;
-  const [from, span, holds, fix, leaf, listed, cardId, ...number] = parts;
+  if (parts.length < 9) return null;
+  const [from, span, holds, fix, leaf, listed, createdAt, cardId, ...number] = parts;
   const counts = [Number(span), Number(leaf)];
   if (counts.some((n) => !Number.isInteger(n) || n < 0) || counts[0] < 1) return null;
   return {
@@ -222,6 +227,7 @@ export function decodeQuestionCursor(cursor: string): QuestionCursor | null {
       fix: fix === "1",
       leaf: counts[1],
       listed,
+      createdAt: Number(createdAt),
       cardId,
       cardNumber: number.join("~"),
     },
@@ -252,6 +258,8 @@ export type WorklistCard = {
   /** The leaf the card was printed in (a guest counts in its home leaf). */
   leafId: string;
   cardNumber: string;
+  /** The card row's creation time: the order of cards that share a number. */
+  createdAt: number;
   cardName: string;
   level: "fix" | "check";
   items: readonly TidyAttentionItem[];
@@ -314,7 +322,7 @@ export type Question = {
   /** NEO-1147: every card on it is still waiting on the team lookup (`includeWaiting` only). */
   awaiting?: true;
   /** The first card that asks it: where it stands in the order. The worklist does not return it. */
-  first: { leafId: string; cardNumber: string; cardId: string };
+  first: { leafId: string; cardNumber: string; createdAt: number; cardId: string };
 };
 
 export type GroupOptions = {
@@ -367,7 +375,12 @@ export function groupQuestions(cards: readonly WorklistCard[], options: GroupOpt
     [...new Set(card.teamIds)].map((teamId) => ({ teamId, name: options.teamLabel(teamId) }));
   const add = (draft: Draft, card: WorklistCard, detail?: Record<string, unknown>) => {
     if (card.holdsParallels) draft.question.holdsParallels = true;
-    draft.first ??= { leafId: card.leafId, cardNumber: card.cardNumber, cardId: card.cardId };
+    draft.first ??= {
+      leafId: card.leafId,
+      cardNumber: card.cardNumber,
+      createdAt: card.createdAt,
+      cardId: card.cardId,
+    };
     if (draft.cards.has(card.cardId)) return;
     draft.cards.set(card.cardId, {
       cardId: card.cardId,

@@ -101,3 +101,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Once-mock passes by accident after a retry](feedback_once_mock_passes_by_accident_after_retry.md) — reject every attempt and assert mock.calls
 - [Read mocks must return fresh objects](reference_action_mock_must_return_a_fresh_object_per_read.md) — the same fixture object for two reads hides identity-keyed state
 - [vi.fn marks a rejected promise handled](reference_vi_fn_marks_a_rejected_promise_handled.md) — swallowed-rejection test: return a bare Promise.reject from a plain function, not the spy
+- [convex-test ids sort as creation order](reference_convex_test_ids_sort_as_creation_order.md) — an `_id` tie-break looks right in tests; pin creation-time order with a pure test

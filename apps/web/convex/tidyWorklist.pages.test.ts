@@ -260,3 +260,143 @@ describe("question keys (NEO-1094)", () => {
     expect(answered.results[0]).toMatchObject({ key: question.key, cards: { applied: 1, refused: [] } });
   });
 });
+
+/**
+ * 50 rows of 5 pink names and 1 blue card each (300 questions). The last row but one is an insert
+ * whose parallel is queued, so its pink questions hold that parallel and come first.
+ */
+async function fiftyRows(t: T) {
+  return t.run(async (ctx) => {
+    const w = await seedTidyWorld(ctx);
+    await ctx.db.patch(w.set, { children: [w.base, w.insert, w.parallel] });
+    const row = (level: "insert" | "parallel", value: string, parentId: Sel) =>
+      ctx.db.insert("selectorOptions", { level, value, parentId, platformData: {}, children: [], lastUpdated: 1 });
+    const inserts: Sel[] = [];
+    for (let i = 0; i < 46; i += 1) inserts.push(await row("insert", `Wave ${word(i)}`, w.insert));
+    await ctx.db.patch(w.insert, { children: inserts });
+    const source = inserts[inserts.length - 1];
+    const held = await row("parallel", "Gold", source);
+    await ctx.db.patch(source, { children: [held] });
+    const runId = await ctx.db.insert("setUpRuns", {
+      setId: w.set,
+      startedByUserId: ADMIN.subject,
+      startedAt: 1,
+      lastActivityAt: 1,
+    });
+    await ctx.db.insert("setUpJobs", {
+      runId,
+      setId: w.set,
+      leafId: held,
+      kind: "parallel",
+      status: "queued",
+      attempts: 0,
+      updatedAt: 1,
+    });
+    const team = { teamOnCardIds: [w.padres] };
+    let n = 0;
+    for (const leaf of [w.base, w.insert, w.parallel, ...inserts, held]) {
+      for (let i = 0; i < 5; i += 1, n += 1) {
+        await printCard(ctx, w, { leaf, number: String(i + 1), pendingPlayerNames: [`Solo ${word(n)}`], extra: team });
+      }
+      await printCard(ctx, w, {
+        leaf,
+        number: "99",
+        extra: { ...team, cardName: "Checklist", cardVariation: "v".repeat(200) },
+      });
+    }
+    return { ...w, source };
+  });
+}
+
+describe("setWorklist: the asked limit cuts the listing only (NEO-1086)", () => {
+  const ROWS = { leaves: 50, leavesTotal: 50, cards: 300, fix: 250, check: 50 };
+
+  test("a first call at the agent's limit counts and orders all 50 rows, as one with no limit does", async () => {
+    const t = newT();
+    const w = await fiftyRows(t);
+    // No limit: every question of every row, the call main made.
+    const whole = await page(t, w.set);
+    expect(whole.counts).toMatchObject({ ...ROWS, questions: 300, questionsMore: 0 });
+    expect(whole.complete).toBe(true);
+
+    const first = await page(t, w.set, { questionsMax: 100 });
+    expect(first.counts).toEqual({ ...whole.counts, questions: 100, questionsMore: 200 });
+    expect(first.leaves).toEqual(whole.leaves);
+    expect(first.questions.map((q) => q.key)).toEqual(whole.questions.slice(0, 100).map((q) => q.key));
+
+    // Main's order across all 50 rows: parallel holders first (from a late row), then every
+    // row's pink, then every row's blue; inside each, row order and then card number.
+    expect(first.questions.slice(0, 5).map((q) => [q.holdsParallels, q.cards[0].leafId])).toEqual(
+      Array.from({ length: 5 }, () => [true, w.source]),
+    );
+    const rowAt = new Map(whole.leaves.map((l, i) => [l.leafId as string, i]));
+    const place = (q: Page["questions"][number]) =>
+      [q.holdsParallels ? 0 : 1, q.level === "fix" ? 0 : 1, rowAt.get(q.cards[0].leafId)!, Number(q.cards[0].cardNumber)];
+    const places = whole.questions.map(place);
+    expect(places).toEqual(
+      [...places].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]),
+    );
+    expect([places.filter((p) => p[0] === 0).length, places.filter((p) => p[1] === 0).length]).toEqual([5, 250]);
+
+    const pages = await walk(t, w, { questionsMax: 100 });
+    expect(pages.flatMap((p) => p.questions.map((q) => q.key))).toEqual(whole.questions.map((q) => q.key));
+  });
+});
+
+describe("setWorklist: a cursor is not a licence (NEO-1086)", () => {
+  /** The set's start, carrying on after a blue card, over far more rows than there are. */
+  const OVERSIZED = "q~~99999~0~0~0~~0~x~1";
+
+  test("an oversized span stops at twice the card bound and lists from the start", async () => {
+    const t = newT();
+    const w = await world(t);
+    const fresh = await page(t, w.set, { pageCardsMax: 5 });
+    const out = await page(t, w.set, { pageCardsMax: 5, cursor: OVERSIZED });
+    expect(out.counts).toMatchObject({ leaves: 1, leavesTotal: 3, cards: 11 });
+    expect(out.questions.map((q) => q.key)).toEqual(fresh.questions.map((q) => q.key));
+    expect(out.continueCursor).toBe(w.base);
+  });
+
+  test("an oversized span stops at the time budget too", async () => {
+    const t = newT();
+    const w = await fiftyRows(t);
+    const out = await page(t, w.set, { cursor: OVERSIZED, budgetMs: 0 });
+    expect(out.counts).toMatchObject({ leaves: 8, leavesTotal: 50 });
+    expect(out.complete).toBe(false);
+  });
+
+  test("a resumed page that hits the ceiling drops its place, misses nothing and ends", async () => {
+    const t = newT();
+    const w = await world(t);
+    const bounds = { pageCardsMax: 18, questionsMax: 3 };
+    const first = await page(t, w.set, bounds);
+    expect(first.counts).toMatchObject({ leaves: 3, cards: 18 });
+    // The Insert grows past twice the bound between the two pages.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 30; i += 1) {
+        await printCard(ctx, w, {
+          leaf: w.insert,
+          number: String(100 + i),
+          pendingPlayerNames: [`Late ${word(i)}`],
+          extra: { teamOnCardIds: [w.padres] },
+        });
+      }
+    });
+
+    const second = await page(t, w.set, { ...bounds, cursor: first.continueCursor! });
+    expect(second.counts).toMatchObject({ leaves: 1, cards: 11 });
+    expect(second.questions.map((q) => q.key)).toEqual(first.questions.map((q) => q.key));
+
+    const rest = await walk(t, w, { ...bounds });
+    const resumed: Page[] = [first, second];
+    let cursor = second.continueCursor;
+    while (cursor) {
+      const out = await page(t, w.set, { ...bounds, cursor });
+      resumed.push(out);
+      cursor = out.continueCursor;
+      expect(resumed.length).toBeLessThan(80);
+    }
+    const seen = new Set(pairs(resumed));
+    expect(pairs(rest).filter((pair) => !seen.has(pair))).toEqual([]);
+  });
+});
