@@ -423,7 +423,13 @@ const cardEditOutput = {
   dryRun: z.boolean(),
   complete: z.boolean(),
   continueCursor: z.string().nullable(),
-  counts: z.object({ applied: z.number(), alreadySo: z.number(), refused: z.number(), typedTitleKept: z.number() }),
+  counts: z.object({
+    applied: z.number(),
+    alreadySo: z.number(),
+    refused: z.number(),
+    typedTitleKept: z.number(),
+    otherSport: z.number().optional(),
+  }),
   cards: z.array(z.looseObject({ cardId: z.string(), status: z.string() })),
   cardsMore: z.number(),
   notCarried: z.array(z.looseObject({ rowId: z.string(), rowName: z.string() })),
@@ -1192,7 +1198,7 @@ const cardEditPreview = defineTool({
   name: "card_edit_preview",
   title: "Preview corrections to built cards",
   description:
-    "Say what card_edit would do with the same input, writing nothing: each card that would change with its fields, title and caption before and after, every refusal, the typed titles it would keep and the parallels a carry found no single match in. Send exactly one of `edits` (named cards) or `swap` (one team or player for another). `otherSport` on a card's `players` or `teams` change means one it puts on the card is of another sport than the set: allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error. Preview before any swap, carry, or more than 10 cards. A call stops after about 20 seconds: when `complete` is false, call again with `continueCursor` and the same input until it is true, and read every page. At most 100 changed cards are listed a call; the rest are counted in `cardsMore`. The preview's cursor is its own: card_edit starts with none.",
+    "Say what card_edit would do with the same input, writing nothing: each card that would change with its fields, title and caption before and after, every refusal, the typed titles it would keep and the parallels a carry found no single match in. Send exactly one of `edits` (named cards) or `swap` (one team or player for another). `otherSport` on a card's `players` or `teams` change means one it puts on the card is of another sport than the set: allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error. Preview before any swap, carry, or more than 10 cards. A call stops after about 20 seconds: when `complete` is false, call again with `continueCursor` and the same input until it is true, and read every page. `counts.otherSport` is how many of this call's changed cards carry that mark (absent: none); they are listed first. A call lists at most 100 of them and 100 other changed cards; the rest are counted in `cardsMore`. The preview's cursor is its own: card_edit starts with none.",
   role: "admin",
   scope: "sets:read",
   writes: false,
@@ -1210,7 +1216,7 @@ const cardEditApply = defineTool({
   name: "card_edit",
   title: "Correct built cards",
   description:
-    "Correct the data on built cards from a source: number, teams, a player, print run, RC, relic, case hit, SP, SSP and autograph. It rebuilds titles and captions from the new data and keeps a title or description somebody typed; it never sets a title, so don't use it to reword one. A field that already holds a different value is refused unless that edit says `overwrite`. Sources that disagree don't make the stored value wrong: follow 'When sources disagree'. Never replace a lettered number with digits or NNO because another list numbers it that way. A player swap keeps the card's teams, RC and printed name. Check them for the new player. Send exactly one of `edits` or `swap`, and preview any swap, carry, or more than 10 cards with card_edit_preview first. With enough evidence, correct one card or a whole set without asking; ask the admin only when the evidence isn't enough. Put every correction in your report. `otherSport` on a card's `players` or `teams` change means one it puts on the card is of another sport than the set: allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error. Start with no cursor (never a preview's). When `complete` is false, call again with this tool's `continueCursor` and the same input until it is true; each card is applied or refused on its own.",
+    "Correct the data on built cards from a source: number, teams, a player, print run, RC, relic, case hit, SP, SSP and autograph. It rebuilds titles and captions from the new data and keeps a title or description somebody typed; it never sets a title, so don't use it to reword one. A field that already holds a different value is refused unless that edit says `overwrite`. Sources that disagree don't make the stored value wrong: follow 'When sources disagree'. Never replace a lettered number with digits or NNO because another list numbers it that way. A player swap keeps the card's teams, RC and printed name. Check them for the new player. Send exactly one of `edits` or `swap`, and preview any swap, carry, or more than 10 cards with card_edit_preview first. With enough evidence, correct one card or a whole set without asking; ask the admin only when the evidence isn't enough. Put every correction in your report. `otherSport` on a card's `players` or `teams` change means one it puts on the card is of another sport than the set: allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error. `counts.otherSport` is how many of this call's cards carry it; at most 100 of those are listed. Start with no cursor (never a preview's). When `complete` is false, call again with this tool's `continueCursor` and the same input until it is true; each card is applied or refused on its own.",
   role: "admin",
   scope: "sets:build",
   writes: true,

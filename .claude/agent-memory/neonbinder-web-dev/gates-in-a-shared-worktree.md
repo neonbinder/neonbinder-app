@@ -187,3 +187,7 @@ NEO-281, before the gates went green; none is a bug in the change.
 **How to apply:** when a gate errors before it runs any tests, check for a
 concurrent install first; when eslint warns "ignored" on a lib `.ts`, run the
 whole `npm run lint` instead of per-file for the real verdict.
+
+The session scratchpad is shared with sibling agents too. A generic script name
+(`tests.py`, `edit.py`) may already be theirs: `cat >>` runs their edits first
+and `cat >` destroys them. Name scratch files after your task.

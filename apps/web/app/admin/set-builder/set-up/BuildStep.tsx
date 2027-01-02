@@ -534,20 +534,17 @@ export default function BuildStep({
             ariaLabel: RETRY_ALL_LABEL,
             onPress: () => void retryAll(),
             busy: retryingAll,
-            ...(pickOwed ? { disabledReason: PICK_PARALLEL_FIRST_TEXT } : {}),
+
+            ...(retryAllFailed ? { failedText: RETRY_ALL_FAILED_TEXT } : {}),
           }}
         />
       )}
 
-      {/* NEO-1115: mounted while Retry all is offered, so its words are announced when they arrive. */}
-      {(failedCount >= 2 || retryAllSaid !== "") && (
+      {/* NEO-1115: mounted while Retry all is offered or running (the rows can read Waiting before
+          its answer), so its words are announced when they arrive. */}
+      {(failedCount >= 2 || retryingAll || retryAllSaid !== "") && (
         <p role="status" className="sr-only">
           {retryAllSaid}
-        </p>
-      )}
-      {retryAllFailed && failedCount >= 2 && (
-        <p role="alert" className="text-sm text-neon-pink-text">
-          {RETRY_ALL_FAILED_TEXT}
         </p>
       )}
 

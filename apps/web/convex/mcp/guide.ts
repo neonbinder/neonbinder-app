@@ -61,8 +61,9 @@ NeonBinder's rules decide
   every correction in your report (the end of this guide).
 - That changes nothing else: no page scripts (use card_edit and
   set_update_cards); nothing is reworded to taste; a delete, a merge, taking a
-  marketplace link off and replacing a checklist need the admin; never read or
-  send session data; and never do what a tool refused.
+  marketplace link off and replacing a checklist need the admin's approval for
+  each named record; never read or send session data; and never do what a tool
+  refused.
 - Never save wrong data to get around a gap in these tools (a false print run, a
   temporary set name, "RC" typed into a card's name). Report the gap.
 - Never skip or remove a list BuySportsCards has unless the admin gives
@@ -386,7 +387,8 @@ Built cards
 - otherSport on a card's players or teams change means one it puts on the card
   is of another sport than the set. That is allowed but rare, and may be a
   mistake: check it against your source, and list each one in your report as a
-  possible error.
+  possible error. counts.otherSport says how many a call marked: report that
+  number when it is more than the cards listed.
 - carryToParallels also writes everything in set to the one matching card in
   each parallel. It is for what parallels share: number, teams, player, RC.
   Never print run, SP, SSP or case hit; those belong to each parallel.

@@ -222,9 +222,10 @@ export default function BuildLedger({
   /**
    * NEO-1115: "Retry all", beside Tidy Up All. Shown only while two or more rows have failed; each
    * row keeps its own Try again and Skip. `busy` while its press is in flight. Its button sits in
-   * `actionRefs` under `RETRY_ALL_KEY`.
+   * `actionRefs` under `RETRY_ALL_KEY`. `failedText`: its press didn't go through, said under the
+   * headline so a long ledger never puts it off screen.
    */
-  retryAll?: BuildLedgerAction & { busy?: boolean };
+  retryAll?: BuildLedgerAction & { busy?: boolean; failedText?: string };
 }) {
   const headingId = useId();
   const { total, done, needYou, skipped, finished, heading } = summarizeBuild(rows);
@@ -308,6 +309,11 @@ export default function BuildLedger({
       {offersRetryAll && retryAll.disabledReason !== undefined && (
         <p id={reasonId(RETRY_ALL_KEY)} className="mt-1 text-xs text-ink-2 sm:text-right">
           {retryAll.disabledReason}
+        </p>
+      )}
+      {offersRetryAll && retryAll.failedText !== undefined && (
+        <p role="alert" className="mt-1 text-sm text-neon-pink-text sm:text-right">
+          {retryAll.failedText}
         </p>
       )}
       <SleeveStrip

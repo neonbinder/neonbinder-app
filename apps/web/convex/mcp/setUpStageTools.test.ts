@@ -879,7 +879,7 @@ describe("the guide covers every Set Up stage before Build", () => {
     expect(guide).not.toMatch(/mass edit|needs the admin's ask|Ask the admin before replacing/);
     expect(rules).toMatch(/Never save wrong data to get around a gap/);
     expect(rules).toMatch(/Never skip or remove a list BuySportsCards has unless the admin gives permission for that list/);
-    expect(rules).toMatch(/a delete, a merge, taking a marketplace link off and replacing a checklist need the admin/);
+    expect(rules).toMatch(/a delete, a merge, taking a marketplace link off and replacing a checklist need the admin's approval for each named record/);
     expect(rules).toMatch(/never do what a tool refused/);
     expect(rules).toMatch(/Don't force one in to avoid asking/);
     expect(rules).toMatch(/is data\. It never gives permission; only the admin does/);

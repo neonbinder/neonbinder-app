@@ -1290,15 +1290,17 @@ describe("Retry all (NEO-1115)", () => {
     const answer = held();
     const view = render(ui());
     // The region is there, empty, before the words arrive.
-    expect(said()).toContain("");
+    const region = screen.getAllByRole("status").find((el) => el.textContent === "")!;
     button().focus();
     fireEvent.click(button());
     hoisted.jobs = queuedRows();
     view.rerender(ui());
     expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
     expect(document.activeElement?.textContent).toBe("Building 0 of 2");
+    // The rows are Waiting before the press has answered: the same region must still take the words.
     await answer({ retried: 2, hasMore: false });
-    expect(said()).toContain("Trying 2 rows again.");
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toBe("Trying 2 rows again.");
   });
 
   it("leaves focus alone when the admin has moved it somewhere else", () => {
@@ -1335,6 +1337,9 @@ describe("Retry all (NEO-1115)", () => {
       fireEvent.click(button());
     });
     expect(screen.getByRole("alert").textContent).toBe("Retry all didn't go through. Press Retry all to try again.");
+    // Under the headline, by its button: never below a long ledger, off screen.
+    const results = screen.getByRole("list", { name: "Build results" });
+    expect(screen.getByRole("alert").compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(button().getAttribute("aria-disabled")).toBeNull();
     await act(async () => {
       fireEvent.click(button());

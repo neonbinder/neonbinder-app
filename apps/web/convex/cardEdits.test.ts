@@ -1366,6 +1366,50 @@ describe("edit: another sport", () => {
     const out = await one(t, w, a, { teamIds: [w.mets], player: { fromPlayerId: w.rose, toPlayerId: f.elway } }, { overwrite: true });
     expect(out.counts.applied).toBe(1);
     for (const change of out.cards[0].changes) expect(change).not.toHaveProperty("otherSport");
+    // Nothing marked: the counts are the four they always were.
+    expect(out.counts).not.toHaveProperty("otherSport");
+  });
+
+  // NEO-1115: a marked card is a possible error, so the listing's limit never hides it.
+  async function mixed(t: T, plain: number, other: number) {
+    const w = await world(t);
+    const f = await football(t);
+    const ids = async (n: number) => {
+      const out: CardId[] = [];
+      for (let i = 0; i < n; i++) out.push(await card(t, w, { players: [{ id: w.rose }], teams: [w.padres] }));
+      return out;
+    };
+    const unmarked = await ids(plain);
+    const marked = await ids(other);
+    const edits = [
+      { cardIds: unmarked, set: { rookie: true } },
+      { cardIds: marked, set: { teamIds: [f.chargers] }, overwrite: true },
+    ];
+    return { w, edits, unmarked, marked };
+  }
+
+  test("a marked card past the listed ones is counted and listed, ahead of the rest", async () => {
+    CARD_EDIT_LIMITS.writesPerPage = 2;
+    CARD_EDIT_LIMITS.appliedListed = 3;
+    const t = harness();
+    const { w, edits, unmarked, marked } = await mixed(t, 5, 2);
+    const preview = await edit(t, w, { edits }, true);
+    const applied = await edit(t, w, { edits });
+    expect(preview).toEqual({ ...applied, dryRun: true });
+    expect(applied.counts).toMatchObject({ applied: 7, otherSport: 2 });
+    expect(applied.cards.map((c) => c.cardId)).toEqual([...marked, ...unmarked.slice(0, 3)]);
+    expect(applied.cardsMore).toBe(2);
+  });
+
+  test("marked cards are listed up to their own limit, and counted past it", async () => {
+    CARD_EDIT_LIMITS.writesPerPage = 2;
+    CARD_EDIT_LIMITS.otherSportListed = 2;
+    const t = harness();
+    const { w, edits, unmarked, marked } = await mixed(t, 1, 4);
+    const out = await edit(t, w, { edits });
+    expect(out.counts).toMatchObject({ applied: 5, otherSport: 4 });
+    expect(out.cards.map((c) => c.cardId)).toEqual([...marked.slice(0, 2), ...unmarked]);
+    expect(out.cardsMore).toBe(2);
   });
 });
 

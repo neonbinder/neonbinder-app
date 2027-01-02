@@ -110,6 +110,8 @@ export const CARD_EDIT_LIMITS = {
   listMax: 200,
   /** Applied cards a result lists; the rest are counted in `cardsMore`. */
   appliedListed: 100,
+  /** Applied cards marked `otherSport` a result lists, on top of `appliedListed`. */
+  otherSportListed: 100,
 };
 /** Longest `title` or `name` search text. */
 export const SEARCH_TEXT_MAX = 100;
@@ -1048,8 +1050,13 @@ const editResultValidator = v.object({
     alreadySo: v.number(),
     refused: v.number(),
     typedTitleKept: v.number(),
+    /** Applied cards with a change marked `otherSport`, listed or not. Absent: none. */
+    otherSport: v.optional(v.number()),
   }),
-  /** Every refused card, and the first `appliedListed` applied ones. */
+  /**
+   * Every refused card, the first `appliedListed` applied ones, and the first
+   * `otherSportListed` applied ones marked `otherSport`. Marked cards come first.
+   */
   cards: v.array(
     v.object({ ...reportedCard, status: v.union(v.literal("applied"), v.literal("refused")) }),
   ),
@@ -1080,6 +1087,8 @@ function gatherer(out: EditResult) {
   const repeats: Array<{ cardId: CardId; holders: CardId[]; rowId: RowId; to: string }> = [];
   const missed = new Map<string, EditResult["notCarried"][number]>();
   let appliedListed = 0;
+  let otherSportListed = 0;
+  const marked = (card: { changes: CardChange[] }) => card.changes.some((c) => c.otherSport);
   const add = (outcome: Outcome) => {
     const { renumbered: moved, status, ...card } = outcome;
     if (moved) {
@@ -1094,8 +1103,15 @@ function gatherer(out: EditResult) {
     } else {
       out.counts.applied++;
       if (card.title?.kept) out.counts.typedTitleKept++;
-      if (appliedListed < CARD_EDIT_LIMITS.appliedListed) {
-        appliedListed++;
+      const otherSport = marked(card);
+      if (otherSport) out.counts.otherSport = (out.counts.otherSport ?? 0) + 1;
+      // A card of another sport is to be checked: the others never crowd it out.
+      const room = otherSport
+        ? otherSportListed < CARD_EDIT_LIMITS.otherSportListed
+        : appliedListed < CARD_EDIT_LIMITS.appliedListed;
+      if (room) {
+        if (otherSport) otherSportListed++;
+        else appliedListed++;
         out.cards.push({ ...card, status });
       } else {
         out.cardsMore++;
@@ -1129,6 +1145,7 @@ function gatherer(out: EditResult) {
         listed.sameNumberCards = [...holders].sort().slice(0, SAME_NUMBER_LISTED);
       }
     }
+    out.cards.sort((a, b) => Number(marked(b)) - Number(marked(a)));
   };
   return { add, miss, finish, touchedRows: () => [...new Set(renumbered.map((r) => r.rowId))] };
 }

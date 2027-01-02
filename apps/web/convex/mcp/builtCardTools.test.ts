@@ -281,3 +281,55 @@ describe("the built-card tools", () => {
     expect((await cardsOf(t)).map((c) => c.features?.era)).toEqual(["Modern", "Modern", "Modern"]);
   });
 });
+
+// NEO-1115: what an agent reads at the tool itself, beside the guide and the skill.
+describe("the corrections rule, as each tool and field says it", () => {
+  const described = (name: string) => toolByName(name)!.description;
+  const inputs = (name: string) => z.toJSONSchema(z.object(toolByName(name)!.inputSchema), { io: "input" }) as any;
+  const OWN_CALL =
+    "With enough evidence, correct one card or a whole set without asking; ask the admin only when the evidence isn't enough. Put every correction in your report.";
+  const OTHER_SPORT = "allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error.";
+
+  test("card_edit, its preview and set_update_cards", () => {
+    expect(described("card_edit")).toContain(OWN_CALL);
+    expect(described("card_edit")).toContain(OTHER_SPORT);
+    expect(described("card_edit")).toContain("`counts.otherSport` is how many of this call's cards carry it");
+    expect(described("card_edit_preview")).toContain(OTHER_SPORT);
+    expect(described("card_edit_preview")).toContain("`counts.otherSport` is how many of this call's changed cards carry that mark");
+    expect(described("set_update_cards")).toContain(
+      "Apply without asking when your evidence is enough, and ask the admin, with the counts, when it isn't. Put every correction in your report.",
+    );
+    for (const name of ["card_edit", "card_edit_preview", "set_update_cards"]) {
+      expect(described(name)).not.toMatch(/admin's ask|admin said/);
+    }
+  });
+
+  test("the two typed-title fields, on both card tools", () => {
+    for (const name of ["card_edit", "card_edit_preview"]) {
+      const { properties } = inputs(name);
+      expect(properties.edits.items.properties.replaceTypedTitle.description).toContain(
+        "Without asking only when it repeats the wrong fact you are correcting (put the old title in your report), or when the admin said to.",
+      );
+      expect(properties.replaceTypedTitles.description).toContain(
+        "Without asking only when each repeats the wrong fact you are correcting (put the old titles in your report), or when the admin said to.",
+      );
+    }
+  });
+
+  test("counts.otherSport survives the output schema", () => {
+    const counts = { applied: 1, alreadySo: 0, refused: 0, typedTitleKept: 0, otherSport: 1 };
+    for (const name of ["card_edit", "card_edit_preview"]) {
+      const out = z.object(toolByName(name)!.outputSchema!).parse({
+        ok: true,
+        dryRun: false,
+        complete: true,
+        continueCursor: null,
+        counts,
+        cards: [],
+        cardsMore: 0,
+        notCarried: [],
+      }) as { counts: unknown };
+      expect(out.counts).toEqual(counts);
+    }
+  });
+});
