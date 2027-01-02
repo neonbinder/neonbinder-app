@@ -875,6 +875,7 @@ export default function VariantForm({
                   sections: reconciliationData.checklist.sections,
                   matches: reconciliationData.checklist.matches,
                   rowLinks: reconciliationData.checklist.rowLinks,
+                  tiedSectionKeys: reconciliationData.checklist.tiedSectionKeys,
                   scope: checklistScope,
                 }
               : undefined

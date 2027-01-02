@@ -61,3 +61,22 @@ Types "Inserts" -> Inserts column -> the insert -> `Cards (N)`; two `goBack`s re
 the later "Back to Fetch" history step still works. Plant for the slotless skip: `asked = undecided`
 in `linkableSides`; reds at the post-confirm Done (footer "Link remaining cards"). `plant` on a
 fresh-only spec needs `--fresh` with `--expect` (else no reseed and a precondition red).
+
+**NEO-1108 (Fetch links a hand-made Base):** the wizard's Fetch now runs the Variant Types sync on every
+ask (a first run too), so `bscFake.clear()` right after
+the refused column sync no longer leaves the Base unlinked. Keep the one `answersUnavailable(filters)` rule
+on through the whole first run, `clear()` just before pressing "Link remaining cards". With BSC down the
+Fetch footer is "Retry all" (no Next); the way on is the rail link `Map Base, not done` (on a phone open the
+rail toggle first). Reached by the rail Map Base never auto-saves: press its Next. That Next asks the
+marketplaces again, so clearing the fault any earlier would link the Base.
+
+**NEO-1108, later (every Fetch syncs all variant types):** the sync no longer depends on Inserts or Parallels
+being missing or unlinked. To prove a healthy first Fetch links a hand-made Base and adds a missing type:
+refuse the column sync, add "Base", `bscFake.clear()` BEFORE clicking "Set up this set" (the wizard asks as
+it opens), assert one variant type, then go on. Proof the Base was linked: Set Builder > Base shows one
+"Listable on BuySportsCards" title per card. A Base never reads "BSC source: ..." (its BSC slot is a
+variant type, not a set). Opening a Base with no SportLots set pops "Select Base Set" over the cards: Cancel it.
+Plant: replace the `await syncVariantTypesKeepingNotice(...)` in `fetchOptions` with a clean-answer literal.
+Red at the linking run's Fetch "Next" with the page on "Fetching…" and BSC held 0.0 s (usual: 2.7-3.0 s): grep the
+Convex logs for `"stage":"role_lookup","status":429`. Clerk rate-limited the server fetch driver, which waits out
+its Retry-After (7 s seen) before asking BSC. Not the spec, not BSC.

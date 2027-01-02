@@ -18,9 +18,10 @@
 //      (27 one-cell lines and the title), none for too many columns. Save.
 //   2. Build ONE section, FLAGSHIP REAL ONE AUTOGRAPH CARDS (56 cards): a glued section that also
 //      carries the tag, so one build proves both fixes. The Inserts column's first visit opens
-//      Reconcile Inserts with the checklist's sections, listed alphabetically, not in the file's
-//      order; the section is made its own set (Back and
-//      Forward step through the pick), and its checklist-only fetch saves the 56 cards and opens
+//      Reconcile Inserts with all 98 of the checklist's sections kept (NEO-1108: no marketplace,
+//      so the checklist is the only source). Six are put back in Pending, which lists them
+//      alphabetically, not in the file's order; the other 92 are saved as their own sets and the
+//      section is picked (Back and Forward step through the pick), and its checklist-only fetch saves the 56 cards and opens
 //      the Tidy Up walk (every name new in the attempt's sport). The parse is the subject, not the
 //      names: Save for later closes the walk, writing nothing.
 //   3. The cards, each found in "Search cards" and read in its drawer: #US1 (printed
@@ -38,8 +39,8 @@
 // attributes hold its checklist). No marketplace id anywhere beneath it. A hand-made sport has no
 // Wikidata config, so no name or team makes a lookup, and a per-attempt sport keeps these real
 // players' names from meeting any other spec's rows. Re-runnable without a re-seed. Nothing is
-// deleted (R7): the sport, its set and checklist, the `Insert` › `Flagship Real One Autograph
-// Cards` row and its 56 cards stand, read by no other spec. No player or team is written.
+// deleted (R7): the sport, its set and checklist, its 92 `Insert` rows and the 56 cards of
+// `Flagship Real One Autograph Cards` stand, read by no other spec. No player or team is written.
 //
 // Budgets (R5): every step is the standard 7 s, the 3,729-card checklist save (two whole-section
 // calls) and the 56-card fetch included; the drill helper's own column waits are its own.
@@ -117,11 +118,30 @@ async function closeCardDrawer(page: Page, drawer: Locator): Promise<void> {
   await expect(drawer).toBeHidden();
 }
 
-/** The checklist sections Reconcile Inserts lists as Pending on its first visit. */
-const CHECKLIST_COLUMN_ROWS = 98;
+/** The checklist's sections, every one kept in Ready on Reconcile Inserts' first visit (NEO-1108). */
+const KEPT_LISTS = 98;
 
-/** NEO-734's order: case-insensitive, numbers as numbers ("2 Years" before "10 Years"). */
-const alphabetical = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+/**
+ * Sections taken out of Ready so the Pending column has rows to order, in the FILE's order, which is
+ * also the order they are removed in: [section, the title it is kept under]. Alphabetical is neither
+ * this order nor plain text order ("75" goes before "1991" only when numbers read as numbers).
+ */
+const PUT_BACK = [
+  ["VETERAN I", "Veteran I"],
+  ["STAT STARS", "Stat Stars"],
+  ["ALL ACES", "All Aces"],
+  ["1991 TOPPS BASEBALL", "1991 Topps Baseball"],
+  ["2026 ALL STAR GAME", "2026 All Star Game"],
+  ["75 YEARS OF TOPPS DIE CUT AUTOGRAPHS", "75 Years Of Topps Die Cut Autographs"],
+] as const;
+const PENDING_ORDER = [
+  "75 YEARS OF TOPPS DIE CUT AUTOGRAPHS",
+  "1991 TOPPS BASEBALL",
+  "2026 ALL STAR GAME",
+  "ALL ACES",
+  "STAT STARS",
+  "VETERAN I",
+];
 
 /** The names a column's "Make its own set" buttons carry, top to bottom, read off the ARIA tree. */
 async function pendingSectionNames(dialog: Locator, prefix: string): Promise<string[]> {
@@ -185,21 +205,26 @@ test(
     // ══ 2. BUILD ONE SECTION: glued numbers and the tag column together ══
     await selectOrCreate(page, "Variant Types", "Insert", { via: "list" });
     // A hand-made set with a stored checklist: the Inserts column's first visit offers its sections.
+    // It has no marketplace, so the checklist is the only source and all 98 open kept (NEO-1108).
     const reconcile = page.getByRole("dialog", { name: "Reconcile Inserts" });
     await expect(reconcile).toBeVisible();
     // NEO-734 (Jason, 2026-12-05: "every column should be in alphabetical order in these screens"):
     // the Pending checklist column lists its sections alphabetically (case-insensitive, numbers as
-    // numbers), not in the file's order, before anything is moved out of it. A hand-made set has no
-    // marketplace, so the checklist column is the only one populated here.
+    // numbers), not in the file's order nor the order they were put back in.
     const ownSetPrefix = "Make its own set from checklist section: ";
     const ownSetButtons = reconcile.getByRole("button", { name: new RegExp(`^${ownSetPrefix}`) });
-    await expect(ownSetButtons).toHaveCount(CHECKLIST_COLUMN_ROWS);
-    const listed = await pendingSectionNames(reconcile, ownSetPrefix);
-    expect(listed, "every listed section is read off the tree").toHaveLength(CHECKLIST_COLUMN_ROWS);
-    expect(listed, "the Pending checklist column is alphabetical").toEqual([...listed].sort(alphabetical));
-    await reconcile.getByRole("button", { name: `Make its own set from checklist section: ${SECTION}`, exact: true }).click();
+    await expect(reconcile.getByRole("heading", { name: `Ready (${KEPT_LISTS})`, exact: true, level: 3 })).toBeVisible();
+    await expect(ownSetButtons).toHaveCount(0);
+    for (const [, title] of PUT_BACK) {
+      await reconcile.getByRole("button", { name: `Remove set ${title}`, exact: true }).click();
+    }
+    await expect(ownSetButtons).toHaveCount(PUT_BACK.length);
+    expect(await pendingSectionNames(reconcile, ownSetPrefix), "the Pending checklist column is alphabetical").toEqual(PENDING_ORDER);
+    // The rest stay kept, SECTION among them, and are saved together.
+    const saved = KEPT_LISTS - PUT_BACK.length;
+    await expect(reconcile.getByRole("heading", { name: `Ready (${saved})`, exact: true, level: 3 })).toBeVisible();
     await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${SECTION_TITLE}`, exact: true })).toHaveValue(SECTION_TITLE);
-    await reconcile.getByRole("button", { name: "Save 1 set", exact: true }).click();
+    await reconcile.getByRole("button", { name: `Save ${saved} sets`, exact: true }).click();
     await expect(reconcile).toBeHidden();
     await columnOption(page, "Inserts", SECTION_TITLE).click();
     await expect(columnSelection(page, "Inserts", SECTION_TITLE)).toBeVisible();

@@ -1200,3 +1200,73 @@ describe("ReconciliationModal — the subtitle's pending count jumps to the work
     }
   });
 });
+
+/**
+ * NEO-1108 (a11y) — "Remove set" takes its own button with it. Focus goes to the next set's button,
+ * else the previous one's, else the dialog (so Escape still works), and the removal is spoken.
+ */
+describe("ReconciliationModal — removing a set keeps focus and says so (popup)", () => {
+  const flushFrame = () =>
+    act(async () => {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+  const removeButton = (name: string) => screen.getByRole("button", { name: `Remove set ${name}` });
+  const press = async (name: string) => {
+    const button = removeButton(name);
+    button.focus();
+    fireEvent.click(button);
+    await flushFrame();
+  };
+  const makeAll = () => {
+    for (const item of [BSC_S1, BSC_S2, SL_COMBINED]) {
+      fireEvent.click(screen.getByLabelText(`Make its own set: ${item.value}`));
+    }
+  };
+
+  test("next set's button, then the previous one's, then the dialog, where Escape still closes", async () => {
+    const onClose = vi.fn();
+    render(
+      <ReconciliationModal isOpen onClose={onClose} onConfirm={vi.fn()} level="insert" initialData={allPending()} />,
+    );
+    makeAll();
+
+    await press(BSC_S1.value);
+    expect(document.activeElement).toBe(removeButton(BSC_S2.value));
+    expect(screen.getByText(`Removed ${BSC_S1.value}. It is back in Pending.`)).toBeTruthy();
+
+    await press(SL_COMBINED.value);
+    expect(document.activeElement).toBe(removeButton(BSC_S2.value));
+
+    await press(BSC_S2.value);
+    const active = document.activeElement as HTMLElement;
+    expect(active.getAttribute("tabindex")).toBe("-1");
+    expect(active.contains(screen.getByRole("heading", { name: /^Reconcile/ }))).toBe(true);
+    fireEvent.keyDown(active, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a set with a link on each side says its mappings are back", async () => {
+    renderModal(allPending());
+    fireEvent.click(screen.getByText(BSC_S1.value));
+    fireEvent.click(screen.getByText(SL_COMBINED.value));
+    await press(BSC_S1.value);
+    expect(screen.getByText(`Removed ${BSC_S1.value}. Its mappings are back in Pending.`)).toBeTruthy();
+  });
+
+  test("a saved set with one link says its mapping is back, not that the set is in Pending", async () => {
+    render(
+      <ReconciliationModal
+        isOpen
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        level="insert"
+        existingRows={[
+          { existingId: "row-proofs" as unknown as Id<"selectorOptions">, value: "Proofs", platformData: { bsc: "dcap-series-1" } },
+        ]}
+        initialData={allPending()}
+      />,
+    );
+    await press("Proofs");
+    expect(screen.getByText("Removed Proofs. Its mapping is back in Pending.")).toBeTruthy();
+  });
+});
