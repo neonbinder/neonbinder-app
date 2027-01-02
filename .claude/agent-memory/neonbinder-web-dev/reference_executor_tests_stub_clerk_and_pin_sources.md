@@ -10,3 +10,5 @@ metadata:
 - `t.run` returns `null` for an `undefined` field; compare `x ?? undefined`.
 - Pin "only this function writes X" with a source scan over non-test `convex/**/*.ts` (skip `_generated`, `*.test.ts`): a regex for `actorUserId\s*:\s*undefined` must hit only the one helper file.
 - Scheduled functions stay pending under fake timers; a pump scheduled by `go` hides a later pump's delay, so cancel pending `_scheduled_functions` before measuring.
+- To run `setUpFetchDriver.drive` through the REAL `withActorSession` (so `sessionBegin` touches the run): stub `CLERK_SECRET_KEY` / `CLERK_FRONTEND_API_URL`, answer user, session and token reads in a `fetch` stub, pre-insert the `executorActorSessions` row (the create path needs the limiter component), and mock only `lib/executorClient.makeExecutorClient`.
+- A gate never reads a shared activity timestamp (`lastActivityAt` is touched by any worker that shows up); stamp a dedicated field where the thing it stands for happens.

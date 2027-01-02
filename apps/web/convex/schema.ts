@@ -7784,7 +7784,7 @@ export default defineSchema({
     setId: v.id("selectorOptions"), // one run per set
     startedByUserId: v.string(),
     startedAt: v.number(),
-    lastActivityAt: v.number(), // touched when older than ACTIVITY_TOUCH_MS (1 h), and stamped by every ask of the marketplace lists (NEO-1176: linkRemaining reads it; a fetch that asks for none never moves it on a finished run that can still link)
+    lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
     purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
     linking: v.optional(v.literal(true)), // NEO-779: run links an existing set's NB cards (stamped by ensureRun); absent = build
     // ── NEO-940: the server executor (builds and the fetch run as the admin who started them) ──
@@ -7818,6 +7818,9 @@ export default defineSchema({
     fetchAskAgain: v.optional(v.boolean()),
     // Retry all is under way.
     fetchRetrying: v.optional(v.boolean()),
+    // NEO-1176: when the marketplace lists were last asked for (never stamped by anything else).
+    // `setUp.linkRemaining` on a built run is gated on it; absent = not asked since before the field.
+    fetchAskedAt: v.optional(v.number()),
   }).index("by_set", ["setId"]),
 
   /**

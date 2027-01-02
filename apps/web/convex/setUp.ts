@@ -809,15 +809,10 @@ export async function ensureRunState(
 ): Promise<{ run: Doc<"setUpRuns">; rearm: boolean }> {
   const existing = await runOfSet(ctx, set._id);
   if (existing) {
-    const keep = async () => {
-      await touchRunActivity(ctx, existing, now);
-      return { run: existing, rearm: false };
-    };
-    if (onlyNew || !(await runIsFinished(ctx, existing))) return keep();
+    await touchRunActivity(ctx, existing, now);
+    if (onlyNew || !(await runIsFinished(ctx, existing))) return { run: existing, rearm: false };
     const state = await setUpStateOf(ctx, set);
-    if (!state.linking) return keep();
-    // NEO-1176: on this run (`rearm`) `lastActivityAt` also says when the lists were last asked for
-    // (`fetchSettledSinceBuilt`), so arriving here does not touch it: `go` does, and a lists ask does.
+    if (!state.linking) return { run: existing, rearm: false };
     // This door is also the fetch start's and the driver's: nothing here touches the fetch counters.
     if (existing.linking !== true) await ctx.db.patch(existing._id, { linking: true as const });
     return { run: (await ctx.db.get(existing._id))!, rearm: true };
@@ -944,9 +939,9 @@ async function fetchUnderWay(ctx: QueryCtx, run: Doc<"setUpRuns">, now: number):
 
 /**
  * NEO-1176 — the Build step's `fetchSettled`, read off the run: the latest lists ask answered, and
- * on a built run it was asked after the last job finished (each lists ask stamps `lastActivityAt`,
- * `applyFetchRequest`; the finished run's cache is gone). A run with no job yet has built nothing, so any answered ask
- * counts. A retry or a card line still out is `fetchUnderWay`'s.
+ * on a built run it was asked after the last job finished (`fetchAskedAt`, stamped by each lists ask
+ * and by nothing else; the finished run's cache is gone). A run with no job yet has built nothing, so
+ * any answered ask counts. A retry or a card line still out is `fetchUnderWay`'s.
  */
 async function fetchSettledSinceBuilt(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<boolean> {
   const fetch = fetchDriverStateOf(run);
@@ -959,7 +954,7 @@ async function fetchSettledSinceBuilt(ctx: QueryCtx, run: Doc<"setUpRuns">): Pro
       .take(MAX_JOBS_PER_RUN);
     for (const job of jobs) builtAt = Math.max(builtAt, job.updatedAt);
   }
-  return builtAt === 0 || run.lastActivityAt > builtAt;
+  return builtAt === 0 || (run.fetchAskedAt ?? 0) > builtAt;
 }
 
 /**
@@ -1057,7 +1052,6 @@ export const go = mutation({
     // moved now: a held parallel is re-checked for the next 10 minutes.
     await stampActor(ctx, run, userId);
     await ctx.db.patch(run._id, { lastMovedAt: now });
-    if (rearm) await touchRunActivity(ctx, run, now);
 
     // NEO-791: a set with no Base needs its Parallel type's source picked first
     // (the throw rolls back the run just made).
