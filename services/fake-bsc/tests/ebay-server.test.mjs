@@ -16,6 +16,7 @@ const { FAKE_EBAY_PUBLIC_KEY_ID } = require("../dist/src/ebay/notificationKey.js
 const { EBAY_CAPTURE_ENDPOINTS, EBAY_REQUIRED_CAPTURES } = require("../dist/src/ebay/captures.js");
 const { planMisses } = require("../dist/recorder/record.js");
 const { replayRefusal } = require("../dist/src/replayAllowlist.js");
+const { canonicalRequest } = require("../dist/src/requestKey.js");
 
 const BASIC = `Basic ${Buffer.from(`${FAKE_EBAY_CLIENT_ID}:${FAKE_EBAY_CLIENT_SECRET}`).toString("base64")}`;
 const INV = "/ebay/api/sell/inventory/v1";
@@ -397,6 +398,57 @@ describe("fake eBay: the seller flow NB drives (rows 1-4, 6, 9-12)", () => {
     // Only the probed combination is refused: a flat-rate policy, or a calculated eBay Send one, was not tried.
     assert.equal((await publish("NB2-pkg-flat", "PADDED_BAGS", flatUsps)).status, 200);
     assert.equal((await publish("NB2-pkg-send", "PADDED_BAGS", calcSend)).status, 200);
+
+    // NEO-1182: MAILING_BOX is refused the same way; the same item with no package type at all publishes.
+    const box = await publish("NB2-pkg-box", "MAILING_BOX", calcUsps);
+    assert.equal(box.status, 400);
+    assert.deepEqual(box.body.errors.map((e) => [e.errorId, e.message]), [[25101, "Invalid <ShippingPackage>."]]);
+    assert.equal((await publish("NB2-pkg-box-flat", "MAILING_BOX", flatUsps)).status, 200);
+    assert.equal((await publish("NB2-pkg-none", undefined, calcUsps)).status, 200);
+    const stored = await ebay(fake, "GET", `${INV}/inventory_item/NB2-pkg-none`, { token: own });
+    assert.ok(!("packageType" in stored.body.packageWeightAndSize));
+  });
+
+  it("a set listing (261330): NEW and USED_EXCELLENT with no descriptors, 24 pictures kept, quantity 0 and back up (NEO-1182)", async () => {
+    const ns = "flow-sets";
+    const own = (await connect(fake, ns)).access;
+    const pictures = Array.from({ length: 24 }, (_, i) => `https://www.neonbinder.io/set-${i}.jpg`);
+    // A calculated USPS policy, the kind a set ships on, and no package type.
+    const base = await setUpSeller(fake, ns, own);
+    const seeded = await fake.call("POST", "/__fake/ebay/seller", { body: { ns, fulfillmentPolicies: [{ name: "Sets", costType: "CALCULATED", services: [{ code: "USPSParcel", carrier: "USPS" }] }] } });
+    assert.equal(seeded.status, 200);
+    const policies = { ...base, fulfillmentPolicyId: seeded.body.fulfillmentPolicyIds[0] };
+    for (const [sku, condition] of [["NB5-new", "NEW"], ["NB5-used", "USED_EXCELLENT"]]) {
+      const set = item(sku, {
+        condition,
+        conditionDescriptors: undefined,
+        packageWeightAndSize: { weight: { value: 64, unit: "OUNCE" }, dimensions: { length: 12, width: 6, height: 5, unit: "INCH" } },
+        product: { title: "2024 Sample Complete Set (200 Cards)", description: "d", aspects: { Sport: ["Baseball"], "Number of Cards": ["200"] }, imageUrls: pictures },
+      });
+      const made = await ebay(fake, "POST", `${INV}/bulk_create_or_replace_inventory_item`, { token: own, body: { requests: [set] } });
+      assert.equal(made.status, 200, JSON.stringify(made.body));
+      const o = await ebay(fake, "POST", `${INV}/bulk_create_offer`, { token: own, body: { requests: [offer(sku, policies, { categoryId: "261330", availableQuantity: 2 })] } });
+      const offerId = o.body.responses[0].offerId;
+      const pub = await ebay(fake, "POST", `${INV}/offer/${offerId}/publish`, { token: own });
+      assert.equal(pub.status, 200, JSON.stringify(pub.body));
+      const read = async () => (await ebay(fake, "GET", `${INV}/offer?sku=${sku}&marketplace_id=EBAY_US`, { token: own })).body.offers[0];
+      const stored = await ebay(fake, "GET", `${INV}/inventory_item/${sku}`, { token: own });
+      assert.equal(stored.body.condition, condition);
+      assert.ok(!("conditionDescriptors" in stored.body));
+      assert.deepEqual(stored.body.product.imageUrls, pictures);
+      assert.equal((await read()).categoryId, "261330");
+      for (const quantity of [0, 2]) {
+        const upd = await ebay(fake, "POST", `${INV}/bulk_update_price_quantity`, {
+          token: own,
+          body: { requests: [{ sku, shipToLocationAvailability: { quantity }, offers: [{ offerId, availableQuantity: quantity }] }] },
+        });
+        assert.equal(upd.status, 200, JSON.stringify(upd.body));
+        const now = await read();
+        assert.equal(now.availableQuantity, quantity);
+        assert.equal(now.status, "PUBLISHED");
+        assert.equal(now.listing.listingId, pub.body.listingId);
+      }
+    }
   });
 
   it("a published offer reads back with listing.listingId and status PUBLISHED; an unpublished one has no listing", async () => {
@@ -793,6 +845,39 @@ describe("fake eBay: recorded rows 5 and 7, misses and the recorders", () => {
     const plan = planMisses([m]);
     assert.equal(plan.todo.length, 0, "the BSC recorder never sends an eBay request to BSC");
     assert.match(plan.refused[0].label, /not_a_bsc_request/);
+  });
+
+  it("the sets category (261330) is its own pinned read: unrecorded is a replayable miss, and neither category answers for the other (NEO-1182)", async () => {
+    const path = "ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category";
+    const read = (id, token) => ebay(fake, "GET", `/${path}?category_id=${id}`, { token });
+    const record = (id, name) =>
+      fake.call("POST", "/__fake/recordings", {
+        email: LOADER,
+        admin: true,
+        body: { recordings: [{ request: { method: "GET", path, query: [["category_id", id]] }, response: { status: 200, body: { aspects: [{ localizedAspectName: name }] } } }] },
+      });
+    const own = (await connect(fake, "rec-ns-w5")).access;
+    assert.equal((await record("261328", "Singles")).status, 200);
+
+    const before = await read("261330", own);
+    assert.equal(before.status, 501);
+    assert.equal(before.headers.get("x-nb-fake"), "unrecorded");
+    const misses = (await fake.call("GET", "/__fake/misses?ns=rec-ns-w5")).body.misses;
+    assert.equal(misses.length, 1);
+    assert.equal(misses[0].endpoint, "ebayItemAspects");
+    assert.deepEqual(misses[0].request.query, [["category_id", "261330"]]);
+    assert.equal(replayRefusal(misses[0].request), null);
+
+    assert.equal((await record("261330", "Sets")).status, 200);
+    assert.equal((await read("261330", own)).body.aspects[0].localizedAspectName, "Sets");
+    assert.equal((await read("261328", own)).body.aspects[0].localizedAspectName, "Singles");
+
+    // Only the two exact queries: anything beside category_id is still refused.
+    const req = (query) => canonicalRequest({ method: "GET", path, query });
+    assert.equal(replayRefusal(req("category_id=261330&x=1")), "ebay_query_not_pinned");
+    assert.equal(replayRefusal(req("category_id=261331")), "ebay_query_not_pinned");
+    assert.equal(replayRefusal(req("")), "ebay_query_not_pinned");
+    assert.equal(replayRefusal({ ...req("category_id=261330"), path: path.replace("tree/0/", "tree/1/") }), "ebay_not_pinned");
   });
 
   it("a request NB never makes is a miss the recorder may not replay", async () => {

@@ -27,6 +27,7 @@ const KNOWN: Record<number, { domain: string; category: EbayErrorDetail["categor
   25002: { domain: "API_INVENTORY", category: "REQUEST", message: "A user error has occurred." },
   25007: { domain: "API_INVENTORY", category: "REQUEST", message: "Please add at least one valid shipping service option to your listing." },
   // The sandbox capture of NEO-798 (2026-12-11): publishOffer of an item whose packageType is PADDED_BAGS, on a CALCULATED USPS policy.
+  // The sandbox gave the same for MAILING_BOX (NEO-1182, 2027-01-01).
   25101: { domain: "API_INVENTORY", category: "REQUEST", message: "Invalid <ShippingPackage>." },
   25702: { domain: "API_INVENTORY", category: "REQUEST", message: "SKU could not be found." },
   // Production, seen on updateOffer of an offer whose publish had been refused (NEO-801); eBay documents it as a catch-all.

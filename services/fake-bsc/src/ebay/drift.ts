@@ -2,7 +2,7 @@
  * `POST /__fake/drift-compare {marketplace: "ebay", shapes, statuses?, hashes?}`
  * (CONTRACT.md, "Drift"): the prod eBay probe's value-free shapes against what
  * the fake serves. Rows 5 and 7 compare against the recording of NB's pinned
- * request (allowlisted paths only); the other rows against the fake's own
+ * request (allowlisted paths only; row 7 once per pinned category); the other rows against the fake's own
  * synthesis (the sample walk), on the paths NB reads. The rows 5 and 7 hashes
  * (shipping-service codes, aspect names) are a warning only: the recordings
  * come from the sandbox, whose metadata differs from production's.
@@ -12,7 +12,7 @@ import type { Catalogue } from "../catalogue";
 import { compare, readProbeShape, type DriftEndpointResult } from "../drift";
 import { canonicalRequest, requestKey } from "../requestKey";
 import { SPECS, specAllowsPath, type EbayCatalogueEndpoint } from "../sanitise";
-import { EBAY_PINNED_REQUESTS } from "../replayAllowlist";
+import { EBAY_PINNED_REQUESTS, EBAY_SETS_CATEGORY_ID, EBAY_SINGLES_CATEGORY_ID, type EbayPinnedRequest } from "../replayAllowlist";
 import { shapeOf, type Shape } from "../shape";
 import { ebayErrorBody } from "./errors";
 import { endpointName, sampleAnswers } from "./sample";
@@ -154,10 +154,21 @@ const SYNTH_ROWS: ReadonlyArray<{ op: EbayOp; read: readonly string[]; optional?
   { op: "identityUser", read: ["", "userId", "username"] },
 ];
 
-/** The probe names rows 15 without the trailing slash and row 5 and 7 with NB's fixed values. */
-const CATALOGUE_ROWS: ReadonlyArray<{ name: string; endpoint: EbayCatalogueEndpoint }> = [
-  { name: "GET ebay/api/sell/metadata/v1/shipping/marketplace/EBAY_US/get_shipping_services", endpoint: "ebayShippingServices" },
-  { name: "GET ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category", endpoint: "ebayItemAspects" },
+function pin(endpoint: EbayCatalogueEndpoint, categoryId?: string): EbayPinnedRequest {
+  return EBAY_PINNED_REQUESTS.find((p) => p.endpoint === endpoint && (categoryId === undefined || p.query.some(([k, v]) => k === "category_id" && v === categoryId)))!;
+}
+
+const ASPECTS_ROW = "GET ebay/api/commerce/taxonomy/v1/category_tree/0/get_item_aspects_for_category";
+
+/**
+ * The probe names rows 15 without the trailing slash and row 5 and 7 with NB's
+ * fixed values. `#sets` is row 7 for the sets category (NEO-1182): compared
+ * only when a probe sends it.
+ */
+const CATALOGUE_ROWS: ReadonlyArray<{ name: string; pinned: EbayPinnedRequest }> = [
+  { name: "GET ebay/api/sell/metadata/v1/shipping/marketplace/EBAY_US/get_shipping_services", pinned: pin("ebayShippingServices") },
+  { name: ASPECTS_ROW, pinned: pin("ebayItemAspects", EBAY_SINGLES_CATEGORY_ID) },
+  { name: `${ASPECTS_ROW} #sets`, pinned: pin("ebayItemAspects", EBAY_SETS_CATEGORY_ID) },
 ];
 
 /** eBay's error envelope, which every non-2xx probe answer carries (404 on rows 6 and 10). */
@@ -238,21 +249,21 @@ export function compareEbayDrift(input: unknown, catalogue: Catalogue): { ok: tr
     }
 
     if (catalogueRow) {
-      const pinned = EBAY_PINNED_REQUESTS.find((p) => p.endpoint === catalogueRow.endpoint)!;
+      const { pinned } = catalogueRow;
       const rec = catalogue.get(requestKey(canonicalRequest({ method: pinned.method, path: pinned.path, query: pinned.query })));
       if (!rec || rec.response.status !== 200) {
         results.push({ endpoint: name, verdict: "unrecorded pinned key", paths: [] });
         if (hashes[name] !== undefined) warnings.push({ endpoint: name, kind: "hash_unrecorded" });
         continue;
       }
-      const spec = SPECS[catalogueRow.endpoint];
+      const spec = SPECS[pinned.endpoint];
       // Row 5 compares every path its recording spec allows; row 7 only the
       // paths the probe reports (EBAY_ASPECT_READ_PATHS).
-      const allow = catalogueRow.endpoint === "ebayItemAspects" ? (p: string) => EBAY_ASPECT_READ_PATHS.includes(p) : (p: string) => specAllowsPath(spec, p);
+      const allow = pinned.endpoint === "ebayItemAspects" ? (p: string) => EBAY_ASPECT_READ_PATHS.includes(p) : (p: string) => specAllowsPath(spec, p);
       const paths = compare(probe, shapeOf(rec.response.body), allow);
       results.push({ endpoint: name, verdict: paths.length ? "shape_drift" : "ok", paths });
       const want = hashes[name];
-      if (want !== undefined && want !== ebayCatalogueHash(namesOf(catalogueRow.endpoint, rec.response.body))) warnings.push({ endpoint: name, kind: "hash_mismatch" });
+      if (want !== undefined && want !== ebayCatalogueHash(namesOf(pinned.endpoint, rec.response.body))) warnings.push({ endpoint: name, kind: "hash_mismatch" });
       continue;
     }
 
