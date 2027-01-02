@@ -55,7 +55,7 @@
     "@types/crypto-js": "^4.2.2",
     "@vercel/blob": "^2.8.2",
     "aws4fetch": "^1.0.20",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "convex": "^1.47.0",
     "convex-helpers": "^0.1.129",
     "crypto-js": "^4.2.0",
