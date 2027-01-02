@@ -1535,3 +1535,99 @@ describe("bornVariationNumbers", () => {
     expect(run("401a", [], [parent("1", "401")])).toEqual([]);
   });
 });
+
+/**
+ * NEO-1109 — BSC and SportLots print "AB-402" where the checklist prints
+ * "Ab-402". A player's regular card and variation take one spelling, so a later
+ * list finds both and adds neither again.
+ */
+describe.each<"addNew" | "link">(["addNew", "link"])(
+  "a number the checklist spells in other capitals (%s)",
+  (mode) => {
+    const IMAGE = { variationName: "Image Variation" };
+
+    async function thenSportLots(options: {
+      parentCard?: boolean;
+      rows: SectionRow[];
+      own: StubCard[];
+      sl: StubCard[];
+    }) {
+      const t = convexTest(schema, modules);
+      const { set, source, parallel } = await seed(t, "addNew", { sportlots: true });
+      await addCard(t, source, { number: "AB-401", who: "Aaron Able", ref: "s-1" });
+      bsc.source = [listed("s-1", "AB-401", "Aaron Able")];
+      bsc.own = [listed("p-1", "AB-401", "Aaron Able"), ...options.own];
+      await section(t, set, parallel, options.rows);
+      if (mode === "link") await linking(t, set);
+      const run = mode === "link" ? linkBuild : build;
+
+      await run(t, parallel);
+      const first = await made(t, parallel);
+      sl.bySlId = { "sl-par": options.sl };
+      await run(t, parallel);
+
+      expect((await made(t, parallel)).map((c) => c._id).sort()).toEqual(
+        first.map((c) => c._id).sort(),
+      );
+      return { first, cards: await numbered(t, parallel) };
+    }
+
+    test("a new card and its variation, the checklist listing only the card", async () => {
+      const { first, cards } = await thenSportLots({
+        rows: [row("Ab-401", "Aaron Able"), row("Ab-402", "Bo Baker")],
+        own: [listed("p-2", "AB-402", "Bo Baker"), variation("p-v", "AB-402", "Bo Baker")],
+        sl: [listed("o-2", "AB-402", "Bo Baker")],
+      });
+
+      expect(cards).toEqual([
+        "Ab-401 Aaron Able - p-1",
+        "Ab-402 Bo Baker - p-2",
+        "Ab-402 Bo Baker Image Variation p-v",
+      ]);
+      const regular = first.find((c) => c.cardName === "Bo Baker" && !c.cardVariation)!;
+      expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(regular._id);
+    });
+
+    test("a copied card whose number the checklist lists twice", async () => {
+      const { cards } = await thenSportLots({
+        rows: [row("Ab-401", "Aaron Able"), row("Ab-401", "Aaron Able", IMAGE)],
+        own: [variation("p-v", "AB-401", "Aaron Able")],
+        sl: [listed("o-1", "AB-401", "Aaron Able")],
+      });
+
+      expect(cards).toEqual([
+        "Ab-401 Aaron Able - p-1",
+        "Ab-401b Aaron Able Image Variation p-v",
+      ]);
+    });
+
+    test("a copied card and a variation the checklist doesn't list", async () => {
+      const { first, cards } = await thenSportLots({
+        rows: [row("Ab-401", "Aaron Able")],
+        own: [variation("p-v", "AB-401", "Aaron Able")],
+        sl: [listed("o-1", "AB-401", "Aaron Able")],
+      });
+
+      expect(cards).toEqual([
+        "Ab-401 Aaron Able - p-1",
+        "Ab-401b Aaron Able Image Variation p-v",
+      ]);
+      const regular = first.find((c) => !c.cardVariation)!;
+      expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(regular._id);
+    });
+
+    test("two players whose initials differ only in capitals keep their own numbers", async () => {
+      const { cards } = await thenSportLots({
+        rows: [row("Ab-401", "Aaron Able"), row("SA-JD", "Jo Dane"), row("SA-Jd", "Jim Dodd")],
+        own: [listed("p-2", "SA-JD", "Jo Dane"), listed("p-3", "SA-Jd", "Jim Dodd")],
+        sl: [],
+      });
+
+      expect(cards).toEqual([
+        "Ab-401 Aaron Able - p-1",
+        "SA-JD Jo Dane - p-2",
+        "SA-Jd Jim Dodd - p-3",
+      ]);
+    });
+  },
+);

@@ -142,6 +142,7 @@ import {
   claimedByAny,
   claimedByCards,
   ownSectionNumbers,
+  sectionSpelling,
   pairSectionWithSource,
   sectionRowsAsCards,
   variationNumbersOf,
@@ -4991,6 +4992,24 @@ export const buildParallelChecklist = action({
     const allRows = [...rows.bsc, ...rows.sportlots];
     const section = sectionRowsAsCards(sectionRows, variationNumbersOf([...linkable, ...allRows]));
     const sectionPairs = pairSectionWithSource(section, linkable, prefixes, nameTags);
+    const spellingOf = sectionSpelling(section, nameTags);
+    /** NEO-1109 (Jason: "yes checklist") — a number in the section's capitals. */
+    const inSectionCapitals = (
+      cardNumber: string,
+      who: { cardName: string; players: readonly string[] },
+    ): string =>
+      inChecklistCapitals(
+        cardNumber,
+        spellingOf({ ref: "", cardNumber, cardName: who.cardName, players: [...who.players] }),
+      );
+    /** The born cards, before anything reads their numbers. */
+    const shapeMarketCards = (born: readonly PlannedBorn[]): ReturnType<typeof shapeBornCards> => {
+      const shaped = shapeBornCards(born);
+      for (const draft of shaped.drafts) {
+        draft.cardNumber = inSectionCapitals(draft.cardNumber, draft);
+      }
+      return shaped;
+    };
     /** Fetched cards the section lists, and section rows a list carries. */
     const listedBySection = claimedByAny(section, allRows, parallelPrefixes, nameTags);
     const sectionRowsOnAList = claimedByAny(allRows, section, parallelPrefixes, nameTags);
@@ -5046,10 +5065,12 @@ export const buildParallelChecklist = action({
       // printed a bare "1" (SportLots strips prefixes) never replaces the
       // source's lettered "89B-1"; a lettered "T88-12" does replace a bare "12".
       // NEO-1109: equal but for capitals, the checklist row's spelling.
-      const preferredNumber =
+      const preferredNumber = inSectionCapitals(
         candidateNumber !== undefined
           ? inChecklistCapitals(preferCardNumber(candidateNumber, card.cardNumber), facts?.cardNumber)
-          : undefined;
+          : card.cardNumber,
+        { cardName: card.cardName, players: card.namesOnCard },
+      );
       const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
       // M3 — the print run is the PARALLEL's: SportLots', else BSC's, else its
       // own published-checklist row (NEO-616).
@@ -5156,8 +5177,7 @@ export const buildParallelChecklist = action({
     /**
      * NEO-1107 — letters the born variations the parent set lacks
      * (`bornVariationNumbers`), in place: everything after reads the final
-     * number. Any born card first takes its own checklist row's capitals.
-     * A lettered card keeps what each source printed in
+     * number. A lettered card keeps what each source printed in
      * `sourceNumbers` and its letter in `letteredNumber`, which is what a later
      * run reads it by (`heldAsPrinted`).
      * Called once parents are resolved, which group on the source's.
@@ -5176,10 +5196,6 @@ export const buildParallelChecklist = action({
         parallelPrefixes,
         nameTags,
       );
-      // NEO-1109: equal but for capitals, the checklist row's spelling.
-      for (const [draft, number] of ownRowNumbers) {
-        draft.cardNumber = inChecklistCapitals(draft.cardNumber, number);
-      }
       const numbers = bornVariationNumbers(drafts, {
         parents: linkable,
         // A number a list or the section prints is spoken for even when its row
@@ -5310,10 +5326,12 @@ export const buildParallelChecklist = action({
         // published-checklist row; letters over digits against the source's.
         const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
         // NEO-1109: equal but for capitals, the checklist row's spelling.
-        const preferredNumber =
+        const preferredNumber = inSectionCapitals(
           candidateNumber !== undefined
             ? inChecklistCapitals(preferCardNumber(candidateNumber, card.cardNumber), facts?.cardNumber)
-            : undefined;
+            : card.cardNumber,
+          { cardName: card.cardName, players: card.namesOnCard },
+        );
         const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
         // M3 — the print run is the PARALLEL's: SportLots', else BSC's, else
         // its own published-checklist row (NEO-616). NEO-714 — the unnumbered run:
@@ -5393,7 +5411,7 @@ export const buildParallelChecklist = action({
       // no bound on (the commit refuses it at its boundary): such a card is not
       // inserted, and the side(s) that printed it are left for the operator as
       // ties, as for any card this build cannot place.
-      const marketShaped = shapeBornCards(planned.born);
+      const marketShaped = shapeMarketCards(planned.born);
       const shaped = await withSectionCards(marketShaped, ownRows);
       const tieSides: Record<PlatformSide, FetchedParallelCard[]> = {
         bsc: [...planned.ties.bsc],
@@ -5593,7 +5611,7 @@ export const buildParallelChecklist = action({
     }
     leftOutOnSource = countLeftOut(omitted);
     const bornPlan = pairLeftoverAcrossSides(toPair, plan.parallelPrefix, nameTags);
-    const marketBorn = shapeBornCards(bornPlan.born);
+    const marketBorn = shapeMarketCards(bornPlan.born);
 
     const fromSection = sectionCopies(rowsOfBorn(marketBorn.planned), nothingHere);
     const copies: Copy[] = [];
