@@ -12,8 +12,14 @@ platform is at fault. The id cannot decide it.
 **How to apply:** hold the one item (keep its outbox row), and read "platform
 down" only from several failures with nothing landed. If a repair step
 (delete and remake) can fix the item, run it before that verdict, or several
-broken items together read as an outage; bound it so a real outage deletes
-only a few. A delete answered 5xx or timing out may have happened: drop the
-stored offer id and let the SKU adoption path find it again.
+broken items together read as an outage; bound it by items tried, so a real
+outage deletes only a few.
+
+Deleting to remake: drop the stored id BEFORE the delete (a lost run then
+leaves "none", which the next run creates or adopts by SKU) and put it back
+only on a clear refusal, since a 5xx or a timeout may have deleted it. Delete
+only when the read names that id and shows nothing up. An adopted offer can
+be published with an ENDED listing: never take it as live, and keep the
+replaced listing id for late sales.
 
 Related: [[ebay-media-500-is-ambiguous]].

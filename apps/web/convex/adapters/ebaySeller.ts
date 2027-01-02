@@ -1219,7 +1219,9 @@ export async function getOfferBySku(
   ctx: SessionCtx,
   session: EbaySellerSession,
   sku: string,
-): Promise<EbayResult<{ offerId: string; listingId: string | null; published: boolean; unpublished: boolean } | null>> {
+): Promise<
+  EbayResult<{ offerId: string; listingId: string | null; published: boolean; unpublished: boolean; ended: boolean } | null>
+> {
   const r = await sendGetOffers(ctx, session, sku);
   if (!r.ok) {
     // No offer for the SKU answers 404 (eBay's spec lists it).
@@ -1238,6 +1240,8 @@ export async function getOfferBySku(
         published: o.status === "PUBLISHED",
         // A positive read: an offer with no (or another) status is neither.
         unpublished: o.status === "UNPUBLISHED",
+        // Likewise: only a status that says the listing is over.
+        ended: typeof listing.listingStatus === "string" && ENDED_LISTING_STATUSES.has(listing.listingStatus),
       },
     };
   }
@@ -1282,22 +1286,34 @@ export async function isSkuListingDown(
   ctx: SessionCtx,
   session: EbaySellerSession,
   sku: string,
-  /** Told what the read showed, offer by offer (NEO-1177's log); it decides nothing. */
-  onRead?: (offers: EbayOfferSeen[]) => void,
+  /**
+   * Told what a read showed (NEO-1177): each offer's statuses, fit for a log,
+   * and apart from them the ids of the SKU's offers. Not told of a failed read;
+   * a 404 is a read that shows no offer.
+   */
+  onRead?: (offers: EbayOfferSeen[], offerIds: string[]) => void,
 ): Promise<EbayResult<boolean>> {
   const r = await sendGetOffers(ctx, session, sku);
-  if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: true } : r;
+  if (!r.ok) {
+    if (r.failure.httpStatus !== 404) return r;
+    onRead?.([], []);
+    return { ok: true, value: true };
+  }
   const body = r.value.body;
   if (!isRecord(body) || !Array.isArray(body.offers)) {
     logFailure("getOffers", r.value.status, { reason: "body_without_offers" });
     return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable, { httpStatus: r.value.status }) };
   }
-  onRead?.(
-    body.offers.slice(0, 5).map((o) => ({
-      status: enumSeen(isRecord(o) ? o.status : undefined),
-      listingStatus: enumSeen(isRecord(o) && isRecord(o.listing) ? o.listing.listingStatus : undefined),
-    })),
-  );
+  if (onRead) {
+    const mine = body.offers.flatMap((o) => (isRecord(o) && o.sku === sku ? [o] : []));
+    onRead(
+      mine.slice(0, 5).map((o) => ({
+        status: enumSeen(o.status),
+        listingStatus: enumSeen(isRecord(o.listing) ? o.listing.listingStatus : undefined),
+      })),
+      mine.flatMap((o) => (typeof o.offerId === "string" ? [o.offerId.slice(0, 64)] : [])),
+    );
+  }
   // A `total` above what came back: there are offers this answer does not show.
   if (typeof body.total === "number" && body.total > body.offers.length) return { ok: true, value: false };
   const down = body.offers.every((o) => {

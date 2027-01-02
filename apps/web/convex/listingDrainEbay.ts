@@ -169,7 +169,7 @@ const PUBLISH_SYSTEM_ERROR_ID = 25001;
  * included) is eBay down, not one card, and the run stops.
  */
 export const EBAY_PUBLISH_OUTAGE_FAILURES = 3;
-/** NEO-1177: offers one variant run deletes and makes again after a publish system error; the rest wait for the next run. */
+/** NEO-1177: offers one variant run tries to make again after a publish system error; the rest wait for the next run. */
 export const MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT = 10;
 /** A picture is re-uploaded when an unused one expires within this long. */
 const IMAGE_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -844,6 +844,38 @@ export const recordEbayLinks = internalMutation({
       written += 1;
     }
     return { written };
+  },
+});
+
+/**
+ * NEO-1177 — takes a link's offer id off, or puts it back, and touches nothing
+ * else: no listing ids, no status. Only the run holding the drain, and only
+ * where the stored offer id is still the expected one (null: none). A live
+ * link's offer id is never taken off. Returns whether it wrote.
+ */
+export const setEbayLinkOffer = internalMutation({
+  args: {
+    ownerId: v.string(),
+    leaseToken: v.string(),
+    sku: v.string(),
+    expected: v.union(v.string(), v.null()),
+    offerId: v.union(v.string(), v.null()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const state = await ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", args.ownerId).eq("platform", "ebay"))
+      .unique();
+    if (state?.drainLeaseToken !== args.leaseToken) return false;
+    const row = await ctx.db
+      .query("marketplaceListingLinks")
+      .withIndex("by_owner_platform_sku", (q) => q.eq("ownerId", args.ownerId).eq("platform", "ebay").eq("sku", args.sku))
+      .unique();
+    if (!row || (row.offerId ?? null) !== args.expected) return false;
+    if (args.offerId === null && row.status === "live") return false;
+    await ctx.db.patch(row._id, { offerId: args.offerId ?? undefined, lastUpdated: Date.now() });
+    return true;
   },
 });
 
@@ -2234,11 +2266,14 @@ async function syncEbayVariant(
         if (s2) return s2;
         if (found.ok && found.value) {
           plan.offerId = found.value.offerId;
-          // An unpublished offer names no listing: the one the link holds stays,
-          // so a republish still remembers it (NEO-1177).
-          plan.listingId = found.value.listingId ?? plan.listingId;
+          // An unpublished offer names no listing: the one the link holds stays.
+          // A different one replaces it, and the link remembers the old (NEO-1177).
+          const stored = plan.listingId;
+          plan.listingId = found.value.listingId ?? stored;
+          if (stored !== null && plan.listingId !== stored) plan.retiredListingId = stored;
           plan.needsOffer = "replace";
-          if (found.value.published && found.value.listingId) plan.needsPublish = false;
+          // A listing that is over is published again, never taken as live.
+          if (found.value.published && found.value.listingId && !found.value.ended) plan.needsPublish = false;
         } else {
           reject(plan, "offers", e.errorIds, e.errors);
         }
@@ -2253,6 +2288,7 @@ async function syncEbayVariant(
           ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
           offerId: plan.offerId,
           ...(plan.listingId ? { listingId: plan.listingId } : {}),
+          ...(plan.retiredListingId ? { retiredListingId: plan.retiredListingId } : {}),
           status: plan.listingId && !plan.needsPublish ? "live" : "draft",
           ...picturesOf(plan),
         });
@@ -2261,36 +2297,48 @@ async function syncEbayVariant(
     await flushLinks();
   }
 
-  /** The link without its offer: eBay no longer holds it, or may not. Listing ids stay. */
-  const forgetOffer = async (plan: Plan, status: "draft" | "ended"): Promise<void> => {
-    linkWrites.push({
-      cardId: plan.target.cardId,
-      conditionCode: plan.target.conditionCode,
-      sku: plan.target.sku,
-      ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
-      offerId: null,
-      status,
-    });
-    await flushLinks();
-  };
-
+  const isServerError = (f: EbayFailure): boolean => f.kind === "http" && (f.httpStatus ?? 0) >= 500;
   /**
    * Deletes a listing's offer and makes a fresh one with NB's current values,
    * recording each as it lands. The caller has checked eBay and the lease.
-   * `failure` null: eBay answered the create, and refused the offer.
+   * The link drops the offer id BEFORE the delete, so a run lost at any point
+   * leaves a link with no offer: the next one makes it, or adopts the SKU's.
+   * It gets the id back only when eBay clearly did not delete. `gone`: eBay
+   * holds no offer, so nothing is deleted. `not_cleared`: the link was not this
+   * run's to change, and nothing was sent. `failure` null: eBay answered the
+   * create, and refused the offer.
    */
   const remakeOffer = async (
     plan: Plan,
     status: "draft" | "ended",
+    gone = false,
   ): Promise<
     | { outcome: "created" }
+    | { outcome: "not_cleared" }
     | { outcome: "delete_failed"; failure: EbayFailure }
     | { outcome: "create_failed"; failure: EbayFailure | null; errorIds: number[]; errors?: EbayErrorDetail[] }
   > => {
-    const deleted = await deleteOffer(ctx, session, plan.offerId as string);
-    if (!deleted.ok) return { outcome: "delete_failed", failure: deleted.failure };
+    const offerId = plan.offerId as string;
+    const setOffer = async (expected: string | null, next: string | null): Promise<boolean> =>
+      await ctx.runMutation(internal.listingDrainEbay.setEbayLinkOffer, {
+        ownerId,
+        leaseToken,
+        sku: plan.target.sku,
+        expected,
+        offerId: next,
+      });
+    await flushLinks();
+    if (!(await setOffer(offerId, null))) return { outcome: "not_cleared" };
+    const deleted = gone ? null : await deleteOffer(ctx, session, offerId);
+    if (deleted && !deleted.ok) {
+      // A timeout, the network, an unreadable answer or a 5xx may have deleted it.
+      const { kind } = deleted.failure;
+      if (kind !== "timeout" && kind !== "network" && kind !== "bad_response" && !isServerError(deleted.failure)) {
+        await setOffer(null, offerId);
+      }
+      return { outcome: "delete_failed", failure: deleted.failure };
+    }
     plan.offerId = null;
-    await forgetOffer(plan, status);
     const created = await bulkCreateOffers(ctx, session, [offerBody(plan, true)]);
     if (!created.ok) {
       return { outcome: "create_failed", failure: created.failure, errorIds: created.failure.errorIds ?? [] };
@@ -2367,7 +2415,11 @@ async function syncEbayVariant(
       return { kind: "off" };
     }
     const remade = await remakeOffer(plan, "draft");
-    if (remade.outcome === "delete_failed") {
+    if (remade.outcome === "not_cleared") {
+      logRecreate("not_cleared", r.failure.errorIds ?? []);
+      reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
+      keepQueued.add(plan.target.cardId);
+    } else if (remade.outcome === "delete_failed") {
       logRecreate("delete_failed", remade.failure.errorIds ?? []);
       if (STOPPING.has(remade.failure.kind)) return (await stopOn({ ok: false, failure: remade.failure })) as VariantResult;
       reject(plan, "offers", remade.failure.errorIds ?? [], remade.failure.errors);
@@ -2517,14 +2569,17 @@ async function syncEbayVariant(
   //    failure (429, a timeout, the network, signed out, an answer NB can't
   //    read), or `EBAY_PUBLISH_OUTAGE_FAILURES` 5xx with nothing landed,
   //    starts no further publish and stops the run once the ones in flight are
-  //    back, naming the cards it tried. Every publish that landed before a
+  //    back. A stop names only the cards eBay answered 5xx, never one for the
+  //    failure that stopped it. Every publish that landed before a
   //    stop is recorded first (its listing id, and the one a republish
   //    replaced): a live listing NB does not know about is a lost link.
   //
   //    An offer eBay held before this run whose publish answers 500 with 25001
   //    (seen on a listing that ended by selling out) is deleted, made again and
   //    published once, after the concurrent publishes, one card at a time, and
-  //    only when eBay positively shows nothing up for the SKU.
+  //    only when eBay positively shows nothing up for the SKU and names that
+  //    offer (or holds none at all: then there is nothing to delete). A run
+  //    that has lost the drain publishes nothing more.
   const publishes = plans.filter((p) => p.needsPublish && !p.failed && p.offerId);
   await step("publish", publishes.length > 0);
   if (publishes.length > 0 && !(await drainHeld())) {
@@ -2536,11 +2591,8 @@ async function syncEbayVariant(
   const publishHalt: { failure: EbayFailure | null } = { failure: null };
   /** Publishes eBay answered 5xx, retry included, and NB has not got live since. */
   const serverFailed = new Map<Plan, EbayFailure>();
-  /** Publishes that failed in a way that stops the run. */
-  const haltedOn: Plan[] = [];
   const unsent = new Set(publishes);
   const ebayDown = (): boolean => publishedNow.length === 0 && serverFailed.size >= EBAY_PUBLISH_OUTAGE_FAILURES;
-  const isServerError = (f: EbayFailure): boolean => f.kind === "http" && (f.httpStatus ?? 0) >= 500;
   const landed = (plan: Plan, listingId: string): void => {
     // A republish gets a new listing id; a late sale may still name the old one.
     if (plan.listingId !== null && plan.listingId !== listingId) plan.retiredListingId = plan.listingId;
@@ -2560,20 +2612,32 @@ async function syncEbayVariant(
     if (!queuedCards.has(plan.target.cardId)) heldUnqueued.add(plan.target.cardId);
   };
 
-  /** Every publish tried and not live names its card. */
-  const nameTried = (): void => {
-    for (const plan of new Set([...serverFailed.keys(), ...haltedOn])) {
+  /** Every publish eBay answered 5xx, and NB did not get live, names its card. */
+  const nameServerFailed = (): void => {
+    for (const plan of serverFailed.keys()) {
       plan.failed = true;
-      problems.push({
-        cardId: plan.target.cardId,
-        reason: "rejected",
-        detail: serverFailed.has(plan) ? EBAY_PUBLISH_SYSTEM_ERROR : EBAY_CARD_REJECTED.publish,
-      });
+      problems.push({ cardId: plan.target.cardId, reason: "rejected", detail: EBAY_PUBLISH_SYSTEM_ERROR });
     }
   };
 
-  // NEO-1177: the recovery's own counts: offers deleted, and tries eBay failed.
-  let recreates = 0;
+  /** The run lost the drain part-way through publishing: its 5xx cards are named, nothing more is sent. */
+  const stoppedPublishing = async (): Promise<VariantResult> => {
+    nameServerFailed();
+    await flushLinks();
+    await finish(
+      {
+        kind: "error",
+        error: STOPPED_ERROR,
+        problems: storedProblems(problems, MAX_STORED_PROBLEMS),
+        problemsTotal: problems.length,
+      },
+      false,
+    );
+    return { kind: "off" };
+  };
+
+  // NEO-1177: the recovery's own counts: listings tried, and tries eBay failed.
+  let recoveryTries = 0;
   let recoveriesFailed = 0;
   /**
    * Makes a listing's offer again after its publish system error, once a run.
@@ -2582,7 +2646,9 @@ async function syncEbayVariant(
    */
   const recoverPublish = async (plan: Plan): Promise<{ end: VariantResult } | null> => {
     plan.recreated = true;
+    recoveryTries += 1;
     let offers: EbayOfferSeen[] = [];
+    let offerIds: string[] = [];
     const log = (outcome: string, errorIds: readonly number[] = []) =>
       console.log(
         JSON.stringify({
@@ -2600,8 +2666,9 @@ async function syncEbayVariant(
       if (failure && (failure.kind !== "http" || failure.httpStatus === 429)) publishHalt.failure ??= failure;
     };
     // Delete only when eBay positively shows nothing up for the SKU.
-    const down = await isSkuListingDown(ctx, session, plan.target.sku, (seen) => {
+    const down = await isSkuListingDown(ctx, session, plan.target.sku, (seen, ids) => {
       offers = seen;
+      offerIds = ids;
     });
     if (!down.ok) {
       failed("read_failed", down.failure);
@@ -2611,30 +2678,22 @@ async function syncEbayVariant(
       log("listing_up");
       return null;
     }
-    // The run's lease can be lost during the read: stop before deleting.
-    if (!(await drainHeld())) {
-      nameTried();
-      await finish(
-        {
-          kind: "error",
-          error: STOPPED_ERROR,
-          problems: storedProblems(problems, MAX_STORED_PROBLEMS),
-          problemsTotal: problems.length,
-        },
-        false,
-      );
-      return { end: { kind: "off" } };
+    // No offer at all: one is made and nothing deleted. Otherwise the read
+    // must name the offer NB means to delete.
+    const gone = offers.length === 0;
+    if (!gone && !offerIds.includes(plan.offerId as string)) {
+      log("offer_mismatch");
+      return null;
     }
-    recreates += 1;
+    // The run's lease can be lost during the read: stop before deleting.
+    if (!(await drainHeld())) return { end: await stoppedPublishing() };
     const status = plan.link === null || plan.link.status === "draft" ? "draft" : "ended";
-    const remade = await remakeOffer(plan, status);
+    const remade = await remakeOffer(plan, status, gone);
+    if (remade.outcome === "not_cleared") {
+      log("not_cleared");
+      return null;
+    }
     if (remade.outcome === "delete_failed") {
-      // With no clear answer the offer may be gone: drop its id, and the next
-      // run finds it by SKU or makes one.
-      const { kind } = remade.failure;
-      if (kind === "timeout" || kind === "network" || kind === "bad_response" || isServerError(remade.failure)) {
-        await forgetOffer(plan, status);
-      }
       failed("delete_failed", remade.failure);
       return null;
     }
@@ -2642,6 +2701,8 @@ async function syncEbayVariant(
       failed("create_failed", remade.failure, remade.errorIds);
       return null;
     }
+    // The new offer id is recorded; a run that lost the drain publishes nothing.
+    if (!(await drainHeld())) return { end: await stoppedPublishing() };
     const r = await publishOffer(ctx, session, plan.offerId as string, opts.pause);
     if (!r.ok) {
       if (isServerError(r.failure)) serverFailed.set(plan, r.failure);
@@ -2665,7 +2726,8 @@ async function syncEbayVariant(
     return null;
   };
 
-  for (;;) {
+  for (let round = 0; ; round += 1) {
+    if (round > 0 && !(await drainHeld())) return await stoppedPublishing();
     await inPool(
       [...unsent],
       EBAY_PUBLISH_CONCURRENCY,
@@ -2674,10 +2736,7 @@ async function syncEbayVariant(
         const r = await publishOffer(ctx, session, plan.offerId as string, opts.pause);
         if (!r.ok) {
           if (isServerError(r.failure)) serverFailed.set(plan, r.failure);
-          else {
-            publishHalt.failure ??= r.failure;
-            haltedOn.push(plan);
-          }
+          else publishHalt.failure ??= r.failure;
           return;
         }
         const e = r.value;
@@ -2690,7 +2749,7 @@ async function syncEbayVariant(
     // Recovery comes before the outage call, so several sold-out listings
     // relisted at once are made again, not read as eBay down.
     for (const [plan, failure] of [...serverFailed]) {
-      if (publishHalt.failure || recreates >= MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT) break;
+      if (publishHalt.failure || recoveryTries >= MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT) break;
       if (publishedNow.length === 0 && recoveriesFailed >= EBAY_PUBLISH_OUTAGE_FAILURES) break;
       if (plan.recreated || plan.createdOffer || !(failure.errorIds ?? []).includes(PUBLISH_SYSTEM_ERROR_ID)) continue;
       const over = await recoverPublish(plan);
@@ -2700,7 +2759,7 @@ async function syncEbayVariant(
     if (publishHalt.failure || unsent.size === 0) break;
   }
 
-  nameTried();
+  nameServerFailed();
   if (publishHalt.failure) {
     const stop = await stopOn({ ok: false, failure: publishHalt.failure });
     if (stop) return stop;
