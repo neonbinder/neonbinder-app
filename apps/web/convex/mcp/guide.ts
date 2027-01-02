@@ -350,9 +350,18 @@ Built cards
 - card_edit corrects card data from a source: number, teams, player, print run,
   RC, relic, case hit, SP, SSP and autograph. It never rewrites titles to
   taste. Use it to replace a team or player already linked: set_answer only
-  answers what a set still asks. A swap changes one player's team, or one
-  player, across the set or a row. A field that holds a different value is
-  refused: set overwrite only when your source shows the stored value is wrong.
+  answers what a set still asks. A swap covers the set or one row.
+- A team swap changes every card the player is on in the set or row that shows
+  the old team, and takes the old team off the whole card, teammates included. A
+  card's team is the one it shows, not where the player was traded. If some
+  cards should keep the old team, or a teammate shares it, use edits with card
+  ids instead.
+- A player swap keeps the card's teams, RC and printed name. Check them for the
+  new player.
+- A field that holds a different value is refused: set overwrite only when your
+  source shows the stored value is wrong. Sources that disagree don't make the
+  stored value wrong: follow "When sources disagree". Never replace a lettered
+  number with digits or NNO because another list numbers it that way.
 - Correcting the few cards a source shows wrong while you finish a set is
   normal work. A swap, or an edit over many cards (set_update_cards too), needs
   the admin's ask: state the scope and the number of cards first. When you find
@@ -361,13 +370,18 @@ Built cards
   more than 10 cards, and read every page. Start card_edit with no cursor.
 - A title somebody typed is kept and counted. Ask the admin before replacing one
   (replaceTypedTitle, or replaceTypedTitles on a swap).
-- A carry writes only the one matching card in each parallel. notCarried lists
-  what it left: name those cards by id, or report them.
+- carryToParallels also writes everything in set to the one matching card in
+  each parallel. It is for what parallels share: number, teams, player, RC.
+  Never print run, SP, SSP or case hit; those belong to each parallel.
+  notCarried lists what it left: name those cards by id, or report them.
+- A new card number is written to every card in the edit's cardIds. Different
+  numbers need separate edits.
 - Fixing the number of a card with no marketplace link (both sides of linked
   are false) can bring it back as a second card if that list is fetched again.
   Say so in your report.
-- Before you finish a set, read its built cards with set_cards and report what
-  you checked.
+- Before you finish a set, read its built cards with set_cards. For each row,
+  check the count against the source, then print run, autograph and format, RC,
+  and teams on traded players and multi-player cards. Report what you checked.
 
 Rules
 - Always answer a name. Answer a name question with the player or team it is,

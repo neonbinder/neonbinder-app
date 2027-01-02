@@ -36,7 +36,7 @@ export const STRANDED_FAILURE = "This row stopped three times before it finished
 
 /** NEO-1013 — the sentence a job fails with when the third lap also ended in a redacted server error. */
 export const SERVER_ERROR_FAILURE =
-  "NeonBinder's server hit an error on this row three times. Press Retry to try again.";
+  "NeonBinder's server hit an error on this row three times. Give it another try.";
 
 /** Stranded laps a job may have before the next one fails it (the third lap fails). */
 export const MAX_STRANDED_LAPS = 3;

@@ -83,8 +83,8 @@ describe("deriveBuildRows", () => {
       ]),
     );
     expect(rows.map((r) => [r.state, r.text])).toEqual([
-      ["done", "Built 24 cards · 37 names waiting for a lookup"],
-      ["tidy", "Built · 3 cards left · 1 name waiting for a lookup"],
+      ["done", "Built 24 cards · 37 names waiting on a team lookup"],
+      ["tidy", "Built · 3 cards left · 1 name waiting on a team lookup"],
       ["done", "Built 24 cards"],
       ["done", "Built 24 cards"],
     ]);

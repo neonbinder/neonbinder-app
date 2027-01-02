@@ -29,7 +29,7 @@ export type ToolFailure = { reason: ToolFailureReason; text: string };
 export const TOOL_FAILED_TEXT =
   "NeonBinder could not run this tool. Try again, and tell the admin if it keeps happening.";
 export const TOO_LARGE_TEXT =
-  "That answer is too large to send. Ask for less: one row, must-fix only, or a smaller limit.";
+  "That answer is too large to send. Ask for less: one row, or a smaller limit.";
 export const TIMED_OUT_TEXT = "That took too long and was stopped. Ask for less, or try again.";
 export const NOT_ADMIN_TEXT = "This account isn't a NeonBinder admin.";
 

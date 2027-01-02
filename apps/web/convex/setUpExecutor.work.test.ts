@@ -195,7 +195,7 @@ describe("work: the outcome of a leaf run", () => {
 
 describe("work: Convex's redacted server error is tried twice more (NEO-1013)", () => {
   const REDACTED = "[Request ID: 9f8e7d6c] Server Error";
-  const SENTENCE = "NeonBinder's server hit an error on this row three times. Press Retry to try again.";
+  const SENTENCE = "NeonBinder's server hit an error on this row three times. Give it another try.";
 
   test.each([
     REDACTED,

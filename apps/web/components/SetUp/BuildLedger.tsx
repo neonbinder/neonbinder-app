@@ -96,7 +96,7 @@ export interface LeafAttention {
 
 /** What a built row adds while names wait for their lookup; nothing at none. */
 const namesWaitingText = (count: number) =>
-  count > 0 ? ` · ${count} ${count === 1 ? "name" : "names"} waiting for a lookup` : "";
+  count > 0 ? ` · ${count} ${count === 1 ? "name" : "names"} waiting on a team lookup` : "";
 
 export interface DerivedBuildRow {
   job: SetUpJobView;

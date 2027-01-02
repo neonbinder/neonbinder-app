@@ -331,9 +331,9 @@ describe("useBuildTidyAll's rows (NEO-1147)", () => {
     const { result } = renderHook(() => useBuildTidyAll(jobs), { wrapper: MemoryRouter });
     const text = () => result.current.derived[0].text;
     act(() => result.current.reportAttention("i1", { ...CLEAN, namesAwaitingLookup: 2 }));
-    expect(text()).toBe("Built 10 cards · 2 names waiting for a lookup");
+    expect(text()).toBe("Built 10 cards · 2 names waiting on a team lookup");
     act(() => result.current.reportAttention("i1", { ...CLEAN, namesAwaitingLookup: 1 }));
-    expect(text()).toBe("Built 10 cards · 1 name waiting for a lookup");
+    expect(text()).toBe("Built 10 cards · 1 name waiting on a team lookup");
     act(() => result.current.reportAttention("i1", CLEAN));
     expect(text()).toBe("Built 10 cards");
   });
