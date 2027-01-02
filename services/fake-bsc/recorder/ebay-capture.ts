@@ -607,7 +607,7 @@ export async function runSandboxCapture(deps: SandboxDeps): Promise<SandboxOutco
     const paymentPolicyId = made.payment ?? firstId(pay, "paymentPolicies", "paymentPolicyId");
     const returnPolicyId = made.ret ?? firstId(ret, "returnPolicies", "returnPolicyId");
     if (!fulfillmentPolicyId || !paymentPolicyId || !returnPolicyId) {
-      report("no fulfillment policy on the sandbox seller (or a policy create failed): the offer, publish and PUT steps are skipped");
+      report("no fulfillment policy but NBCAPTURE- ones on the sandbox seller (or a policy create failed): the offer, publish and PUT steps are skipped");
     } else {
       const policies = { fulfillmentPolicyId, paymentPolicyId, returnPolicyId };
       const bo = await api.call(C.bulkOffers(offer(sku, "12.50", policies, locKey)));

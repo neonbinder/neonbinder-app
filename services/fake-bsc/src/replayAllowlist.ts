@@ -19,7 +19,8 @@
  * (adapters/buysportscards.ts: `{filters}` and `{condition: "all", page: 0,
  * size: 5000, sort: "default", filters}`; bscSeller.ts card-listing ids).
  *
- * eBay (NEO-555, CONTRACT.md "Fake eBay"): exactly the three reads NB makes,
+ * eBay (NEO-555, CONTRACT.md "Fake eBay"): exactly three reads NB makes
+ * (261330 from NEO-1182's app PR on),
  * pinned whole (path and query), so a miss can name nothing else:
  *
  *   GET ebay/api/sell/metadata/v1/shipping/marketplace/EBAY_US/get_shipping_services
