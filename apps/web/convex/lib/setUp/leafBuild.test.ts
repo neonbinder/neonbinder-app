@@ -15,11 +15,13 @@ import {
   HELD_REFUSALS,
   NO_SPORT_ON_SAVE,
   NO_SPORT_ON_SYNC,
+  NOTHING_BUILT,
   type CandidateBatch,
   type LeafBuildDeps,
   type ParallelBuildDeps,
 } from "./leafBuild";
 import { SOLO_STREAM_TIMEOUT_MESSAGE } from "./sentences";
+import { BLOCKED_NOTHING_BUILT } from "../parallelBuildRefusals";
 
 const LEAF = "leaf1" as Id<"selectorOptions">;
 const SPORT = "sport1" as Id<"selectorOptions">;
@@ -271,5 +273,109 @@ describe("buildParallelLeaf (the server's copy)", () => {
   test("a throw fails with the failedText", async () => {
     const deps = { buildParallel: vi.fn(async () => Promise.reject(new Error("boom"))) };
     expect(await buildParallelLeaf(deps as never, LEAF)).toEqual({ kind: "failed", failure: "Failed — boom" });
+  });
+});
+
+describe("buildParallelLeaf: what a built answer says (NEO-1107)", () => {
+  const answer = (result: Record<string, unknown>): ParallelBuildDeps => ({
+    buildParallel: vi.fn(async () => result as never),
+  });
+  const rebuild = {
+    status: "built",
+    mode: "rebuild",
+    copied: 3,
+    notCopied: 0,
+    skippedChangedSource: 0,
+    sidesFetched: ["bsc"],
+    extraOnMarketplace: { bsc: { count: 0, cards: [] }, sportlots: { count: 0, cards: [] } },
+    cards: { leftOff: [] },
+  };
+
+  test("nothing to say: built, with no note", async () => {
+    expect(await buildParallelLeaf(answer(rebuild), LEAF)).toEqual({ kind: "built" });
+  });
+
+  test("carries both sentences on the built outcome", async () => {
+    expect(
+      await buildParallelLeaf(
+        answer({
+          ...rebuild,
+          notCopied: 1,
+          cards: { leftOff: ["#9 Al Ash"] },
+          extraOnMarketplace: { bsc: { count: 1, cards: ["#12 Bo Birch"] }, sportlots: { count: 0, cards: [] } },
+        }),
+        LEAF,
+      ),
+    ).toEqual({
+      kind: "built",
+      note: {
+        check: "1 marketplace card couldn't be placed: #12 Bo Birch.",
+        leftOff: "1 card from its parent is on no list for this parallel and was left off: #9 Al Ash.",
+      },
+    });
+  });
+
+  test("a first build with no card copied and none added is failed, never built", async () => {
+    expect(await buildParallelLeaf(answer({ ...rebuild, copied: 0 }), LEAF)).toEqual({
+      kind: "failed",
+      failure: `Failed — ${NOTHING_BUILT}`,
+    });
+  });
+
+  test("a first build that only added the marketplace's own cards is built", async () => {
+    expect(
+      await buildParallelLeaf(answer({ ...rebuild, copied: 0, added: { count: 2, cards: [] } }), LEAF),
+    ).toEqual({ kind: "built" });
+  });
+
+  test("an add-only run that found no new card is built", async () => {
+    expect(
+      await buildParallelLeaf(
+        answer({ ...rebuild, mode: "addNew", copied: 0, added: { count: 0, cards: [] } }),
+        LEAF,
+        { linking: true },
+      ),
+    ).toEqual({ kind: "built" });
+  });
+
+  const nothingBuilt = {
+    ...rebuild,
+    status: "blocked",
+    blockedReason: BLOCKED_NOTHING_BUILT,
+    copied: 0,
+    notCopied: 4,
+    extraOnMarketplace: { bsc: { count: 1, cards: ["#12 Bo Birch"] }, sportlots: { count: 0, cards: [] } },
+    leftOutOnSource: { count: 1, cards: ["#5 Fay Fir"] },
+  };
+
+  test("a build refused for want of a card keeps what it couldn't place and what it left off", async () => {
+    expect(await buildParallelLeaf(answer(nothingBuilt), LEAF)).toEqual({
+      kind: "failed",
+      failure: `Blocked — ${BLOCKED_NOTHING_BUILT}`,
+      note: {
+        check: "1 marketplace card couldn't be placed: #12 Bo Birch.",
+        leftOff: "5 cards were left off, 4 on no list and 1 left out on its parent: #5 Fay Fir and 4 more.",
+      },
+    });
+  });
+
+  test("with nothing to place or left off, it is a plain failure", async () => {
+    expect(
+      await buildParallelLeaf(
+        answer({
+          ...nothingBuilt,
+          notCopied: 0,
+          extraOnMarketplace: rebuild.extraOnMarketplace,
+          leftOutOnSource: { count: 0, cards: [] },
+        }),
+        LEAF,
+      ),
+    ).toEqual({ kind: "failed", failure: `Blocked — ${BLOCKED_NOTHING_BUILT}` });
+  });
+
+  test("any other refusal carries no note", async () => {
+    expect(
+      await buildParallelLeaf(answer({ ...nothingBuilt, blockedReason: "this set has no Base yet" }), LEAF),
+    ).toEqual({ kind: "failed", failure: "Blocked — this set has no Base yet" });
   });
 });

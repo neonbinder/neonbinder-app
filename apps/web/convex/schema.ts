@@ -2096,6 +2096,11 @@ export const setUpFetchSourceValidator = v.union(
   v.literal("sportlots"),
   v.literal("checklist"),
 );
+/** NEO-1107: what a built parallel's row has to say (`lib/setUp/buildNote`). */
+export const setUpJobNoteValidator = v.object({
+  check: v.optional(v.string()),
+  leftOff: v.optional(v.string()),
+});
 
 /**
  * PR 451 (NEO-478) — where the operator's publisher checklist disagrees with
@@ -3330,6 +3335,10 @@ export default defineSchema({
     // What each source numbered the card, for the "Numbers didn't match" note.
     // The commit used to accept this and drop it.
     sourceNumbers: v.optional(sourceNumbersValidator),
+    // NEO-1107 — the number a parallel build lettered this card with
+    // (`bornVariationNumbers`, so held to a card number's cap). While
+    // `cardNumber` still equals it, `heldAsPrinted` reads `sourceNumbers`.
+    letteredNumber: v.optional(v.string()),
     // NEO-24: per-card override of marketplace-agnostic feature map. Inherits
     // merged ancestor `selectorOptions.features` at card-creation time
     // (`commitCardChecklist`). Subsequent edits via `setSelectorOptionFeature`
@@ -7892,6 +7901,10 @@ export default defineSchema({
     // scheduled tail (an agent's confirm). A literal, never an identity. Cleared with `confirmingUntil`.
     confirmingBy: v.optional(v.union(v.literal("browser"), v.literal("tail"))),
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
+    // NEO-1107: parallel builds only (built, or failed with no card written): the build's own
+    // sentences, ≤300 chars each. Run status, like `failure`: cleared by the next report, claim,
+    // retry or requeue, and purged with the run.
+    note: v.optional(setUpJobNoteValidator),
     attempts: v.number(), // bumped per claim; claim generation for report/retry
     // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third
     // fails the job. Reset by report, retry and a re-arm. Absent = 0.

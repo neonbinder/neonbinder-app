@@ -370,11 +370,11 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
 
     it("the explainer says 'each one' only when every parallel is copied", () => {
       expect(explainerText("Base")).toBe(
-        "Each one gets a fresh copy of Base's cards, linked to its own marketplace cards.",
+        "Each one gets the cards listed for it, matched to Base.",
       );
       expect(explainerText("Base", tally({ replaced: 3 }))).toBe(explainerText("Base"));
       expect(explainerText("Base", tally({ addOnly: 1, replaced: 2 }))).toBe(
-        "The rest get a fresh copy of Base's cards, linked to their own marketplace cards.",
+        "The rest get the cards listed for them, matched to Base.",
       );
       // Nothing left to copy: nothing to explain.
       expect(explainerText("Base", tally({ addOnly: 3 }))).toBe("");
@@ -429,7 +429,7 @@ describe("BaseParallelsBuildSection — what the operator sees", () => {
       screen.getByRole("heading", { name: "Parallels of Base" }),
     ).toBeTruthy();
     expect(screen.getByText(/2 parallels: 1 empty, 1 with cards\./)).toBeTruthy();
-    expect(screen.getByText(/Each one gets a fresh copy of Base/)).toBeTruthy();
+    expect(screen.getByText(/Each one gets the cards listed for it, matched to Base\./)).toBeTruthy();
     expect(button().textContent).toBe("Build 2 parallels from Base");
   });
 

@@ -270,7 +270,7 @@ test(
     // first parallel is built from it, and its copies carry the Base cards' No Team.
     // NEO-645: a copy's title carries the card's name (a real card name always goes in the title),
     // and "2026 Leaf Vivid <the parallel's name>" is already 69 characters, so both Clear Green
-    // copies run over 80 and the build stops on the Card titles dialog, which names them. "Not
+    // copies run over 80 (NEO-1107: each ends in "/1", the print run BSC gives every Clear Green card) and the build stops on the Card titles dialog, which names them. "Not
     // now" closes it and keeps the titles as they are (nothing was edited, so no confirm).
     await pick(page, "Variant Types", "Parallel", { search: false });
     await buildAll.click();
@@ -287,14 +287,14 @@ test(
     // tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5), to its end.
     await followParallelBuild(page, "Base", { what: "the parallels build stopping" });
     await expect(page.getByRole("heading", { name: /^Base parallels — stopped after [1-9][0-9]* of [0-9]+/ })).toBeVisible();
-    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toBeVisible();
-    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toContainText(`, ${ADDED} added that Base doesn't have`);
+    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length + ADDED} cards`)).toBeVisible();
+    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length + ADDED} cards`)).toContainText(`, ${ADDED} added that Base doesn't have`);
     const titles = page.getByRole("dialog", { name: "Card titles" });
     await expect(titles).toBeVisible();
     for (const player of BASE_CARDS) {
       const title = titles.getByRole("textbox", { name: `Title for #NNO ${player}`, exact: true });
       await expect(title).toBeVisible();
-      await expect(title).toHaveValue(new RegExp(`^2026 Leaf Vivid .* ${escapeRe(player)}$`));
+      await expect(title).toHaveValue(`2026 Leaf Vivid ${FIRST_PARALLEL} ${player} /1`);
     }
     await titles.getByRole("button", { name: "Not now", exact: true }).click();
     await expect(titles).toBeHidden();

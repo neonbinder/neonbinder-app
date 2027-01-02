@@ -74,6 +74,8 @@ export interface SetUpJobView {
   sourceLeafId?: SetId;
   status: "queued" | "building" | "parked" | "failed" | "built" | "skipped";
   failure?: string;
+  /** NEO-1107: what a built parallel says needs checking (`setUp.jobs`). */
+  check?: string;
   candidateBatchId?: string;
   sources?: Array<"bsc" | "sportlots" | "checklist">;
   /**

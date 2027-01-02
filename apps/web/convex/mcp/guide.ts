@@ -273,8 +273,15 @@ Fetch and Build It
 - A build row that set_setup lists as parked is waiting on Match Cards: see
   "Match Cards" below.
 - A build row that set_setup lists as failed: set_build_job with retry, once.
-  If it fails again, report it (its name and failure sentence) and go on.
-- A built row can hold none or only some of its cards. After the build,
+  If it fails again, report it (its name, failure sentence, and check and
+  leftOff when present; leftOff appears once no row is queued or building)
+  and go on.
+- set_setup's jobs.notes lists built parallels with something to say: check
+  (cards that couldn't be placed, or a parallel no marketplace lists, copied
+  from its parent without links) and leftOff (parent cards it doesn't hold;
+  it appears once no row is queued or building).
+  Put each in your report. A built row is not retried.
+- A built row can hold only some of its cards. After the build,
   call set_questions with limit 0, and again with continueCursor until complete
   is true: leaves[].total is the cards each row holds.
   Compare each parallel's with its offeredTotal from set_attributes (leafId is

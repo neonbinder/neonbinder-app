@@ -57,6 +57,38 @@ describe("deriveBuildRows", () => {
     expect(row.text).toBe("Didn't finish");
   });
 
+  test("a failed row names the cards it couldn't place (NEO-1107)", () => {
+    const [row] = deriveBuildRows(
+      [job({ name: "A", leafId: "a", status: "failed", failure: "Blocked.", check: "1 marketplace card couldn't be placed: #9 Player Z." })],
+      new Map(),
+    );
+    expect(row).toMatchObject({
+      state: "failed",
+      text: "Didn't finish. Blocked. · 1 marketplace card couldn't be placed: #9 Player Z.",
+    });
+  });
+
+  it("says after a built row what needs checking, and the row stays done (NEO-1107)", () => {
+    const check = "1 marketplace card couldn't be placed: #12 Al Ash.";
+    const rows = deriveBuildRows(
+      [
+        job({ name: "A", leafId: "a", status: "built", check }),
+        job({ name: "B", leafId: "b", status: "built", check }),
+        job({ name: "C", leafId: "c", status: "built" }),
+      ],
+      new Map([
+        ["a", facts(100)],
+        ["b", facts(10, 2)],
+        ["c", facts(5)],
+      ]),
+    );
+    expect(rows.map((r) => [r.state, r.text])).toEqual([
+      ["done", `Built 100 cards · ${check}`],
+      ["tidy", `Built · 2 cards left · ${check}`],
+      ["done", "Built 5 cards"],
+    ]);
+  });
+
   it("counts a built row's cards, or its cards left for Tidy Up", () => {
     const rows = deriveBuildRows(
       [job({ name: "A", leafId: "a", status: "built" }), job({ name: "B", leafId: "b", status: "built" }), job({ name: "C", leafId: "c", status: "built" })],

@@ -215,7 +215,7 @@ describe("CardChecklistItem — variation grouping (NEO-189)", () => {
     });
     // Composed as "<team> · /99 · Refractor · ..." — assert the whole line
     // rather than a lone getByText so the join-with-others is exercised too.
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("/99 · Refractor");
   });
 
@@ -432,7 +432,7 @@ describe("CardChecklistItem — NEO-208 pending team names", () => {
     const { container } = renderItem({
       card: makeCard({ pendingTeamNames: ["Yankees", "Mets"] }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe(
       "Yankees (unconfirmed) · Mets (unconfirmed)",
     );
@@ -440,11 +440,11 @@ describe("CardChecklistItem — NEO-208 pending team names", () => {
 
   it("puts pending names AFTER the other sub-line parts they follow, not on a line of their own", () => {
     // Composed into the same join as everything else, so the assertion is on
-    // the whole line: one truncated row of text, whatever it contains.
+    // the whole line: one element of text, whatever it contains.
     const { container } = renderItem({
       card: makeCard({ pendingTeamNames: ["Yankees"], printRun: 99 }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("Yankees (unconfirmed) · /99");
   });
 
@@ -453,16 +453,26 @@ describe("CardChecklistItem — NEO-208 pending team names", () => {
     // the obvious way to make them more prominent — fails here, which is the
     // point, since nothing else in the suite would notice.
     const { unmount } = renderItem();
-    const without = document.querySelectorAll(".truncate.min-h-\\[1rem\\]").length;
+    const without = document.querySelectorAll(".min-h-\\[1rem\\]").length;
     unmount();
 
     renderItem({
       card: makeCard({ pendingTeamNames: ["Yankees", "Mets", "Red Sox"] }),
     });
-    const with_ = document.querySelectorAll(".truncate.min-h-\\[1rem\\]").length;
+    const with_ = document.querySelectorAll(".min-h-\\[1rem\\]").length;
 
     expect(without).toBe(1);
     expect(with_).toBe(1);
+  });
+
+  it("wraps the sub-line and never clips it, so a print run and a variation name read whole (NEO-1107)", () => {
+    const { container } = renderItem({
+      card: makeCard({ pendingTeamNames: ["Yankees"], printRun: 10, cardVariation: "Image Variation" }),
+    });
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]")!;
+    expect(subtitle.textContent).toBe("Yankees (unconfirmed) · /10 · Image Variation");
+    expect(subtitle.className).toContain("wrap-break-word");
+    expect(subtitle.className).not.toMatch(/truncate|line-clamp|whitespace-nowrap|overflow-hidden/);
   });
 
   it("renders pending names as TEXT — never an anchor or a button", () => {
@@ -533,7 +543,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ attributes: ["AU"], features: { autographed: "On Card" } }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("On Card auto");
   });
 
@@ -541,7 +551,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ attributes: ["AU"], features: { autographed: "Sticker/Label" } }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("Sticker/Label auto");
   });
 
@@ -551,7 +561,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ features: { autographed: "None" } }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("");
   });
 
@@ -561,7 +571,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ autographType: "Unknown" }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("");
   });
 
@@ -572,7 +582,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
         attributes: ["AU"], features: { autographed: "On Card" },
       }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("On Card auto");
   });
 
@@ -583,7 +593,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
         features: { autographed: "None" },
       }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("");
   });
 
@@ -593,7 +603,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ attributes: ["RC"], features: { autographed: "On Card" } }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("");
   });
 
@@ -601,7 +611,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("");
   });
 
@@ -609,10 +619,10 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({ printRun: 99, attributes: ["AU"], features: { autographed: "On Card" } }),
     });
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("/99 · On Card auto");
     expect(
-      document.querySelectorAll(".truncate.min-h-\\[1rem\\]").length,
+      document.querySelectorAll(".min-h-\\[1rem\\]").length,
     ).toBe(1);
   });
 });
@@ -673,7 +683,7 @@ describe("CardChecklistItem — NEO-236 team names", () => {
       { printRun: 99 },
     );
 
-    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    const subtitle = container.querySelector(".min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe(
       "San Diego Padres, New York Yankees · /99",
     );
@@ -902,7 +912,7 @@ describe("CardChecklistItem — NEO-556 No Team", () => {
   });
 
   const subtitleOf = (container: HTMLElement) =>
-    container.querySelector(".truncate.min-h-\\[1rem\\]")?.textContent;
+    container.querySelector(".min-h-\\[1rem\\]")?.textContent;
 
   it("a card confirmed teamless reads 'No Team' where its team would be", () => {
     const { container } = renderItem({
@@ -915,7 +925,7 @@ describe("CardChecklistItem — NEO-556 No Team", () => {
     const { container } = renderItem({
       card: makeCard({ teamNoneConfirmedAt: 1, printRun: 99 }),
     });
-    const line = container.querySelector(".truncate.min-h-\\[1rem\\]")!;
+    const line = container.querySelector(".min-h-\\[1rem\\]")!;
     const marked = Array.from(line.querySelectorAll("span")).find((el) => el.textContent === "No Team");
     expect(marked).toBeTruthy();
     expect(marked!.className).toContain("text-ink-3");

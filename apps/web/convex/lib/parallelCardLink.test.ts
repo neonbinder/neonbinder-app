@@ -16,6 +16,7 @@ import {
   type LinkOptions,
 } from "./parallelCardLink";
 import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
+import { preferCardNumber } from "../../lib/cards/card-number";
 
 /**
  * NEO-915: the staff codes in force are a required option; these tests link with
@@ -247,6 +248,19 @@ describe("linkCardsToSide — several variations of one card, by variation name"
     ];
     const result = linkCardsToSide(nbCards, parallelCards);
     expect(result.outcomes.get("n1")).toEqual({ kind: "ambiguous" });
+  });
+});
+
+describe("linkCardsToSide — the several-variations tie-break reads names by their words (NEO-1107)", () => {
+  test("\"Image Var.\" narrows two same-number variations to \"Image Variation\"", () => {
+    const card = nb({ id: "n1", cardNumber: "38b", isVariation: true, cardVariation: "Image Var." });
+    const rows = [
+      // The blank name blocks neither, so both are candidates until the name narrows them.
+      fetched({ ref: "p1", cardNumber: "38b", isVariation: true }),
+      fetched({ ref: "p2", cardNumber: "38b", isVariation: true, cardVariation: "Image Variation" }),
+    ];
+    const result = linkCardsToSide([card], rows);
+    expect(result.outcomes.get("n1")).toEqual({ kind: "linked", card: rows[1], via: "key" });
   });
 });
 
@@ -965,6 +979,265 @@ describe("linkCardsToSide — the codes in force are the ones passed in (NEO-915
   });
 });
 
+const nbWho = (name: string) => ({ cardName: name, namesOnCard: [name] });
+const rowWho = (name: string) => ({ cardName: name, players: [name] });
+
+describe("linkCardsToSide — cards with no number (NEO-1107)", () => {
+  const team = (id: string, cardName: string, attributes?: string[]) =>
+    nb({ id, cardNumber: "NNO", cardName, namesOnCard: [], isTeamCard: true, ...(attributes ? { attributes } : {}) });
+  const row = (ref: string, cardName: string, attributes?: string[]) =>
+    fetched({ ref, cardNumber: "NNO", cardName, players: [], ...(attributes ? { attributes } : {}) });
+
+  test("a team card with no number is read by its title and claims no other row", () => {
+    const nbCards = [
+      team("car", "Test Racer Car"),
+      nb({ id: "a", cardNumber: "NNO", cardName: "Player A", namesOnCard: ["Player A"] }),
+    ];
+    const rows = [row("r1", "Test Racer Car"), fetched({ ref: "r2", cardNumber: "NNO", cardName: "Player A", players: ["Player A"] })];
+    const r = linkCardsToSide(nbCards, rows);
+    expect(r.outcomes.get("car")).toMatchObject({ kind: "linked", card: rows[0] });
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", card: rows[1] });
+  });
+
+  test("two team cards with no number and different titles are two keys", () => {
+    expect(cardKey(team("a", "Car One"))).not.toBe(cardKey(team("b", "Car Two")));
+  });
+
+  test("blank and NNO are both no number, and neither pairs a numbered row by number", () => {
+    const nbCards = [nb({ id: "a", cardNumber: "", cardName: "Player A", namesOnCard: ["Player A"] })];
+    const rows = [fetched({ ref: "r1", cardNumber: "NNO", cardName: "Player A", players: ["Player A"] })];
+    expect(linkCardsToSide(nbCards, rows).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+});
+
+describe("linkCardsToSide — tags break a tie (NEO-1107)", () => {
+  const card = (id: string, attributes: string[]) =>
+    nb({ id, cardNumber: "NNO", cardName: "Player A", namesOnCard: ["Player A"], attributes });
+  const row = (ref: string, attributes?: string[]) =>
+    fetched({ ref, cardNumber: "NNO", cardName: "Player A", players: ["Player A"], ...(attributes ? { attributes } : {}) });
+
+  test("equal tag sets settle two cards over two rows, ignoring the printing's chips", () => {
+    const rows = [row("plain", ["NUM"]), row("tagged", ["BTS", "NUM"])];
+    const r = linkCardsToSide([card("t", ["bts", "RC"]), card("p", ["SP", "unmatched-sl", "ref-collision"])], rows);
+    expect(r.outcomes.get("t")).toMatchObject({ kind: "linked", card: rows[1] });
+    expect(r.outcomes.get("p")).toMatchObject({ kind: "linked", card: rows[0] });
+    expect(r.contested).toEqual([]);
+  });
+
+  test("a side that sends no tag cannot settle a tie on tags", () => {
+    for (const tags of [undefined, ["SP", "RC", "unmatched-sl"]]) {
+      const rows = [row("r", tags)];
+      const r = linkCardsToSide([card("t", ["BTS"]), card("p", [])], rows);
+      expect(r.linked).toBe(0);
+      expect(r.outcomes.get("p")).toEqual({ kind: "ambiguous" });
+      expect(r.contested).toEqual(rows);
+    }
+  });
+
+  test("tags never block an exactly-one match", () => {
+    const r = linkCardsToSide([card("t", ["BTS"])], [row("r", ["IH"])]);
+    expect(r.outcomes.get("t")).toMatchObject({ kind: "linked" });
+  });
+
+  test("a tie tags cannot settle stays contested, in neither unclaimed nor tied", () => {
+    const rows = [row("r1", ["IH"]), row("r2", ["IH"])];
+    const r = linkCardsToSide([card("a", ["IH"]), card("b", ["IH"])], rows);
+    expect(r.linked).toBe(0);
+    expect(r.contested).toEqual(rows);
+    expect(r.unclaimed).toEqual([]);
+    expect(r.tied).toEqual([]);
+  });
+
+  test("a row one card wins on tags leaves the other card without it", () => {
+    const rows = [row("r", ["BTS"])];
+    const r = linkCardsToSide([card("t", ["BTS"]), card("p", [])], rows);
+    expect(r.outcomes.get("t")).toMatchObject({ kind: "linked" });
+    expect(r.outcomes.get("p")).toEqual({ kind: "ambiguous" });
+  });
+
+  test("a tie is not settled by elimination onto a row with other tags", () => {
+    const rows = [row("plain"), row("other", ["IH"])];
+    const r = linkCardsToSide([card("t", ["BTS"]), card("p", [])], rows);
+    expect(r.outcomes.get("p")).toMatchObject({ kind: "linked", card: rows[0] });
+    expect(r.outcomes.get("t")).toEqual({ kind: "ambiguous" });
+    expect(r.contested).toEqual([rows[1]]);
+  });
+});
+
+describe("linkCardsToSide — the variation's name is the key (NEO-1107)", () => {
+  const base = (id: string, cardNumber: string, cardVariation: string) =>
+    nb({ id, cardNumber, ...nbWho("Player A"), isVariation: true, cardVariation });
+  const row = (ref: string, cardNumber: string, cardVariation?: string) =>
+    fetched({ ref, cardNumber, ...rowWho("Player A"), isVariation: true, ...(cardVariation ? { cardVariation } : {}) });
+
+  test("letters shifted: each card takes the row of its own variation name", () => {
+    const rows = [row("image", "38b", "Image Variation")];
+    const r = linkCardsToSide([base("etch", "38b", "Etch Variation"), base("image", "38c", "Image Variation")], rows);
+    expect(r.outcomes.get("image")).toMatchObject({ kind: "linked", card: rows[0] });
+    expect(r.outcomes.get("etch")).toEqual({ kind: "none" });
+    expect(r.ownNumbers.get("image")).toBe("38b");
+    expect(r.contested).toEqual([]);
+  });
+
+  test("the same letter with a different name never links", () => {
+    const r = linkCardsToSide([base("a", "38b", "Etch Variation")], [row("r", "38b", "Image Variation")]);
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toHaveLength(1);
+  });
+
+  test("a bare number links on the name and hands back the bare number", () => {
+    const r = linkCardsToSide([base("a", "38c", "Image Variation")], [row("r", "38", "Image Variation")]);
+    expect(r.ownNumbers.get("a")).toBe("38");
+    expect(preferCardNumber(r.ownNumbers.get("a")!, "38c")).toBe("38c");
+  });
+
+  test("another letter needs the names equal, not only contained", () => {
+    const r = linkCardsToSide([base("a", "38c", "Image")], [row("r", "38b", "Throwback Image")]);
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["Image Variation", "Gold Wave Image Var."],
+    ["Image", "Image Variation"],
+    ["Etch Variations", "Etch VAR"],
+    ["Variation", "Image Variation"],
+  ])("the generic word says nothing: %s against %s is one variation", (mine, theirs) => {
+    const r = linkCardsToSide([base("a", "38b", mine)], [row("r", "38b", theirs)]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test("equal once the generic word is gone settles another letter", () => {
+    const r = linkCardsToSide([base("a", "38c", "Image Var.")], [row("r", "38b", "Image Variation")]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test.each([
+    ["Award Winner", "Etch Variation"],
+    ["Art Variation", "Heart Image Variation"],
+  ])("%s against %s differs: containment is by whole words", (mine, theirs) => {
+    const r = linkCardsToSide([base("a", "38b", mine)], [row("r", "38b", theirs)]);
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toHaveLength(1);
+  });
+
+  test("a blank name does not block the same number", () => {
+    const r = linkCardsToSide([base("a", "38b", "Etch Variation")], [row("r", "38b")]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+});
+
+describe("linkCardsToSide — the source's own reading (NEO-1107)", () => {
+  const listed = (cardNumber: string, name: string) => ({ cardNumber, cardName: name, players: [name] });
+
+  test("a name corrected in NB links by what the marketplace calls the card", () => {
+    const card = nb({ id: "a", cardNumber: "4", ...nbWho("Player Corrected"), asListed: listed("4", "Plyer Typo") });
+    const r = linkCardsToSide([card], [fetched({ ref: "r", cardNumber: "4", ...rowWho("Plyer Typo") })]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+    expect(r.ownNumbers.size).toBe(0);
+  });
+
+  test("a number the side also lists for the source card is not the copy's own, prefix link or not", () => {
+    const card = nb({ id: "a", cardNumber: "AB-X1", ...nbWho("Player A"), asListed: listed("AB--X1", "Player A") });
+    const r = linkCardsToSide([card], [fetched({ ref: "r", cardNumber: "AB--X1", ...rowWho("Player A") })]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked" });
+    expect(r.ownNumbers.size).toBe(0);
+  });
+
+  test("NB's strings are tried when the listed reading finds nothing", () => {
+    const card = nb({ id: "a", cardNumber: "4", ...nbWho("Player A"), asListed: listed("9", "Somebody Else") });
+    const r = linkCardsToSide([card], [fetched({ ref: "r", cardNumber: "4", ...rowWho("Player A") })]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+});
+
+describe("linkCardsToSide — the name tier (NEO-1107)", () => {
+  const card = (id: string, cardNumber: string) => nb({ id, cardNumber, ...nbWho("Player A") });
+  const row = (ref: string, cardNumber: string) => fetched({ ref, cardNumber, ...rowWho("Player A") });
+
+  test("22 pairs with DOM-AB by name, and hands back the letters", () => {
+    const r = linkCardsToSide([card("a", "22")], [row("r", "DOM-AB")]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "name" });
+    expect(r.ownNumbers.get("a")).toBe("DOM-AB");
+  });
+
+  test.each([
+    ["DK-38", "DK-38b", { nb: "DK-" }],
+    ["38b", "DK-38", { fetched: "DK-" }],
+  ])("%s against %s is one stem once the set's prefix is off, never by name", (mine, theirs, prefixes) => {
+    const r = linkCardsToSide([card("a", mine)], [row("r", theirs)], prefixes);
+    expect(r.outcomes.get("a")?.kind).not.toBe("linked");
+  });
+
+  test("two numbers of one kind never pair by name", () => {
+    expect(linkCardsToSide([card("a", "38")], [row("r", "250")]).outcomes.get("a")).toEqual({ kind: "none" });
+  });
+
+  test("two cards of the player on either side is a tie", () => {
+    expect(linkCardsToSide([card("a", "22"), card("b", "23")], [row("r", "DOM-AB")]).linked).toBe(0);
+    expect(linkCardsToSide([card("a", "22")], [row("r", "DOM-AB"), row("s", "DOM-CD")]).linked).toBe(0);
+  });
+});
+
+describe("linkCardsToSide — a partial list has no name tier (NEO-1107)", () => {
+  test("partialList leaves a name-only pair across two kinds of number unlinked", () => {
+    const nbCards = [nb({ id: "a", cardNumber: "22", ...nbWho("Player A") })];
+    const rows = [fetched({ ref: "r", cardNumber: "DOM-AB", ...rowWho("Player A") })];
+    const r = linkCardsToSideWith(nbCards, rows, {}, { nameTags: STARTING_NAME_TAGS, partialList: true });
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toEqual(rows);
+  });
+});
+
+describe("linkCardsToSide — variation names as production's containment reads them (NEO-1107)", () => {
+  const base = (id: string, cardNumber: string, cardVariation: string) =>
+    nb({ id, cardNumber, ...nbWho("Player A"), isVariation: true, cardVariation });
+  const row = (ref: string, cardNumber: string, cardVariation?: string) =>
+    fetched({ ref, cardNumber, ...rowWho("Player A"), isVariation: true, ...(cardVariation ? { cardVariation } : {}) });
+
+  test("one label inside the other, mid-word, is one variation", () => {
+    const r = linkCardsToSide([base("a", "38b", "Throwback Uniform")], [row("r", "38b", "Throwback Uniforms")]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test("two plain Variation labels are equal, so they break a tie", () => {
+    const rows = [row("blank", "38b"), row("plain", "38b", "Variation")];
+    const r = linkCardsToSide([base("a", "38b", "Variation")], rows);
+    expect(r.outcomes.get("a")).toEqual({ kind: "linked", card: rows[1], via: "key" });
+  });
+});
+
+describe("linkCardsToSide — variation names bind only a card named by this marketplace (NEO-1107)", () => {
+  const card = nb({ id: "a", cardNumber: "38b", ...nbWho("Player A"), isVariation: true, cardVariation: "Photo Variation" });
+  const rows = [
+    fetched({ ref: "r", cardNumber: "38b", ...rowWho("Player A"), isVariation: true, cardVariation: "Image Variation" }),
+  ];
+
+  test("a card not named by this marketplace links on number and player, as main", () => {
+    const r = linkCardsToSideWith([card], rows, {}, { nameTags: STARTING_NAME_TAGS, variationNamesFrom: new Set() });
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test("a card named by this marketplace does not", () => {
+    const r = linkCardsToSideWith([card], rows, {}, { nameTags: STARTING_NAME_TAGS, variationNamesFrom: new Set(["a"]) });
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+  });
+
+  const shifted = [
+    fetched({ ref: "r", cardNumber: "38c", ...rowWho("Player A"), isVariation: true, cardVariation: "Image Variation" }),
+  ];
+
+  test("a card not named by this marketplace crosses two letters, as main", () => {
+    const r = linkCardsToSideWith([card], shifted, {}, { nameTags: STARTING_NAME_TAGS, variationNamesFrom: new Set() });
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+    expect(r.ownNumbers.get("a")).toBe("38c");
+  });
+
+  test("a card named by this marketplace needs equal names to cross letters", () => {
+    const r = linkCardsToSideWith([card], shifted, {}, { nameTags: STARTING_NAME_TAGS, variationNamesFrom: new Set(["a"]) });
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+  });
+});
+
 describe("linkCardsToSide — NEO-1109: a tag written after a comma on the fetched name", () => {
   test("a card known by its card name links the fetched \"Mike Trout, ERR\"", () => {
     const fetchedCards = [fetched({ ref: "p1", cardName: "Mike Trout, ERR", players: [] })];
@@ -984,5 +1257,77 @@ describe("linkCardsToSide — NEO-1109: a tag written after a comma on the fetch
       fetchedCards,
     );
     expect(result.outcomes.get("n1")).toEqual({ kind: "linked", card: fetchedCards[0], via: "key" });
+  });
+});
+
+describe("linkCardsToSide — NEO-1107: numbers that differ only in capitals", () => {
+  const link = (cards: LinkableNbCard[], rows: FetchedParallelCard[]) => {
+    const { outcomes } = linkCardsToSide(cards, rows);
+    return cards.map((c) => {
+      const outcome = outcomes.get(c.id);
+      return outcome?.kind === "linked" ? outcome.card.ref : outcome?.kind;
+    });
+  };
+  const card = (id: string, cardNumber: string, who: string, isVariation = false) =>
+    nb({ id, cardNumber, cardName: who, namesOnCard: [who], isVariation });
+  const listedRow = (ref: string, cardNumber: string, who: string, isVariation = false) =>
+    fetched({ ref, cardNumber, cardName: who, players: [who], isVariation });
+
+  test("a regular card's number is not its variation's twin", () => {
+    expect(
+      link(
+        [card("n1", "Ab-402", "Bo Baker"), card("n2", "AB-402", "Bo Baker", true)],
+        [listedRow("o1", "AB-402", "Bo Baker")],
+      ),
+    ).toEqual(["o1", "none"]);
+  });
+
+  test("two players on twin numbers each take their own row, whatever its capitals", () => {
+    expect(
+      link(
+        [card("n1", "SA-JD", "Jo Dane"), card("n2", "SA-Jd", "Jim Dodd")],
+        [listedRow("o1", "SA-JD", "Jo Dane"), listedRow("o2", "SA-JD", "Jim Dodd")],
+      ),
+    ).toEqual(["o1", "o2"]);
+  });
+
+  test("one player's cards 1a and 1A are never folded together", () => {
+    const both = [card("n1", "1a", "Bo Baker"), card("n2", "1A", "Bo Baker")];
+
+    expect(link(both, [listedRow("o1", "1A", "Bo Baker")])).toEqual(["none", "o1"]);
+    expect(
+      link([both[1]], [listedRow("o1", "1a", "Bo Baker"), listedRow("o2", "1A", "Jo Dane")]),
+    ).toEqual(["none"]);
+  });
+
+  test("one player's two variations on a twin number pair by name", () => {
+    const named = (id: string, name: string) => ({
+      ...card(id, "Ab-402", "Bo Baker", true),
+      cardVariation: name,
+    });
+    const rowNamed = (ref: string, name: string) => ({
+      ...listedRow(ref, "AB-402", "Bo Baker", true),
+      cardVariation: name,
+    });
+    const cards = [
+      named("n1", "Sepia"),
+      named("n2", "Image"),
+      card("n3", "AB-402", "Jo Dane", true),
+    ];
+
+    expect(link(cards, [rowNamed("o1", "Image"), rowNamed("o2", "Sepia")])).toEqual([
+      "o2",
+      "o1",
+      "none",
+    ]);
+  });
+
+  test("a card takes neither of its player's two twin rows", () => {
+    expect(
+      link(
+        [card("n1", "Ab-1", "Bo Baker")],
+        [listedRow("o1", "AB-1", "Bo Baker"), listedRow("o2", "aB-1", "Bo Baker")],
+      ),
+    ).toEqual(["none"]);
   });
 });

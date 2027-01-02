@@ -11,16 +11,21 @@
 //      starter and no marketplace field. `set_fetch` answers `{ requested: true }` and the server's
 //      fetch driver asks the lists once more and settles (polled through `set_setup`).
 //   3. `set_build` (no `parallelSourceId`: the set has a Base) answers `{ built: true, … }` with the
-//      two rows it queued, and the server builds both (polled through `set_setup`). Pressed again on
-//      the finished set it answers `{ built: false, reason }` as data. `set_build_job` with a jobId
+//      three rows it queued, and the server builds them all (polled through `set_setup`). NEO-1107:
+//      the third is Stars Gold, a parallel of Stars with a checklist section of its own (one of
+//      Stars' two cards, and one card Stars doesn't have). `set_setup` reads it built, not failed,
+//      with one note naming the Stars card it doesn't hold (`leftOff`). `set_build` pressed again on
+//      the finished set answers `{ built: false, reason }` as data. `set_build_job` with a jobId
 //      that is no build row, and with an action that is neither retry nor skip, is a tool error
 //      (`isError: true`, no result), never a pass, and changes nothing.
-//   4. The page proves it: the Build step, opened by its URL, reads "Built 2 of 2", "Base: Built 2
-//      cards" and "Stars: Built 2 cards"; Back returns to API Keys, where the key is revoked.
+//   4. The page proves it: the Build step, opened by its URL, reads "Built 3 of 3" and "Built 2
+//      cards" for Base, Stars and Stars Gold; Back returns to API Keys, where the key is revoked;
+//      the Set Builder's Stars Gold holds exactly its section's two cards (NEO-1107).
 //
 // R2: the fetch poll waits for the ask `set_fetch` itself started (asks + 1, settled), so a no-op
 // `set_fetch` leaves it red; the build poll starts from zero built rows read before `set_build`;
 // each refusal is followed by a read that the rows are unchanged; the ledger is read on the page.
+// A parallel copied whole from Stars also holds two cards, so Stars Gold is read card by card.
 //
 // NO MARKETPLACE IDS, ON PURPOSE: nothing beneath the set carries a marketplace id, so the fetch
 // driver has no line to ask a marketplace for and settles on our own work, and every row builds from
@@ -41,10 +46,12 @@
 // FIXTURE (R7a, SET-REGISTRY.md prefix `msu`): ONE hand-made set per attempt, `msu<token>`, under
 // the REAL `Baseball` › 2024 › `Topps`, made as `suc`'s is (an empty `Insert` type, then a `Base`
 // type by hand, no marketplace id anywhere beneath it). The checklist is pasted in the wizard and
-// KEPT: `BASE CARDS` (#1 Gunnar Henderson, #2 Colt Keith) and `STARS` (#SC-1 Gunnar Henderson,
-// #SC-2 Colt Keith), each `No Team` (a claim, so no card is asked anything and both rows build
-// clean; the seed holds each name once, read only). Map Base links BASE CARDS; Reconcile inserts
-// keeps STARS as the insert `Stars`; `set_build` COMMITS the four cards, which are DELETED at the end so
+// KEPT: `BASE CARDS` (#1 Gunnar Henderson, #2 Colt Keith), `STARS` (#SC-1 Gunnar Henderson,
+// #SC-2 Colt Keith) and `STARS GOLD` (#SC-1 Gunnar Henderson, #SC-3 Aaron Judge), each `No Team`
+// (a claim, so no card is asked anything and every row builds clean; the seed holds each name once,
+// read only). Map Base links BASE CARDS; Reconcile inserts keeps the inserts `Stars` and `Stars
+// Gold`; Group Parallels saves its suggestion, Stars Gold under Stars (equal counts, NEO-854);
+// `set_build` COMMITS the six cards, which are DELETED at the end so
 // no catalogue player keeps a card here. The set, its rows, its checklist and its finished run stand
 // (per attempt, read by no other spec). Re-runnable without a re-seed.
 //
@@ -72,6 +79,14 @@ const INSERT = {
     { number: "SC-2", player: "Colt Keith" },
   ],
 } as const;
+/** NEO-1107: a parallel of the insert whose own section lists one of its two cards and one new one. */
+const PARALLEL = {
+  section: "STARS GOLD",
+  name: "Stars Gold",
+  cards: [INSERT.cards[0], { number: "SC-3", player: "Aaron Judge" }],
+  leftOff: INSERT.cards[1],
+} as const;
+const ROWS = ["Base", INSERT.name, PARALLEL.name] as const;
 
 type Counts = { queued: number; building: number; parked: number; failed: number; built: number; skipped: number };
 type Setup = {
@@ -83,12 +98,12 @@ type Setup = {
   parallelSource: unknown;
   checklistStored: boolean;
   fetch: { driver: { listsState: string; asks: number; settledAsk: number; askAgain: boolean; retrying: boolean } };
-  jobs: { counts: Counts; open: unknown[] };
+  jobs: { counts: Counts; open: unknown[]; notes: unknown[] };
 };
 const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
 
 test(
-  "MCP — an admin's API key fetches and builds a set's Set Up over the remote endpoint with no wizard open, and the Build step shows every row built (NEO-940)",
+  "MCP — an admin's API key fetches and builds a set's Set Up over the remote endpoint with no wizard open, and the Build step shows every row built (NEO-940, NEO-1107)",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const SET = `msu${env.ATTEMPT_TOKEN}`;
@@ -119,9 +134,11 @@ test(
       const preview = page.getByRole("dialog", { name: "Checklist preview" });
       await preview
         .getByRole("textbox", { name: "Paste the set's checklist" })
-        .fill(["BASE CARDS", ...BASE.map(line), INSERT.section, ...INSERT.cards.map(line), ""].join("\n"));
-      await expect(preview.getByText("2 sections", { exact: true })).toBeVisible();
-      await expect(preview.getByText("4 cards", { exact: true })).toBeVisible();
+        .fill(
+          ["BASE CARDS", ...BASE.map(line), ...[INSERT, PARALLEL].flatMap((s) => [s.section, ...s.cards.map(line)]), ""].join("\n"),
+        );
+      await expect(preview.getByText("3 sections", { exact: true })).toBeVisible();
+      await expect(preview.getByText("6 cards", { exact: true })).toBeVisible();
       await preview.getByRole("button", { name: "Save checklist" }).click();
       await expect(preview).toBeHidden();
       await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
@@ -133,15 +150,21 @@ test(
       await setUpNext(page).click();
 
       // Map Base saves its lone pre-pick, BASE CARDS, and goes on (NEO-724) to Reconcile inserts,
-      // where STARS opens kept as its own insert (NEO-1108).
+      // where STARS and STARS GOLD open kept as their own inserts (NEO-1108).
       await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-      await expectKeptLists(page, [INSERT]);
-      await expect(setUpNext(page, "Save 1 set")).not.toHaveAttribute("aria-disabled", "true");
-      await setUpNext(page, "Save 1 set").click();
+      await expectKeptLists(page, [INSERT, PARALLEL]);
+      await expect(setUpNext(page, "Save 2 sets")).not.toHaveAttribute("aria-disabled", "true");
+      await setUpNext(page, "Save 2 sets").click();
 
+      // Group Parallels suggests Stars Gold under Stars (2 cards each); its Save makes it a parallel.
       await expect(page.getByRole("heading", { name: "Group Parallels" }).first()).toBeVisible();
-      await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
-      await setUpNext(page).click();
+      await expect(
+        page
+          .getByRole("group", { name: `Parallels of "${INSERT.name}"`, exact: true })
+          .getByRole("button", { name: `${PARALLEL.name} Suggested`, exact: true }),
+      ).toBeVisible();
+      await expect(setUpNext(page, "Save 1 change")).not.toHaveAttribute("aria-disabled", "true");
+      await setUpNext(page, "Save 1 change").click();
 
       // Attributes: Build it is offered and NOT pressed; the client presses it instead.
       await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
@@ -176,7 +199,7 @@ test(
         facts: { setName: SET, year: "2024", hasBase: true, hasInsertType: true, hasParallelType: false },
         parallelSource: null,
         checklistStored: true,
-        jobs: { counts: NONE, open: [] },
+        jobs: { counts: NONE, open: [], notes: [] },
       });
       expect(JSON.stringify(before), "set_setup names no actor, session, starter or marketplace field").not.toMatch(
         /"(actorUserId|actorId|executorSession|startedByUserId|sessionId|platform\w*)"\s*:/,
@@ -191,17 +214,35 @@ test(
         .poll(async () => (await setupNow()).fetch.driver, { timeout: MCP_BUDGET, intervals: [250] })
         .toEqual({ listsState: "done", asks: asks + 1, settledAsk: asks + 1, askAgain: false, retrying: false });
 
-      // ══ 5. SET_BUILD: both rows queued, then built by the server ══
+      // ══ 5. SET_BUILD: every row queued, then built by the server ══
       const started = await client.call("set_build", { setId });
-      expect(started).toEqual({ built: true, runId: expect.any(String), created: 2, hasMore: false });
-      // R5: the server builds the two checklist rows one at a time (one checklist job at a time), so
-      // each row is its own 7 s step, as `followParallelBuild` takes a parallel build one row at a
+      expect(started).toEqual({ built: true, runId: expect.any(String), created: ROWS.length, hasMore: false });
+      // R5: the server builds the two checklist rows one at a time (one checklist job at a time) and
+      // the parallel after its source, so each row is its own 7 s step, as `followParallelBuild` takes a parallel build one row at a
       // time (NEO-722). Measured on this worktree's deployment: 2.9 s and 2.7 s a row, the second done
       // 5.7 s after set_build; one set_setup call is about 0.55 s, so the poll reads every 250 ms.
       const counts = async () => (await setupNow()).jobs.counts;
       const poll = { timeout: MCP_BUDGET, intervals: [250] };
-      await expect.poll(async () => { const c = await counts(); return c.built >= 1 || c.failed > 0; }, poll).toBe(true);
-      await expect.poll(counts, poll).toEqual({ ...NONE, built: 2 });
+      for (let row = 1; row < ROWS.length; row++) {
+        await expect.poll(async () => { const c = await counts(); return c.built >= row || c.failed > 0; }, poll).toBe(true);
+      }
+      await expect.poll(counts, poll).toEqual({ ...NONE, built: ROWS.length });
+      // NEO-1107: the parallel's row is built with one note, the Stars card its section doesn't list
+      // (read once below, after the refusals).
+      // Nothing to act on (`check`), and no other row has anything to say.
+      const jobsBuilt = {
+        counts: { ...NONE, built: ROWS.length },
+        open: [],
+        openTruncated: false,
+        notes: [
+          {
+            jobId: expect.any(String),
+            name: PARALLEL.name,
+            leftOff: `1 card from its parent is on no list for this parallel and was left off: #${PARALLEL.leftOff.number} ${PARALLEL.leftOff.player}.`,
+          },
+        ],
+        notesTruncated: false,
+      };
 
       // Pressed again on the finished build: refused as data, not a thrown tool error.
       const again = await client.call("set_build", { setId });
@@ -214,21 +255,18 @@ test(
       expect(await client.toolError("set_build_job", { jobId: `notajob${env.ATTEMPT_TOKEN}`, action: "rebuild" })).toMatch(
         /action/,
       );
-      expect((await setupNow()).jobs, "the refusals changed nothing").toEqual({
-        counts: { ...NONE, built: 2 },
-        open: [],
-        openTruncated: false,
-      });
+      expect((await setupNow()).jobs, "every row still built, the parallel's with its note: the refusals changed nothing").toEqual(jobsBuilt);
 
-      // ══ 7. THE PAGE: the Build step's ledger shows both rows built ══
+      // ══ 7. THE PAGE: the Build step's ledger shows every row built ══
       await page.goto(`${buildStep.pathname}${buildStep.search}`);
       await expect(setUpStepHeading(page, "Build")).toBeVisible();
       const ledger = buildResults(page);
-      await expect(ledger.getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText("Base: Built 2 cards");
-      await expect(ledger.getByRole("listitem").filter({ hasText: new RegExp(`^${INSERT.name}: `) })).toHaveText(
-        `${INSERT.name}: Built 2 cards`,
-      );
-      await expect(page.getByText("Built 2 of 2", { exact: true }).first()).toBeVisible();
+      for (const row of ROWS) {
+        await expect(ledger.getByRole("listitem").filter({ hasText: new RegExp(`^${row}: `) })).toHaveText(
+          `${row}: Built 2 cards`,
+        );
+      }
+      await expect(page.getByText(`Built ${ROWS.length} of ${ROWS.length}`, { exact: true }).first()).toBeVisible();
 
       // Navigation lives in the URL: Back returns to API Keys, where the key is revoked.
       await page.goBack();
@@ -236,9 +274,27 @@ test(
       await revokeApiKey(page, keyName);
       keyLive = false;
 
-      // ══ 8. TIDY: the cards name catalogue players, so they go (the set and its run stand) ══
+      // ══ 8. THE PARALLEL'S CARDS: its section's two, and not the Stars card it doesn't list ══
       await page.goto("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible();
+      await drillToCustom(page, { ...target, variantType: "Insert", variant: INSERT.name });
+      // Stars does hold the card its parallel left off (R2: the pair of the count below).
+      await expect(editCardButton(page, PARALLEL.leftOff.number)).toBeVisible();
+      await columnOption(page, "Parallels", PARALLEL.name).click();
+      for (const card of PARALLEL.cards) {
+        await expect(
+          page.getByRole("button", { name: `Edit card ${card.number}, ${card.player}`, exact: true }),
+        ).toBeVisible();
+      }
+      await expect(editCardButton(page, PARALLEL.leftOff.number)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Edit card / })).toHaveCount(PARALLEL.cards.length);
+
+      // ══ 9. TIDY: the cards name catalogue players, so they go (the set and its run stand) ══
+      for (const card of PARALLEL.cards) {
+        await deleteCardButton(page, card.number).click();
+        await confirmDeleteCardButton(page, card.number).click();
+        await expect(editCardButton(page, card.number)).toHaveCount(0);
+      }
       await drillToCustom(page, { ...target, variantType: "Insert", variant: INSERT.name });
       for (const card of INSERT.cards) {
         await deleteCardButton(page, card.number).click();

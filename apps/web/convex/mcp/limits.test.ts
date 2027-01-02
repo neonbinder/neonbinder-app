@@ -56,6 +56,15 @@ const takeFull = (
 const takeSession = (t: ReturnType<typeof newT>, subject: string) =>
   t.run(async (ctx) => takeMcpSession(ctx as never, subject));
 
+// The budgets refill with time, so a slow machine could refill one mid-test:
+// the clock stands still, and `later` alone moves it.
+beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 const ME = { subject: "user_a", credentialId: "ak_a" };
 
 describe("takeMcpCall", () => {

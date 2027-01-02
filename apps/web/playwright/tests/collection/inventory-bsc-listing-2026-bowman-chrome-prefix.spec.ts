@@ -16,8 +16,8 @@
 //      spec asserts it and cannot silently stop testing it.
 //      NEO-917: BSC's Chrome lists two cards Base doesn't have, and the build keeps
 //      them as Chrome's own cards under BSC's numbers (`#BCV-41`, `#BCV-53`): "Built
-//      198 cards, ..., 2 added that Base doesn't have", the two named under "Added (2)",
-//      and Chrome holds 200.
+//      200 cards, ..., 2 added that Base doesn't have" (NEO-1107: the count is what
+//      Chrome holds), the two named under "Added (2)".
 //   2. A collector names themselves on the public profile (Admin names a
 //      collector by display name, else @username), makes a box, puts a common
 //      price on the checklist, starts syncing, stocks one copy each of #26 Dak
@@ -386,7 +386,7 @@ async function buildFixture(page: Page, env: FlowEnv): Promise<void> {
     await expect(noCards).toBeVisible();
     await page.getByRole("button", { name: "Build from Base", exact: true }).click();
     // One BSC read; the checklist fills when the build lands.
-    const builtNotice = page.getByRole("status").filter({ hasText: new RegExp(`^${PARALLEL} — Built ${COPIED_CARDS} cards`) });
+    const builtNotice = page.getByRole("status").filter({ hasText: new RegExp(`^${PARALLEL} — Built ${CHROME_CARDS} cards`) });
     await expectAfterMarketplace(page, builtNotice, {
       platform: BSC,
       what: "the Chrome build's BSC read",
@@ -402,12 +402,14 @@ async function buildFixture(page: Page, env: FlowEnv): Promise<void> {
     // NEO-917: the notice says BSC's own cards were added, none of them left out on BSC...
     await expect(builtNotice).toContainText(`, ${CHROME_OWN_CARDS.length} added that Base doesn't have`);
     await expect(builtNotice).not.toContainText("on BSC that Base doesn't have");
-    // ...and its disclosure names them.
-    const seeCards = builtNotice.getByRole("button", { name: SEE_CARDS, expanded: false });
+    // ...and its disclosure names them. The button and lists sit beside the live
+    // sentence, in the group it names.
+    const noticeBox = page.getByRole("group", { name: new RegExp(`^${PARALLEL} — Built ${CHROME_CARDS} cards`) });
+    const seeCards = noticeBox.getByRole("button", { name: SEE_CARDS, expanded: false });
     await seeCards.click();
-    await expect(builtNotice.getByText(`Added (${CHROME_OWN_CARDS.length})`, { exact: true })).toBeVisible();
+    await expect(noticeBox.getByText(`Added (${CHROME_OWN_CARDS.length})`, { exact: true })).toBeVisible();
     for (const card of CHROME_OWN_CARDS) {
-      await expect(builtNotice.getByRole("listitem").filter({ hasText: `${card.number} ${card.player}` })).toBeVisible();
+      await expect(noticeBox.getByRole("listitem").filter({ hasText: `${card.number} ${card.player}` })).toBeVisible();
     }
   }
   await expect(someCard).toBeVisible();

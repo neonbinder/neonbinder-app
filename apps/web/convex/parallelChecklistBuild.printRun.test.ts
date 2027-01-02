@@ -296,7 +296,10 @@ describe("buildParallelChecklist — print runs from the parallel's linked check
     expect(copies.map((c) => c.cardNumber).sort()).toEqual(["89B-1", "89B-2"]);
   });
 
-  test("a row whose remainder differs does not change the number", async () => {
+  // NEO-1107 — the section is the parallel's own card list: a row the linker
+  // cannot pair with the Base card (both lettered, different numbers) is a card
+  // of its own, and the Base card the section does not list is left off.
+  test("a row whose remainder differs is its own card, never a renumbered copy", async () => {
     const t = convexTest(schema, modules);
     const { set, source, parallel } = await seed(t, "baseParallel");
     await card(t, source, "89B-1", "Joe Montana");
@@ -306,13 +309,14 @@ describe("buildParallelChecklist — print runs from the parallel's linked check
       row("89M-9", "Jerry Rice", 5),
     ]);
 
-    await build(t, parallel);
+    const result = await build(t, parallel);
 
     const copies = await cardsOn(t, parallel);
     expect(Object.fromEntries(copies.map((c) => [c.cardName, c.cardNumber]))).toEqual({
       "Joe Montana": "89M-1",
-      "Jerry Rice": "89B-2",
+      "Jerry Rice": "89M-9",
     });
+    expect(result).toMatchObject({ copied: 1, notCopied: 1, added: { count: 1 } });
   });
 
   test("a player with two cards is a tie: neither takes a run, and the row falls under the share", async () => {
@@ -341,16 +345,21 @@ describe("buildParallelChecklist — print runs from the parallel's linked check
     expect((await rowOf(t, parallel))!.printRun).toBeUndefined();
   });
 
-  test("a pair whose players disagree gives no run", async () => {
+  test("a row naming another player gives the copy no run: it is its own card", async () => {
     const t = convexTest(schema, modules);
     const { set, source, parallel } = await seed(t, "baseParallel");
     await card(t, source, "1", "Joe Montana");
-    await linkChecklist(t, set, parallel, "1989 Pro Set Base Mini", [row("1", "Someone Else", 5)]);
+    await linkChecklist(t, set, parallel, "1989 Pro Set Base Mini", [
+      row("1", "Someone Else", 5),
+      row("M-2", "Joe Montana"),
+    ]);
 
     await build(t, parallel);
 
-    const [copy] = await cardsOn(t, parallel);
-    expect(copy.printRun).toBeUndefined();
+    expect(runsByName(await cardsOn(t, parallel))).toEqual({
+      "Joe Montana": undefined,
+      "Someone Else": 5,
+    });
   });
 
   test("a run outside 1..MAX never reaches a card (stored rows can predate the check)", async () => {

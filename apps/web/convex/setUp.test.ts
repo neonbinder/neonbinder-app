@@ -963,6 +963,80 @@ describe("report", () => {
     expect(job?.failure).toHaveLength(300);
   });
 
+  test("failed with a note: a parallel that wrote no card keeps what to check (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId, attempt } = await claimed(t);
+    const note = { check: "x".repeat(500) };
+    await report(t, jobId, { kind: "failed", failure: "Blocked — nothing to build.", note }, attempt);
+    expect((await statusOf(t, jobId))?.note?.check).toHaveLength(300);
+    expect(byName(await jobsOf(t, w.set), "Base").check).toHaveLength(300);
+  });
+
+  test("a reported note is stripped and cut by code point, never through an emoji (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await claimed(t);
+    const emoji = "\u{1F525}";
+    const note = { check: `\u200B${"x".repeat(299)}${emoji}tail`, leftOff: "Di\u200B Dale" };
+    await report(t, jobId, { kind: "built", note }, attempt);
+    const stored = (await statusOf(t, jobId))?.note;
+    expect(stored?.check).toBe(`${"x".repeat(299)}${emoji}`);
+    expect(stored?.leftOff).toBe("Di Dale");
+  });
+
+  describe("a built parallel's note (NEO-1107)", () => {
+    const note = { check: "1 marketplace card couldn't be placed: #1 Al Ash.", leftOff: "Left off." };
+
+    test("is kept on the job, and the ledger's row carries the check sentence only", async () => {
+      const t = convexTest(schema, modules);
+      const { w, jobId, attempt } = await claimed(t);
+      await report(t, jobId, { kind: "built", note }, attempt);
+      expect((await statusOf(t, jobId))?.note).toEqual(note);
+      const row = byName(await jobsOf(t, w.set), "Base");
+      expect(row.check).toBe(note.check);
+      expect(row).not.toHaveProperty("note");
+      expect(row).not.toHaveProperty("leftOff");
+    });
+
+    test("each sentence is cut at 300 characters", async () => {
+      const t = convexTest(schema, modules);
+      const { jobId, attempt } = await claimed(t);
+      await report(t, jobId, { kind: "built", note: { check: "x".repeat(500), leftOff: "y".repeat(500) } }, attempt);
+      const job = await statusOf(t, jobId);
+      expect(job?.note?.check).toHaveLength(300);
+      expect(job?.note?.leftOff).toHaveLength(300);
+    });
+
+    test("a built report with no note leaves none", async () => {
+      const t = convexTest(schema, modules);
+      const { w, jobId, attempt } = await claimed(t);
+      await report(t, jobId, { kind: "built" }, attempt);
+      expect(await statusOf(t, jobId)).not.toHaveProperty("note");
+      expect(byName(await jobsOf(t, w.set), "Base")).not.toHaveProperty("check");
+    });
+
+    test("is cleared when the finished run is requeued", async () => {
+      const t = convexTest(schema, modules);
+      const { jobId, attempt } = await claimed(t);
+      await report(t, jobId, { kind: "built", note }, attempt);
+      const runId = (await statusOf(t, jobId))!.runId;
+      await t.mutation(internal.setUp.continueGo, { runId, rearmedAt: Date.now() + 1_000 });
+      const job = await statusOf(t, jobId);
+      expect(job?.status).toBe("queued");
+      expect(job).not.toHaveProperty("note");
+    });
+
+    test("is cleared by a claim and by a retry", async () => {
+      const t = convexTest(schema, modules);
+      const { jobId } = await claimed(t);
+      await t.run(async (ctx) => ctx.db.patch(jobId, { status: "queued", leaseExpiresAt: undefined, note }));
+      await asAdmin(t).mutation(api.setUp.claim, { jobId });
+      expect(await statusOf(t, jobId)).not.toHaveProperty("note");
+      await t.run(async (ctx) => ctx.db.patch(jobId, { status: "failed", failure: "no", note }));
+      await asAdmin(t).mutation(api.setUp.retry, { jobId });
+      expect(await statusOf(t, jobId)).not.toHaveProperty("note");
+    });
+  });
+
   test("a job that is not building (queued, built, failed) refuses a report", async () => {
     const t = convexTest(schema, modules);
     const { jobId, attempt } = await claimed(t);

@@ -5802,6 +5802,68 @@ describe("CardChecklist — NEO-312 a parallel row's Sync slot builds instead of
   });
 });
 
+describe("CardChecklist — NEO-1107 a build that wrote no card names the cards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.cards = [];
+    state.variantRow = { value: "Anime Kanji" };
+    state.ancestorChain = [];
+    state.liveCandidates = null;
+    state.buildMode = { addOnly: false };
+    mockGetParallelsForBuild.mockResolvedValue({ parallels: [], truncated: false });
+  });
+
+  const blockedResult = (blockedReason: string) =>
+    parallelBuiltResult({
+      status: "blocked",
+      blockedReason,
+      copied: 0,
+      extraOnMarketplace: {
+        bsc: { count: 1, cards: ["#99 Synthetic Extra"] },
+        sportlots: { count: 0, cards: [] },
+      },
+      leftOutOnSource: { count: 0, cards: [] },
+    });
+
+  it("says why, and 'See which cards' opens them", async () => {
+    mockBuildParallelChecklist.mockResolvedValue(blockedResult("there were no cards to build for it"));
+    renderParallelRow();
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Anime Kanji — Blocked — there were no cards to build for it");
+    const box = screen.getByRole("group", { name: /^Anime Kanji — Blocked — / });
+    fireEvent.click(within(box).getByRole("button", { name: "See which cards" }));
+    expect(within(box).getByText("On BSC, not in Anime (1)")).toBeTruthy();
+    expect(within(box).getByText("#99 Synthetic Extra")).toBeTruthy();
+  });
+
+  it("opening the card list adds nothing inside the live element", async () => {
+    mockBuildParallelChecklist.mockResolvedValue(blockedResult("there were no cards to build for it"));
+    renderParallelRow();
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+
+    const alert = await screen.findByRole("alert");
+    const before = alert.innerHTML;
+    fireEvent.click(screen.getByRole("button", { name: "See which cards" }));
+
+    const card = screen.getByText("#99 Synthetic Extra");
+    expect(alert.contains(card)).toBe(false);
+    expect(alert.querySelector("button")).toBeNull();
+    expect(alert.innerHTML).toBe(before);
+  });
+
+  it("offers no card list on any other refusal", async () => {
+    mockBuildParallelChecklist.mockResolvedValue(blockedResult("this set has no Base yet"));
+    renderParallelRow();
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+
+    await screen.findByRole("alert");
+    const box = screen.getByRole("group", { name: /^Anime Kanji — Blocked — / });
+    expect(within(box).queryByRole("button", { name: "See which cards" })).toBeNull();
+  });
+});
+
 describe("CardChecklist — NEO-752 a check for new cards starts clean", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -5913,7 +5975,7 @@ describe("CardChecklist — NEO-312 held controls (a11y 1)", () => {
     expect(addCrossRelease.getAttribute("aria-disabled")).toBe("true");
     expect(addCrossRelease.getAttribute("aria-describedby")).toBe(PARALLEL_BUILD_HEADING_ID);
 
-    const group = screen.getByRole("group", { hidden: true });
+    const group = screen.getByRole("group", { hidden: true, name: "" });
     expect(group.getAttribute("aria-disabled")).toBe("true");
     expect(group.getAttribute("aria-describedby")).toBe(PARALLEL_BUILD_HEADING_ID);
   });

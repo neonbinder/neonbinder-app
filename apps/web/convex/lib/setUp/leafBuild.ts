@@ -62,10 +62,12 @@ import {
 import { attachedSidesOf } from "../../marketplaceResolvability";
 import { isKnownSite, sidesOfSites } from "../marketplacePause";
 import {
+  BLOCKED_NOTHING_BUILT,
   BLOCKED_SOURCE_LOOKING_UP_TEAMS,
   BLOCKED_SOURCE_NOT_TIDY,
 } from "../parallelBuildRefusals";
 import { candidatesToPairingCards } from "./pairingCards";
+import { buildNote, type BuildNote } from "./buildNote";
 import { matchCardsNeeded, sourcesWithCards, type FetchSource } from "./matchCardsNeeded";
 import type { PairingCard, PairingResult } from "../matchCards/pairingTypes";
 import { SOLO_STREAM_TIMEOUT_MESSAGE, blockedText, failedText } from "./sentences";
@@ -83,10 +85,12 @@ type BuildResult = FunctionReturnType<typeof api.parallelChecklistBuild.buildPar
 
 /** What `setUp.report` takes, plus `aborted` (the run was abandoned before it wrote anything). */
 export type JobOutcome =
-  | { kind: "built" }
+  /** `note` (NEO-1107): a parallel build's own sentences, kept on the job. */
+  | { kind: "built"; note?: BuildNote }
   | { kind: "parked"; batchId: string; sources: FetchSource[] }
   | { kind: "held" }
-  | { kind: "failed"; failure: string }
+  /** `note` (NEO-1107): a parallel build that wrote no card says what it couldn't place. */
+  | { kind: "failed"; failure: string; note?: BuildNote }
   | { kind: "aborted" };
 
 // ---------------------------------------------------------------------------
@@ -369,6 +373,9 @@ export const HELD_REFUSALS: readonly string[] = [
   BLOCKED_SOURCE_LOOKING_UP_TEAMS,
 ];
 
+/** NEO-1107: a first build that left the parallel with no cards. */
+export const NOTHING_BUILT = "no cards were built for this parallel";
+
 /**
  * `ParallelBuildPanel`'s call, once: `buildParallelChecklist({ parallelId, waitKey })`.
  * A refusal for a pink or still-looking-up source is `held` (back to queued);
@@ -379,6 +386,10 @@ export const HELD_REFUSALS: readonly string[] = [
  * only adds the marketplace's new cards (`mode: "addNew"`) and answers
  * `status: "built"`, so it is `built` here like any other; the ledger reads
  * the same whether it added 2 cards or none.
+ *
+ * NEO-1107: a built answer carries `buildNote`'s sentences. A first build that
+ * wrote no card is `failed`, never `built`, so the row can be tried again; the
+ * build's "there were no cards to build" refusal keeps both sentences.
  */
 export async function buildParallelLeaf(
   deps: ParallelBuildDeps,
@@ -390,11 +401,21 @@ export async function buildParallelLeaf(
     const result = options.linking
       ? await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey(), linkExisting: true })
       : await deps.buildParallel({ parallelId: leafId, waitKey: mintWaitKey() });
-    if (result.status !== "blocked") return { kind: "built" };
+    if (result.status !== "blocked") {
+      // NEO-1107: a parallel with no cards never reads as built. An add-only run that found no new
+      // card is a success: the cards it had are still there.
+      if (result.mode !== "addNew" && result.copied === 0 && (result.added?.count ?? 0) === 0) {
+        return { kind: "failed", failure: failedText(NOTHING_BUILT) };
+      }
+      const note = buildNote(result);
+      return note.check || note.leftOff ? { kind: "built", note } : { kind: "built" };
+    }
     if (result.blockedReason !== undefined && HELD_REFUSALS.includes(result.blockedReason)) {
       return { kind: "held" };
     }
-    return { kind: "failed", failure: blockedText(result.blockedReason, result.deletedCount) };
+    const failure = blockedText(result.blockedReason, result.deletedCount);
+    const note = result.blockedReason === BLOCKED_NOTHING_BUILT ? buildNote(result) : {};
+    return { kind: "failed", failure, ...(note.check || note.leftOff ? { note } : {}) };
   } catch (error) {
     return { kind: "failed", failure: failedText(buildErrorMessage(error)) };
   }

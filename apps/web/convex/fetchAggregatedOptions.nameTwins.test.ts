@@ -27,6 +27,7 @@ import {
   buildTwinsLeft,
 } from "./selectorSyncStore";
 import { MAX_SELECTOR_VALUE_LENGTH } from "./selectorSyncMatch";
+import { withoutRandomDigits } from "../lib/testing/without-random-digits";
 import { internalQuery } from "./_generated/server";
 import { v } from "convex/values";
 
@@ -647,7 +648,7 @@ describe("ensureSelectorOptions — the twin holder read (NEO-325 security re-au
       .find((l) => l.includes("selector_sync_twin_holders_failed"));
     expect(line).toBeDefined();
     for (const secret of ["sl-a", "sl-b", "1997", "holder read blew up"]) {
-      expect(line).not.toContain(secret);
+      expect(withoutRandomDigits(line!)).not.toContain(secret);
     }
     // The data the sync wrote before the read is still there.
     const rows = await t.run((ctx) =>

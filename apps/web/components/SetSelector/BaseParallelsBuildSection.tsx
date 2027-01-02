@@ -283,9 +283,9 @@ export function explainerText(
   const addOnly = tally?.addOnly ?? 0;
   if (tally && addOnly > 0) {
     if (tally.total - tally.blocked - addOnly <= 0) return "";
-    return `The rest get a fresh copy of ${possessive(sourceValue)} cards, linked to their own marketplace cards.`;
+    return `The rest get the cards listed for them, matched to ${sourceValue}.`;
   }
-  return `Each one gets a fresh copy of ${possessive(sourceValue)} cards, linked to its own marketplace cards.`;
+  return `Each one gets the cards listed for it, matched to ${sourceValue}.`;
 }
 
 /**

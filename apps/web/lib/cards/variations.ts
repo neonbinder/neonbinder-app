@@ -74,6 +74,25 @@ export function cardNumberStem(cardNumber: string): string {
   return m ? m[1] : cardNumber.trim();
 }
 
+/** NEO-591 — the letters a minted variation number may take, in order. */
+const MINT_LETTERS = "bcdefghijklmnopqrstuvwxyz";
+
+/**
+ * NEO-591 — the number NB mints for a variation printed on its parent's own
+ * number: `stem` with the first letter from "b" that `isTaken` does not claim.
+ * `undefined` when b through z are all taken: there is no number to mint.
+ */
+export function nextVariationNumber(
+  stem: string,
+  isTaken: (candidate: string) => boolean,
+): string | undefined {
+  for (const letter of MINT_LETTERS) {
+    const candidate = `${stem}${letter}`;
+    if (!isTaken(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 /**
  * Decide which row each variation is a variation OF.
  *

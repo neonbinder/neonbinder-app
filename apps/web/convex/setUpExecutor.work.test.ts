@@ -183,6 +183,16 @@ describe("work: the outcome of a leaf run", () => {
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "built" });
   });
 
+  test("a built run's note goes to the job with the settle (NEO-1107)", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    const note = { check: "1 marketplace card couldn't be placed: #1 Al Ash.", leftOff: "Left off." };
+    buildMock.mockResolvedValue({ kind: "built", note });
+    await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "built", note } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "built", note });
+  });
+
   test("a run that throws is reported failed with production's `Error: <message>` line", async () => {
     const t = newT();
     const { jobId } = await claimedBase(t);

@@ -75,3 +75,12 @@ agent driving e2e-run from the Bash tool. Related: [[patterns_local_run_backend_
 - **A plant's "already ran on this seed" check is per project** (NEO-790): after `run --fresh --project mobile`, a desktop `plant` without `--expect` did NOT re-seed, so a fresh-only spec on a REAL set (shared by both projects) red at its "No cards in this checklist yet." precondition (`PLANT RED (reason unchecked)`), while a per-worker hand-made-set spec reded as planted. After a mobile run: `seed`, then `plant --expect`. Worktree `scratchpad/` from `--edit` is `../../scratchpad/x.json` (paths resolve from apps/web).
 - **One combined plant stops at the first red assertion.** To prove each new assertion site (e.g. bracketed name vs team cell), follow with a narrower plant of just the second break on the same seed (the first red was pre-commit, so the set stayed empty).
 - **A `convex/` plant must typecheck.** The plant's push runs `tsc`; prefixing a guard with `false &&` breaks the narrowing later lines rely on (`r.failure` on an ok-union, `plan.link` possibly null), so the push fails, the tool restores and reports ERROR (exit 2), not a red. Break the data instead: empty the constant the guard reads (`new Set<number>([])`) or flip a comparison value.
+
+**Shared worktree lock (NEO-1107):** right after another author's run, pass `--fresh` even for a spec that
+needs no fresh seed. Without it the tool can decide "setup not since seed" and re-run `setup` on an
+already set-up seed, which reds at "No manufacturers available" with the 2024 brands on screen. Two of
+two runs without `--fresh` did this; all with it passed.
+
+**Offline title check before a title-spec run:** since NEO-1107 a parallel's copy keeps BSC's print run
+(`SN10` in the recording's `playerAttribute` becomes `/10` in the title). Read the parallel's recorded
+rows for `SN` tokens, then run `assessParallelCopyTitle` with that `printRun` before picking a name length.
