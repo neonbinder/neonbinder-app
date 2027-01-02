@@ -823,6 +823,36 @@ describe("the Sets to Build page: Show more (NEO-1142)", () => {
     expect(linesSay("Showing 5 sets")).toBe(true);
   });
 
+  it("moves to the first row the last page added after a press that never focused the button", async () => {
+    paged();
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    await press();
+    // Safari and VoiceOver click without focusing: focus is left on the page.
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => {
+      fireEvent.click(showMore());
+    });
+
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getAllByRole("listitem")[4]);
+  });
+
+  it("leaves focus alone when it moved elsewhere while the last page was read", async () => {
+    let land: (value: unknown) => void = () => {};
+    paged({ "after-4": () => new Promise((resolve) => (land = resolve)) });
+    drawPaged();
+    await screen.findByText("2026 Set 1");
+    await press();
+    await press();
+    const sport = screen.getByRole("combobox", { name: "Sport" });
+    sport.focus();
+    await act(async () => land(PAGES["after-4"]));
+
+    expect(labels()).toHaveLength(5);
+    expect(document.activeElement).toBe(sport);
+  });
+
   it("is held while its read is out, and reads once for two presses", async () => {
     let land: (value: unknown) => void = () => {};
     paged({ "after-2": () => new Promise((resolve) => (land = resolve)) });

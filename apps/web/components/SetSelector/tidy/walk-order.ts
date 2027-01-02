@@ -17,11 +17,13 @@
  *      landed yet sorts after the ones that have, so the operator does not open
  *      a half-loaded card while a loaded one is waiting. (NEO-656: the name
  *      lookups run when a card opens, so they no longer order the walk.)
- *   2. then pink before blue (NEO-1086);
- *   3. then the leaf's own order (`leafRank`; the Base checklist first). One
+ *   2. then the leaf's own order (`leafRank`; the Base checklist first). One
  *      checklist is one leaf, so this is a constant today. It is a parameter
  *      so a walk that spans leaves needs no new sort;
- *   4. then the natural card number (USC2 before USC10).
+ *   3. then the natural card number (USC2 before USC10).
+ *
+ * A sitting opened from the "N need you" pill also puts pink before blue
+ * (NEO-1086, `fixFirst`), between 1 and 2.
  *
  * ## The sitting
  *
@@ -35,7 +37,8 @@
  *     when the browser has no entry to step back to (a refresh, a pasted link).
  *
  * A new sitting (the commit landing, the pill pressed) starts both empty, so a
- * card skipped last time is offered again. A refresh keeps them.
+ * card skipped last time is offered again. A refresh keeps them, and keeps the
+ * sitting's `fixFirst`.
  */
 import type { TidyAttention } from "./tile-types";
 
@@ -60,6 +63,8 @@ export type WalkSitting = {
    * they remain.
    */
   reviewing: readonly string[];
+  /** NEO-1086: this sitting walks the to-fix cards first. Absent: the usual order. */
+  fixFirst?: true;
 };
 
 export const EMPTY_SITTING: WalkSitting = { passed: [], trail: [], reviewing: [] };
@@ -266,15 +271,17 @@ export function loadSitting(leafId: string): WalkSitting {
     if (!raw) return EMPTY_SITTING;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return EMPTY_SITTING;
-    const { passed, trail, reviewing } = parsed as {
+    const { passed, trail, reviewing, fixFirst } = parsed as {
       passed?: unknown;
       trail?: unknown;
       reviewing?: unknown;
+      fixFirst?: unknown;
     };
     return {
       passed: isIdList(passed) ? passed : [],
       trail: isIdList(trail) ? trail : [],
       reviewing: isIdList(reviewing) ? reviewing : [],
+      ...(fixFirst === true ? { fixFirst } : {}),
     };
   } catch {
     return EMPTY_SITTING;

@@ -1104,6 +1104,42 @@ describe("a set with no Base (NEO-791)", () => {
     expect(group.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("describes a failed row's Try again by the question while the pick is owed, and by nothing after", () => {
+    hoisted.plan = PICKABLE;
+    hoisted.jobs = [{ ...ROOKIES, status: "failed" }];
+    const ui = () => (
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} facts={props.facts} fetchSettled={hoisted.fetchSettled} />
+      </MemoryRouter>
+    );
+    const view = render(ui());
+    const describedBy = () =>
+      screen.getByRole("button", { name: `Try again for ${ROOKIES.name}` }).getAttribute("aria-describedby");
+    expect(document.getElementById(describedBy()!)?.textContent).toBe("Which parallel do the others copy from?");
+    expect(screen.getByRole("radiogroup").getAttribute("aria-labelledby")).toBe(describedBy());
+    hoisted.plan = PICKED;
+    view.rerender(ui());
+    expect(describedBy()).toBeNull();
+  });
+
+  it("names the picked parallel beside a failed row, in a status region that was there before the words", () => {
+    hoisted.plan = PICKABLE;
+    hoisted.jobs = [{ ...ROOKIES, status: "failed" }];
+    const ui = () => (
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} facts={props.facts} fetchSettled={hoisted.fetchSettled} />
+      </MemoryRouter>
+    );
+    const view = render(ui());
+    const empty = screen.getAllByRole("status").filter((el) => el.textContent === "");
+    expect(empty).toHaveLength(1);
+    hoisted.plan = PICKED;
+    view.rerender(ui());
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(empty[0].isConnected).toBe(true);
+    expect(empty[0].textContent).toBe("Copying from Silver Wave");
+  });
+
   it("shows no pick for a no-Base set with no Parallel type rows to choose from", () => {
     hoisted.plan = { parallels: [], truncated: false, sourcePickable: false };
     renderNoBase();

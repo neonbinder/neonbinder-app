@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useConvex, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -130,9 +130,12 @@ function ParallelSourcePick({
   parallelTypeId,
   options,
   parkFocusRef,
+  questionId,
 }: {
   parallelTypeId: Id<"selectorOptions">;
   options: ReadonlyArray<{ _id: Id<"selectorOptions">; value: string }>;
+  /** The question's id, so a failed row's Try again can be described by it. */
+  questionId: string;
   parkFocusRef: RefObject<HTMLElement | null>;
 }) {
   const convex = useConvex();
@@ -164,6 +167,7 @@ function ParallelSourcePick({
     <div className="space-y-3">
       <ModeRadioGroup
         label={PICK_SOURCE_QUESTION}
+        labelId={questionId}
         value={picked?._id ?? ""}
         options={options.map((option) => ({ value: option._id, label: option.value }))}
         onChange={(next) => {
@@ -422,6 +426,13 @@ export default function BuildStep({
   const pickNeeded = plan?.sourcePickable === true && !plan.source;
   const pickOwed = pickNeeded && (noRun || failed);
   const picked = plan?.source;
+  // With a pick owed above the ledger, a failed row's Try again is described by the question.
+  const questionId = useId();
+  const ledgerRows = pickOwed
+    ? rows.map((row) =>
+        row.state === "failed" && row.action ? { ...row, action: { ...row.action, describedBy: questionId } } : row,
+      )
+    : rows;
 
   // Safe to start twice (a leaf that has a job is left alone), so a refresh on this step is harmless.
   const autoStarted = useRef(false);
@@ -451,7 +462,12 @@ export default function BuildStep({
         Build
       </h2>
       {pickOwed && parallelTypeId && plan && (
-        <ParallelSourcePick parallelTypeId={parallelTypeId} options={plan.parallels} parkFocusRef={stepHeadingRef} />
+        <ParallelSourcePick
+          parallelTypeId={parallelTypeId}
+          options={plan.parallels}
+          parkFocusRef={stepHeadingRef}
+          questionId={questionId}
+        />
       )}
       {/* Before a run the pick stands alone; with failed rows it sits above their ledger. */}
       {pickOwed && noRun ? null : (jobs === undefined || noRun) && starting ? (
@@ -462,7 +478,7 @@ export default function BuildStep({
         <p className="text-sm text-ink-2">{NOTHING_BUILDING_TEXT}</p>
       ) : (
         <BuildLedger
-          rows={rows}
+          rows={ledgerRows}
           actionRefs={actionRefs}
           headingRef={headingRef}
           tidyAll={{ label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: openTidyAll }}
@@ -503,7 +519,7 @@ export default function BuildStep({
       />
 
       {/* NEO-791: the parallel the others copy from, once picked. Always mounted so it is announced. */}
-      {parallelTypeId && noRun && plan?.sourcePickable === true && (
+      {parallelTypeId && (noRun || failed) && plan?.sourcePickable === true && (
         <p role="status" className="text-sm text-ink-2">
           {picked ? copyingFromText(picked.value) : ""}
         </p>

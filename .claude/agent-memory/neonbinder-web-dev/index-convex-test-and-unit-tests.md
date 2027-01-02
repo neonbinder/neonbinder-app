@@ -100,3 +100,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Open call gate already refuses](reference_open_call_gate_already_refuses_so_the_test_is_vacuous.md) — test a gate pre-check with half-open or a failure run; an open gate passes without it
 - [Once-mock passes by accident after a retry](feedback_once_mock_passes_by_accident_after_retry.md) — reject every attempt and assert mock.calls
 - [Read mocks must return fresh objects](reference_action_mock_must_return_a_fresh_object_per_read.md) — the same fixture object for two reads hides identity-keyed state
+- [vi.fn marks a rejected promise handled](reference_vi_fn_marks_a_rejected_promise_handled.md) — swallowed-rejection test: return a bare Promise.reject from a plain function, not the spy

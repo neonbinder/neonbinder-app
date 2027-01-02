@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useConvex } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
+import { UPDATE_CARDS_RETRY_PAGE_SIZES } from "../../convex/lib/updateCardsRetry";
 import type { Id } from "../../convex/_generated/dataModel";
 import NeonButton from "@/components/modules/NeonButton";
 import { ConfirmDialog } from "../modules/confirm-dialog";
@@ -299,12 +300,6 @@ export function failUpdateRun(run: UpdateRun, message: string): UpdateRun {
 const SCROLL_AFTER = 40;
 /** A runaway guard: no run needs more pages than this. */
 const MAX_PAGES = 5000;
-/**
- * NEO-992 — a page that fails with no sentence of ours is asked for again at
- * these sizes before the run gives up: a page of long names can be too much
- * work for one call. `updateCards` does the same on the server.
- */
-const RETRY_PAGE_SIZES = [10, 1];
 /** Full size on a phone, the panel's compact size from `sm` up (NEO-528's choice). */
 const BUTTON_SIZE = { initial: "2", sm: "1" } as const;
 
@@ -440,7 +435,9 @@ export default function UpdateCardsControl({
       return await convex.mutation(api.cardFeaturesResolve.updateCardsPage, args);
     } catch (first) {
       let failure: unknown = first;
-      for (const pageSize of RETRY_PAGE_SIZES) {
+      // NEO-992: a page that fails with no sentence of ours is asked for again smaller before the
+      // run gives up (a page of long names can be too much work for one call).
+      for (const pageSize of UPDATE_CARDS_RETRY_PAGE_SIZES) {
         if (failure instanceof ConvexError) break;
         try {
           return await convex.mutation(api.cardFeaturesResolve.updateCardsPage, { ...args, pageSize });

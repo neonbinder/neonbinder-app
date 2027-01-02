@@ -145,22 +145,32 @@ describe("walkOrder", () => {
     });
   });
 
-  // NEO-1086: pink first, so a walk opened from "2 to fix" starts with them.
-  it("puts the to-fix cards before the to-check ones, ahead of the leaf rank and the number", () => {
+  // NEO-1086: pink first only when asked, so a walk opened from "2 to fix" starts with them.
+  it("keeps the leaf rank and the number's order unless fixFirst is asked for", () => {
+    const blue: WalkRow = { ...tidy("blue", "1"), selectorOptionId: "leaf", printRun: 50 };
+    const rows = [pinkName("pink", "9"), blue];
+    const leaf = { leafId: "leaf", printRun: 99 };
+    const ids = (order: ReturnType<typeof walkOrder>) => order.map((e) => e.row._id);
+    expect(ids(walkOrder(rows, undefined, undefined, leaf))).toEqual(["blue", "pink"]);
+    expect(ids(walkOrder(rows, undefined, undefined, leaf, { fixFirst: false }))).toEqual(["blue", "pink"]);
+  });
+
+  it("with fixFirst, puts the to-fix cards before the to-check ones, ahead of the leaf rank and the number", () => {
     // A team and nothing pending, with a Print run that differs from the row's: blue.
     const blue: WalkRow = { ...tidy("blue", "1"), selectorOptionId: "leaf", printRun: 50 };
     const rows = [blue, pinkName("pink", "9")];
-    const order = walkOrder(rows, undefined, (row) => (row._id === "blue" ? 0 : 1), { leafId: "leaf", printRun: 99 });
+    const order = walkOrder(rows, undefined, (row) => (row._id === "blue" ? 0 : 1), { leafId: "leaf", printRun: 99 }, { fixFirst: true });
     expect(order.map((e) => [e.row._id, e.attention.level])).toEqual([
       ["pink", "fix"],
       ["blue", "check"],
     ]);
   });
 
-  it("moves a card behind the pink ones once it turns blue", () => {
+  it("with fixFirst, moves a card behind the pink ones once it turns blue", () => {
     const named: WalkRow = { ...pinkName("a", "1"), selectorOptionId: "leaf", printRun: 50 };
     const leaf = { leafId: "leaf", printRun: 99 };
-    const ids = (rows: WalkRow[]) => walkOrder(rows, undefined, undefined, leaf).map((e) => e.row._id);
+    const ids = (rows: WalkRow[]) =>
+      walkOrder(rows, undefined, undefined, leaf, { fixFirst: true }).map((e) => e.row._id);
     expect(ids([named, pinkName("b", "2")])).toEqual(["a", "b"]);
     expect(ids([{ ...named, pendingPlayerNames: [], playerIds: ["p"] }, pinkName("b", "2")])).toEqual(["b", "a"]);
   });

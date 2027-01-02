@@ -45,7 +45,7 @@ import { useTidyWalkUrl } from "./tidy/useTidyWalkUrl";
 import { useSettleLeafOnRead } from "./tidy/parts/use-settle-team-names";
 import { useLeafCareerGaps } from "./useLeafCareerGaps";
 import { useKnownTags } from "./useKnownTags";
-import { resetSitting } from "./tidy/walk-order";
+import { EMPTY_SITTING, resetSitting, saveSitting } from "./tidy/walk-order";
 // NEO-497: the tidy-up dialogs name the set ("Tidy up 2024 Topps Chrome").
 import { tidyUpTitleFromChain } from "./WizardChrome";
 import {
@@ -2716,12 +2716,17 @@ export default function CardChecklist({
 
   /**
    * NEO-645 — open Tidy Up at its first card. A new sitting: anything skipped
-   * last time is offered again. The pill and a landed commit both come here.
+   * last time is offered again. The pill and a landed commit both come here;
+   * only the pill asks for the to-fix cards first (NEO-1086).
    */
-  const openTidyWalk = useCallback(() => {
-    resetSitting(variantId);
-    tidy.open();
-  }, [variantId, tidy]);
+  const openTidyWalk = useCallback(
+    (fixFirst?: true) => {
+      resetSitting(variantId);
+      if (fixFirst) saveSitting(variantId, { ...EMPTY_SITTING, fixFirst });
+      tidy.open();
+    },
+    [variantId, tidy],
+  );
 
   /**
    * NEO-102 — the single deliberate entry point from the header: the "N need
@@ -2733,7 +2738,7 @@ export default function CardChecklist({
     // NEO-626: opened by hand after the save landed (the career gaps not in yet), so it no longer
     // opens itself. A press during the save leaves the walk owed, as on main.
     if (owedTidyRef.current?.landed) owedTidyRef.current = null;
-    openTidyWalk();
+    openTidyWalk(true);
   }, [editsHeld, openTidyWalk]);
 
   const closeTidyWalk = useCallback(() => tidy.close(), [tidy]);
@@ -2749,7 +2754,9 @@ export default function CardChecklist({
         try {
           await convex.mutation(api.setUp.kick, { setId: tidySetId });
         } catch {
-          // The queue re-checks on its own; a missed ask costs a delay, never a build.
+          // Nothing to tell the operator here. A held parallel is re-checked by itself only within
+          // the run's held window (10 minutes after it last moved); after that it waits until
+          // something asks again, such as this walk closing again or the Build page opening.
         }
       })();
     };

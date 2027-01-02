@@ -59,6 +59,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { api, internal } from "./_generated/api";
 import { requireAdmin } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
+import { UPDATE_CARDS_RETRY_PAGE_SIZES } from "./lib/updateCardsRetry";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { resolvedCardPatch, cardResolutionSource } from "./features/cardFeatureResolution";
 import { autographTypeMissing, carriesAutographToken } from "./lib/autographRule";
@@ -92,8 +93,6 @@ export const UPDATE_CARDS_WALK = 500;
  * 2,000 as `NO_TEAM_COUNT_CAP`.
  */
 export const UPDATE_CARDS_COUNT_CAP = 2000;
-/** NEO-992 — the smaller pages a failed page is asked for again, in order. */
-export const UPDATE_CARDS_RETRY_PAGE_SIZES = [10, 1] as const;
 /** The most rows one `updateCards` call names. */
 export const UPDATE_CARDS_MAX_ROWS = 20;
 /** Titles one `updateCards` call shows, before and after. */

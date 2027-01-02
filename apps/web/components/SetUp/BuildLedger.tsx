@@ -51,6 +51,8 @@ export interface BuildLedgerAction {
    * Match Cards waits until the confirm lets go).
    */
   disabledReason?: string;
+  /** Id of words elsewhere on the step that bear on this button (a pick still owed above the ledger). */
+  describedBy?: string;
 }
 
 export interface BuildLedgerRow {
@@ -280,7 +282,7 @@ export default function BuildLedger({
                   size="1"
                   aria-label={row.action.ariaLabel}
                   aria-disabled={row.action.disabledReason !== undefined ? true : undefined}
-                  aria-describedby={row.action.disabledReason !== undefined ? reasonId(row.key) : undefined}
+                  aria-describedby={row.action.disabledReason !== undefined ? reasonId(row.key) : row.action.describedBy}
                   onClick={() => {
                     // Held: the button stays focusable and reachable, and does nothing.
                     if (row.action?.disabledReason !== undefined) return;

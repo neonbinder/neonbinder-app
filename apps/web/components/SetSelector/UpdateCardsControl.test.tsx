@@ -28,6 +28,10 @@ vi.mock("convex/react", () => ({
   useConvex: () => client,
 }));
 
+// NEO-992: the run's retry sizes come from the module `updateCards` shares, so a test can change them.
+const retrySizes = vi.hoisted(() => [10, 1]);
+vi.mock("../../convex/lib/updateCardsRetry", () => ({ UPDATE_CARDS_RETRY_PAGE_SIZES: retrySizes }));
+
 import UpdateCardsControl, {
   UPDATE_CARDS_ALL_MATCHED_TEXT,
   UPDATE_CARDS_COUNTING_TEXT,
@@ -448,6 +452,25 @@ describe("UpdateCardsControl", () => {
       { selectorOptionId: ROW, cursor: "c1", pageSize: 10 },
       { selectorOptionId: ROW, cursor: "c2" },
     ]);
+  });
+
+  it("asks again at the sizes `updateCards` uses, from the one shared list", async () => {
+    retrySizes.splice(0, retrySizes.length, 3);
+    try {
+      mockMutation
+        .mockRejectedValueOnce(new Error("Server Error"))
+        .mockResolvedValueOnce(page({ scanned: 3, updated: 3, cursor: null }));
+      renderControl();
+      fireEvent.click(await updateButton());
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Yes, update" }));
+      expect(await screen.findByRole("region", { name: "Updated 3 cards" })).toBeTruthy();
+      expect(mockMutation.mock.calls.map(([, args]) => args)).toEqual([
+        { selectorOptionId: ROW, cursor: null },
+        { selectorOptionId: ROW, cursor: null, pageSize: 3 },
+      ]);
+    } finally {
+      retrySizes.splice(0, retrySizes.length, 10, 1);
+    }
   });
 
   it("a refused plan shows the server's sentence as an alert and opens no dialog; pressing again asks again", async () => {

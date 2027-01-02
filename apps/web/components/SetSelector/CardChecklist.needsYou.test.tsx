@@ -99,6 +99,8 @@ const state: {
   leafMetadata?: Record<string, unknown>;
   /** NEO-1122: the leaf's ancestor chain (none: no set row to kick). */
   chain?: Array<{ _id: string; level: string; value: string }>;
+  /** NEO-1122: every mutation is refused. A bare rejected promise, so one nobody catches fails the run. */
+  refuseMutations?: boolean;
 } = {
   cards: [],
   refs: new Set(),
@@ -106,7 +108,15 @@ const state: {
 
 const convexMutation = vi.fn(async (..._args: unknown[]) => undefined);
 // One client for the life of the file, as the real hook returns.
-const convexClient = { query: vi.fn(), action: vi.fn(), mutation: convexMutation };
+const convexClient = {
+  query: vi.fn(),
+  action: vi.fn(),
+  // Not the spy itself: a spy marks a rejected promise it returns as handled.
+  mutation: (...args: unknown[]) => {
+    const answer = convexMutation(...args);
+    return state.refuseMutations ? Promise.reject(new Error("no")) : answer;
+  },
+};
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => {
@@ -127,6 +137,7 @@ vi.mock("convex/react", () => ({
 }));
 
 import CardChecklist, { needsYouLabel } from "./CardChecklist";
+import { EMPTY_SITTING, loadSitting, saveSitting } from "./tidy/walk-order";
 import { SET_ROW_ACTION_TONE_CLASSES } from "./SetRowActionButton";
 
 /**
@@ -219,7 +230,30 @@ describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
     state.leafMetadata = undefined;
     state.tagRows = undefined;
     state.chain = undefined;
+    state.refuseMutations = false;
     state.cards = [teamless(1), teamless(2), overLongTitle(3), unlinkedName(4), settled(5)];
+  });
+
+  it("starts the walk's sitting with the to-fix cards first (NEO-1086)", async () => {
+    saveSitting(VARIANT_ID, { passed: ["card-1"], trail: ["card-1"], reviewing: [] });
+    render(ui());
+    fireEvent.click(pill());
+    expect(await screen.findByRole("dialog", { name: "Walker stand-in" })).toBeTruthy();
+    expect(loadSitting(VARIANT_ID)).toEqual({ ...EMPTY_SITTING, fixFirst: true });
+  });
+
+  it("swallows a build-queue ask that fails: nothing changes on screen (NEO-1122)", async () => {
+    state.chain = [{ _id: "set-1", level: "setName", value: "Chrome" }];
+    state.refuseMutations = true;
+    render(ui());
+    fireEvent.click(pill());
+    await screen.findByRole("dialog", { name: "Walker stand-in" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close walker" }));
+    });
+    expect(convexMutation).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(pill()).toBeTruthy();
   });
 
   it.each([

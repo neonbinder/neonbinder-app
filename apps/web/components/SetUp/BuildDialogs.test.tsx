@@ -524,6 +524,21 @@ describe("LeafAttentionProbe", () => {
     expect(hoisted.actionCalls).toEqual([]);
   });
 
+  it("passes the names waiting for a lookup through, follows them, and leaves them out at none (NEO-1147)", () => {
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ total: 3, namesAwaitingLookup: 2 }) };
+    const onChange = vi.fn();
+    const probe = () => <LeafAttentionProbe leafId={job.leafId} onChange={onChange} />;
+    const view = render(probe());
+    const facts = { total: 3, attention: 0, blocking: false };
+    expect(onChange).toHaveBeenLastCalledWith("leaf1", { ...facts, namesAwaitingLookup: 2 });
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ total: 3, namesAwaitingLookup: 1 }) };
+    view.rerender(probe());
+    expect(onChange).toHaveBeenLastCalledWith("leaf1", { ...facts, namesAwaitingLookup: 1 });
+    hoisted.queries = { "tidyAttention:leafAttention": counts({ total: 3, namesAwaitingLookup: 0 }) };
+    view.rerender(probe());
+    expect(onChange.mock.lastCall).toStrictEqual(["leaf1", facts]);
+  });
+
   it("reports nothing while the counts load", () => {
     const onChange = vi.fn();
     render(<LeafAttentionProbe leafId={job.leafId} onChange={onChange} />);

@@ -139,6 +139,8 @@ function useMorePages(list: SetsToBuildList | undefined, sportId: string | undef
   const showMore = async (button: HTMLElement) => {
     if (!list || !cursor || inFlight.current === list) return;
     inFlight.current = list;
+    // Safari and VoiceOver do not focus a pressed button, so the press may leave focus elsewhere.
+    const focusAtPress = document.activeElement;
     setAsking(list);
     setFailedFor(undefined);
     try {
@@ -149,13 +151,16 @@ function useMorePages(list: SetsToBuildList | undefined, sportId: string | undef
       if (current.current !== list) return;
       const added = mine?.sets ?? [];
       const last = next.sets[0] ?? sets?.[sets.length - 1];
+      // Still where the press left it, or on the button: not moved on to something else meanwhile.
+      const focused = document.activeElement;
+      const stayed = focused === button || focused === focusAtPress || focused === document.body;
       setMore({
         first: list,
         sets: [...added, ...next.sets],
         total: next.total,
         truncated: next.truncated,
         nextCursor: next.nextCursor,
-        landOn: !next.nextCursor && document.activeElement === button ? last?.setId : undefined,
+        landOn: !next.nextCursor && stayed ? last?.setId : undefined,
       });
     } catch (error) {
       console.warn("sets to build: a page read failed", error);

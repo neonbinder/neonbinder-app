@@ -403,7 +403,12 @@ function WalkDialog({
     () => ({ leafId: leafId as string, printRun: rowPrintRun, titleDrops: leafDrops, knownTags }),
     [leafId, rowPrintRun, leafDrops, knownTags],
   );
-  const order = useMemo(() => walkOrder(cards, careerGaps, undefined, leafRun), [cards, careerGaps, leafRun]);
+  // NEO-1086: to-fix first only for the sitting the "N need you" pill started.
+  const fixFirst = initial.fixFirst;
+  const order = useMemo(
+    () => walkOrder(cards, careerGaps, undefined, leafRun, { fixFirst }),
+    [cards, careerGaps, leafRun, fixFirst],
+  );
   const rowsById = useMemo(() => new Map(cards.map((c) => [c._id as string, c])), [cards]);
   // NEO-694: where the lookups are keyed, known before any row of the card asks (set while
   // rendering, never an effect: a row's own effect runs before this component's).
@@ -549,8 +554,8 @@ function WalkDialog({
     if (shown.trail !== trail) setTrail(shown.trail);
   }
   useEffect(() => {
-    saveSitting(leafId, { passed, trail, reviewing });
-  }, [leafId, passed, trail, reviewing]);
+    saveSitting(leafId, { passed, trail, reviewing, fixFirst });
+  }, [leafId, passed, trail, reviewing, fixFirst]);
 
   const left = cardsLeft(order, { passed: openPassed, trail: [], reviewing: [] });
   // By the card's level NOW (B20): pink is "not ready to list", blue alone is
