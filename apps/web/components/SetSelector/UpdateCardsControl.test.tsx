@@ -409,14 +409,45 @@ describe("UpdateCardsControl", () => {
         name: "Stopped at Base. So far: updated 0 cards. Run it again to finish.",
       }),
     ).toBeTruthy();
+    // Our own refusal is an answer, not a page that was too big: never retried.
+    expect(mockMutation).toHaveBeenCalledTimes(1);
   });
 
   it("a failure the server did not word reads as the fallback, never raw text", async () => {
-    mockMutation.mockRejectedValueOnce(new Error("[CONVEX M(cardFeaturesResolve:updateCardsPage)] Server Error"));
+    const serverError = new Error("[CONVEX M(cardFeaturesResolve:updateCardsPage)] Server Error");
+    mockMutation
+      .mockRejectedValueOnce(serverError)
+      .mockRejectedValueOnce(serverError)
+      .mockRejectedValueOnce(serverError);
     renderControl();
     fireEvent.click(await updateButton());
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Yes, update" }));
     expect(await screen.findByText(`Base — ${UPDATE_CARDS_SIDEWAYS_TEXT}`)).toBeTruthy();
+    // NEO-992 — the full page, then 10, then 1, all at the same cursor.
+    expect(mockMutation.mock.calls.map(([, args]) => args)).toEqual([
+      { selectorOptionId: ROW, cursor: null },
+      { selectorOptionId: ROW, cursor: null, pageSize: 10 },
+      { selectorOptionId: ROW, cursor: null, pageSize: 1 },
+    ]);
+  });
+
+  it("NEO-992: a page that fails is asked for again smaller, and the run carries on at full size", async () => {
+    mockMutation
+      .mockResolvedValueOnce(page({ scanned: 3, updated: 3, cursor: "c1" }))
+      .mockRejectedValueOnce(new Error("Server Error"))
+      .mockResolvedValueOnce(page({ targetId: sid("t-gold"), targetIndex: 1, scanned: 1, updated: 1, cursor: "c2" }))
+      .mockResolvedValueOnce(page({ targetId: sid("t-gold"), targetIndex: 1, scanned: 1, updated: 1, cursor: null }));
+    renderControl();
+    fireEvent.click(await updateButton());
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Yes, update" }));
+
+    expect(await screen.findByRole("region", { name: "Updated 5 cards" })).toBeTruthy();
+    expect(mockMutation.mock.calls.map(([, args]) => args)).toEqual([
+      { selectorOptionId: ROW, cursor: null },
+      { selectorOptionId: ROW, cursor: "c1" },
+      { selectorOptionId: ROW, cursor: "c1", pageSize: 10 },
+      { selectorOptionId: ROW, cursor: "c2" },
+    ]);
   });
 
   it("a refused plan shows the server's sentence as an alert and opens no dialog; pressing again asks again", async () => {

@@ -43,7 +43,7 @@ import {
   readsAsGeneratedDescription,
 } from "./features/generateListing";
 import {
-  generatedTextForms,
+  generatedDescriptionForms,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
@@ -116,7 +116,7 @@ async function descriptionFor(
 ): Promise<{
   description: string;
   withoutCameos: string;
-  /** Every text the builder would have written (`generatedTextForms`). */
+  /** Every text the builder would have written (`generatedDescriptionForms`). */
   forms: string[];
   resolved: boolean;
 }> {
@@ -124,7 +124,7 @@ async function descriptionFor(
   return {
     description: generateListingDescription(inputs),
     withoutCameos: generateListingDescription(inputs, { cameoNames: [] }),
-    forms: generatedTextForms(inputs).descriptions,
+    forms: generatedDescriptionForms(inputs),
     resolved:
       unresolved.players === 0 &&
       unresolved.teams === 0 &&
@@ -135,7 +135,7 @@ async function descriptionFor(
 
 /**
  * Is `stored` the builder's text in `was`: with or without the cameo line, or
- * as the builder wrote it before NEO-693 (`generatedTextForms`)?
+ * as the builder wrote it before NEO-693 (`generatedDescriptionForms`)?
  */
 function wasBuilders(stored: string, was: { forms: ReadonlyArray<string> }): boolean {
   return was.forms.includes(stored);

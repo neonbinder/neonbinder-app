@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useConvex } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import NeonButton from "@/components/modules/NeonButton";
@@ -298,6 +299,12 @@ export function failUpdateRun(run: UpdateRun, message: string): UpdateRun {
 const SCROLL_AFTER = 40;
 /** A runaway guard: no run needs more pages than this. */
 const MAX_PAGES = 5000;
+/**
+ * NEO-992 — a page that fails with no sentence of ours is asked for again at
+ * these sizes before the run gives up: a page of long names can be too much
+ * work for one call. `updateCards` does the same on the server.
+ */
+const RETRY_PAGE_SIZES = [10, 1];
 /** Full size on a phone, the panel's compact size from `sm` up (NEO-528's choice). */
 const BUTTON_SIZE = { initial: "2", sm: "1" } as const;
 
@@ -426,6 +433,25 @@ export default function UpdateCardsControl({
     }
   };
 
+  /** One page at `cursor`, asked again for fewer cards when it fails. */
+  const runPage = async (cursor: string | null): Promise<UpdateCardsPageView> => {
+    const args = { selectorOptionId, cursor };
+    try {
+      return await convex.mutation(api.cardFeaturesResolve.updateCardsPage, args);
+    } catch (first) {
+      let failure: unknown = first;
+      for (const pageSize of RETRY_PAGE_SIZES) {
+        if (failure instanceof ConvexError) break;
+        try {
+          return await convex.mutation(api.cardFeaturesResolve.updateCardsPage, { ...args, pageSize });
+        } catch (e) {
+          failure = e;
+        }
+      }
+      throw failure;
+    }
+  };
+
   const go = async (plan: UpdateCardsPlanView) => {
     stopRef.current = false;
     setStopping(false);
@@ -435,10 +461,7 @@ export default function UpdateCardsControl({
     try {
       let cursor: string | null = null;
       for (let pages = 0; pages < MAX_PAGES; pages++) {
-        const page: UpdateCardsPageView = await convex.mutation(api.cardFeaturesResolve.updateCardsPage, {
-          selectorOptionId,
-          cursor,
-        });
+        const page: UpdateCardsPageView = await runPage(cursor);
         state = applyUpdatePage(state, page);
         cursor = page.cursor;
         if (cursor === null) break;

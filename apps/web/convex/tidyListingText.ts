@@ -12,7 +12,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   captionWordsForStoredCard,
-  generatedTextForms,
+  isGeneratedTitle,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
@@ -101,7 +101,7 @@ export async function rebuildListingText(
 
 /**
  * NEO-978 — the title `patch` calls for, on a card whose stored title is still
- * the builder's own (`generatedTextForms` of the card BEFORE the write). A title
+ * the builder's own (`isGeneratedTitle` of the card BEFORE the write). A title
  * somebody typed is left exactly as it is, and so is one whose facts no longer
  * all resolve. For a write no operator is looking at card by card (Update
  * Cards, the autograph repair); the walk's `rebuildListingText` never asks.
@@ -116,7 +116,7 @@ export async function refreshGeneratedTitle(
   titles: StoredCardReadCache,
 ): Promise<{ titleChanged: boolean; handTyped: boolean }> {
   const was = await listingInputsForStoredCard(ctx, before, titles);
-  if (!generatedTextForms(was.inputs).titles.includes(before.listingTitle)) {
+  if (!isGeneratedTitle(was.inputs, before.listingTitle)) {
     return { titleChanged: false, handTyped: true };
   }
   const next: Card = { ...before, ...patch } as Card;

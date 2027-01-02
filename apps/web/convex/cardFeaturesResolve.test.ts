@@ -30,9 +30,14 @@ import { teamRowFields } from "./lib/teamRow";
 import {
   UPDATE_CARDS_CHECKLIST_CHANGED,
   UPDATE_CARDS_COUNT_CAP,
+  UPDATE_CARDS_MAX_ROWS,
   UPDATE_CARDS_PAGE,
+  UPDATE_CARDS_ROW_COUNT,
   UPDATE_CARDS_ROW_MISSING,
+  UPDATE_CARDS_ROW_NOT_IN_SET,
+  UPDATE_CARDS_TITLE_SAMPLES,
   UPDATE_CARDS_WRONG_LEVEL,
+  updateCardsStoppedMessage,
   type UpdateCardsPage,
 } from "./cardFeaturesResolve";
 
@@ -833,5 +838,425 @@ describe("access", () => {
     await expect(
       asAdmin.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rows.heritage, cursor: null }),
     ).rejects.toThrow(UPDATE_CARDS_ROW_MISSING);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-992 / NEO-1016
+// ───────────────────────────────────────────────────────────────────────────
+
+const builtTitle = (t: T, id: CardId) =>
+  t.run(async (ctx) => (await titleForStoredCard(ctx, (await ctx.db.get(id))!)).title);
+
+/** A card carrying the builder's own title, as a committed card does. */
+async function titledCard(
+  t: T,
+  rowId: RowId,
+  extra: Partial<Doc<"cardChecklist">> = {},
+): Promise<CardId> {
+  const id = await card(t, rowId, extra);
+  const title = await builtTitle(t, id);
+  await t.run((ctx) => ctx.db.patch(id, { listingTitle: title }));
+  return id;
+}
+
+/** A card the run has already been over, so its row has nothing more to give it. */
+async function settledCard(
+  t: T,
+  rowId: RowId,
+  extra: Partial<Doc<"cardChecklist">> = {},
+): Promise<CardId> {
+  const id = await card(t, rowId, extra);
+  await runAll(t, rowId);
+  return id;
+}
+
+/** One collector who lists on eBay and BSC and holds each card in a box. */
+async function boxed(t: T, rows: Rows, cardIds: CardId[]): Promise<void> {
+  await t.run(async (ctx) => {
+    const ownerId = "collector_neo1016";
+    for (const platform of ["bsc", "ebay"] as const) {
+      await ctx.db.insert("marketplaceListingStates", { ownerId, platform, listingStartedAt: NOW, lastUpdated: NOW });
+    }
+    const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: NOW });
+    for (const cardId of cardIds) {
+      await ctx.db.insert("collectionCopies", {
+        ownerId,
+        cardId,
+        variantId: rows.chrome,
+        setId: rows.setName,
+        homeId,
+        quantity: 1,
+        lastUpdated: NOW,
+      });
+    }
+  });
+}
+
+const outbox = (t: T) =>
+  t.run(async (ctx) => (await ctx.db.query("listingOutbox").collect()).map((r) => `${r.cardId} ${r.platform}`).sort());
+const pending = (t: T) =>
+  t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+
+describe("updateCardsPage: pageSize (NEO-992)", () => {
+  const page = (t: T, rowId: RowId, cursor: string | null, pageSize?: number) =>
+    t.withIdentity(ADMIN).mutation(api.cardFeaturesResolve.updateCardsPage, {
+      selectorOptionId: rowId,
+      cursor,
+      ...(pageSize !== undefined ? { pageSize } : {}),
+    });
+
+  test("reads that many, and the same cursor may be asked at another size", async () => {
+    const t = harness();
+    const rows = await seed(t, { base: { era: MODERN } });
+    for (let i = 0; i < 5; i++) await card(t, rows.base);
+
+    const first = await page(t, rows.base, null, 2);
+    expect(first).toMatchObject({ scanned: 2, updated: 2 });
+    const second = await page(t, rows.base, first.cursor, 1);
+    expect(second).toMatchObject({ scanned: 1, updated: 1 });
+    const third = await page(t, rows.base, second.cursor);
+    expect(third).toMatchObject({ scanned: 2, updated: 2, cursor: null });
+  });
+
+  test("is held to 1..UPDATE_CARDS_PAGE", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { era: MODERN } });
+    for (let i = 0; i < UPDATE_CARDS_PAGE + 1; i++) await card(t, rows.chrome);
+
+    expect((await page(t, rows.chrome, null, 500)).scanned).toBe(UPDATE_CARDS_PAGE);
+    expect((await page(t, rows.chrome, null, 0)).scanned).toBe(1);
+    expect((await page(t, rows.chrome, null, -3)).scanned).toBe(1);
+  });
+});
+
+describe("updateCardsPage: rebuildTitles (NEO-1016)", () => {
+  const FEATURES = { chrome: { defaultPrintRun: "99" } };
+
+  async function cards(t: T, rows: Rows) {
+    const links = { platformData: { bsc: { ref: "bsc-ref-1", src: "b0" } } };
+    const matched = await settledCard(t, rows.chrome, { ...links, listingTitle: "Stale title" });
+    const plain = await titledCard(t, rows.chrome, links);
+    const typed = await card(t, rows.chrome, { ...links, listingTitle: "Hand typed title" });
+    await boxed(t, rows, [plain, typed, matched]);
+    return { plain, typed, matched };
+  }
+
+  test("a generated title is rebuilt and queued for eBay; a typed one stays and is counted", async () => {
+    const t = harness();
+    const rows = await seed(t, FEATURES);
+    const { plain, typed, matched } = await cards(t, rows);
+    const result = await t.withIdentity(ADMIN).mutation(api.cardFeaturesResolve.updateCardsPage, {
+      selectorOptionId: rows.chrome,
+      cursor: null,
+      rebuildTitles: true,
+    });
+    await drainScheduled(t);
+
+    expect(result).toMatchObject({ updated: 2, alreadyMatched: 1, typedTitlesKept: 1 });
+    const after = await cardOf(t, plain);
+    expect(after.listingTitle).toContain("/99");
+    expect(after.listingTitle).toBe(await builtTitle(t, plain));
+    expect((await cardOf(t, typed)).listingTitle).toBe("Hand typed title");
+    expect((await cardOf(t, typed)).printRun).toBe(99);
+    // A card already carrying every value is not touched, stale title or not.
+    expect((await cardOf(t, matched)).listingTitle).toBe("Stale title");
+    expect(await outbox(t)).toEqual([`${plain} ebay`]);
+  });
+
+  test("without it no title moves, nothing is queued and no count is sent", async () => {
+    const t = harness();
+    const rows = await seed(t, FEATURES);
+    const { plain } = await cards(t, rows);
+    const before = (await cardOf(t, plain)).listingTitle;
+
+    const result = await t.withIdentity(ADMIN).mutation(api.cardFeaturesResolve.updateCardsPage, {
+      selectorOptionId: rows.chrome,
+      cursor: null,
+    });
+    await drainScheduled(t);
+
+    expect(result).not.toHaveProperty("typedTitlesKept");
+    expect((await cardOf(t, plain)).listingTitle).toBe(before);
+    expect(await outbox(t)).toEqual([]);
+  });
+});
+
+describe("updateCards: several rows of one set (NEO-1016)", () => {
+  const FEATURES = {
+    base: { defaultPrintRun: "10" },
+    chrome: { defaultPrintRun: "99" },
+    gold: { defaultPrintRun: "50" },
+    heritage: { defaultPrintRun: "25" },
+  };
+
+  type Args = { setId: RowId; rowIds: RowId[]; apply?: boolean; cursor?: string };
+  const run = (t: T, args: Args) =>
+    t.withIdentity(ADMIN).action(api.cardFeaturesResolve.updateCards, args);
+
+  async function stocked(t: T) {
+    const rows = await seed(t, FEATURES);
+    const done = await settledCard(t, rows.base);
+    const a = await titledCard(t, rows.base);
+    const typed = await card(t, rows.base, { listingTitle: "Hand typed title" });
+    const g = await titledCard(t, rows.gold);
+    const h = await titledCard(t, rows.heritage);
+    await boxed(t, rows, [a, typed, g, h]);
+    // Three rows, none inside another.
+    return { rows, a, typed, done, g, h, rowIds: [rows.base, rows.gold, rows.heritage] };
+  }
+
+  const snapshot = (t: T) =>
+    t.run(async (ctx) => JSON.stringify(await ctx.db.query("cardChecklist").collect()));
+
+  test("previews by default: counts and titles, nothing written or scheduled", async () => {
+    const t = harness();
+    const { rows, rowIds, a } = await stocked(t);
+    const before = await snapshot(t);
+
+    const out = await run(t, { setId: rows.setName, rowIds });
+
+    expect(out).toMatchObject({ ok: true, applied: false, complete: true, continueCursor: null });
+    expect(out.rows).toEqual([
+      { rowId: rows.base, name: "Base", toChange: 2, alreadyMatched: 1, typedTitlesKept: 1 },
+      { rowId: rows.gold, name: "Chrome Gold", toChange: 1, alreadyMatched: 0, typedTitlesKept: 0 },
+      { rowId: rows.heritage, name: "Heritage", toChange: 1, alreadyMatched: 0, typedTitlesKept: 0 },
+    ]);
+    expect(out.titles.map((x) => x.cardId)).toContain(a);
+    expect(out.titles).toHaveLength(3);
+    expect(out.countTruncated).toBe(false);
+    expect(out.walkTruncated).toBe(false);
+    expect(await snapshot(t)).toBe(before);
+    expect(await pending(t)).toEqual([]);
+    expect(await outbox(t)).toEqual([]);
+  });
+
+  test("applies what the preview said, titles rebuilt and the moved ones queued", async () => {
+    const t = harness();
+    const { rows, rowIds, a, typed, g, h } = await stocked(t);
+    const preview = await run(t, { setId: rows.setName, rowIds });
+
+    const out = await run(t, { setId: rows.setName, rowIds, apply: true });
+    await drainScheduled(t);
+
+    expect(out).toMatchObject({ ok: true, applied: true, complete: true, continueCursor: null });
+    expect(out.titles).toEqual(preview.titles);
+    expect(out.rows.map((r) => [r.updated, r.alreadyMatched, r.typedTitlesKept])).toEqual(
+      preview.rows.map((r) => [r.toChange, r.alreadyMatched, r.typedTitlesKept]),
+    );
+    for (const title of out.titles) {
+      expect((await cardOf(t, title.cardId)).listingTitle).toBe(title.after);
+    }
+    expect((await cardOf(t, typed)).listingTitle).toBe("Hand typed title");
+    expect((await cardOf(t, g)).listingTitle).toContain("/50");
+    expect(await outbox(t)).toEqual([a, g, h].map((id) => `${id} ebay`).sort());
+  });
+
+  test("past its time it hands back a cursor, and the next calls finish the rows", async () => {
+    const t = harness();
+    const rows = await seed(t, FEATURES);
+    for (let i = 0; i < UPDATE_CARDS_PAGE + 2; i++) await card(t, rows.base);
+    await card(t, rows.heritage);
+    const args = { setId: rows.setName, rowIds: [rows.base, rows.heritage], apply: true };
+
+    const start = Date.now();
+    let ticks = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => start + 30_000 * ticks++);
+    const calls = [];
+    let cursor: string | undefined;
+    try {
+      do {
+        const out = await run(t, { ...args, ...(cursor ? { cursor } : {}) });
+        calls.push(out);
+        cursor = out.continueCursor ?? undefined;
+      } while (cursor !== undefined && calls.length < 10);
+    } finally {
+      clock.mockRestore();
+    }
+
+    expect(calls.map((c) => c.complete)).toEqual([false, false, true]);
+    expect(calls.map((c) => c.rows.map((r) => [r.name, r.updated]))).toEqual([
+      [["Base", UPDATE_CARDS_PAGE]],
+      [["Base", 2]],
+      [["Heritage", 1]],
+    ]);
+  });
+
+  test("a preview past its time carries on from the next row", async () => {
+    const t = harness();
+    const { rows, rowIds } = await stocked(t);
+    const start = Date.now();
+    let ticks = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => start + 30_000 * ticks++);
+    const names: string[][] = [];
+    let cursor: string | undefined;
+    try {
+      do {
+        const out = await run(t, { setId: rows.setName, rowIds, ...(cursor ? { cursor } : {}) });
+        names.push(out.rows.map((r) => r.name));
+        cursor = out.continueCursor ?? undefined;
+      } while (cursor !== undefined && names.length < 10);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(names).toEqual([["Base"], ["Chrome Gold"], ["Heritage"]]);
+  });
+
+  test("a preview of a row longer than one page gives no typed-title count", async () => {
+    const t = harness();
+    const rows = await seed(t, FEATURES);
+    for (let i = 0; i < UPDATE_CARDS_PAGE + 1; i++) await card(t, rows.chrome, { listingTitle: "Typed" });
+    const out = await run(t, { setId: rows.setName, rowIds: [rows.chrome] });
+    expect(out.rows[0]).toMatchObject({ toChange: UPDATE_CARDS_PAGE + 1 });
+    expect(out.rows[0]).not.toHaveProperty("typedTitlesKept");
+  });
+
+  test(`shows at most ${UPDATE_CARDS_TITLE_SAMPLES} titles`, async () => {
+    const t = harness();
+    const rows = await seed(t, FEATURES);
+    for (let i = 0; i < UPDATE_CARDS_TITLE_SAMPLES + 3; i++) await titledCard(t, rows.chrome);
+    const out = await run(t, { setId: rows.setName, rowIds: [rows.chrome], apply: true });
+    expect(out.rows[0].updated).toBe(UPDATE_CARDS_TITLE_SAMPLES + 3);
+    expect(out.titles).toHaveLength(UPDATE_CARDS_TITLE_SAMPLES);
+  });
+
+  test("a page that fails is asked again at fewer cards (NEO-992)", async () => {
+    const limits = { documentsRead: 100_000 };
+    const t = convexTest({ schema, modules, transactionLimits: limits });
+    harnesses.push(t);
+    const rows = await seed(t, { chrome: { era: MODERN } }, { base: 0, inserts: 0 });
+    for (let i = 0; i < 40; i++) await card(t, rows.chrome);
+    // 40 cards and their patches pass this; 10 do not.
+    limits.documentsRead = 70;
+
+    const out = await run(t, { setId: rows.setName, rowIds: [rows.chrome], apply: true });
+
+    expect(out).toMatchObject({ ok: true, complete: true });
+    expect(out.rows[0].updated).toBe(40);
+  });
+
+  test("a page that fails even at one card stops, names the row and keeps the cursor", async () => {
+    const limits = { documentsRead: 100_000 };
+    const t = convexTest({ schema, modules, transactionLimits: limits });
+    harnesses.push(t);
+    const rows = await seed(t, { chrome: { era: MODERN } }, { base: 0, inserts: 0 });
+    await card(t, rows.chrome);
+    // Enough to check the row, not to run a page of it.
+    limits.documentsRead = 6;
+
+    const out = await run(t, { setId: rows.setName, rowIds: [rows.chrome], apply: true });
+
+    expect(out).toMatchObject({
+      ok: false,
+      complete: false,
+      message: updateCardsStoppedMessage("Chrome"),
+      rows: [],
+    });
+    expect(out.continueCursor).not.toBeNull();
+    limits.documentsRead = 100_000;
+    const again = await run(t, {
+      setId: rows.setName,
+      rowIds: [rows.chrome],
+      apply: true,
+      cursor: out.continueCursor!,
+    });
+    expect(again.rows[0].updated).toBe(1);
+  });
+
+  test("refuses a row of another set, a row that is gone, no rows and too many, writing nothing", async () => {
+    const t = harness();
+    const { rows, rowIds } = await stocked(t);
+    const { other, gone } = await t.run(async (ctx) => {
+      const mk = (value: string, level: "setName" | "variantType", parentId: RowId) =>
+        ctx.db.insert("selectorOptions", { level, value, parentId, platformData: {}, children: [], lastUpdated: NOW });
+      const otherSet = await mk("Bowman", "setName", rows.year);
+      const other = await mk("Base", "variantType", otherSet);
+      const gone = await mk("Gone", "variantType", rows.setName);
+      await ctx.db.delete(gone);
+      return { other, gone };
+    });
+    const before = await snapshot(t);
+    const refused = async (ids: RowId[], message: string) => {
+      const out = await run(t, { setId: rows.setName, rowIds: ids, apply: true });
+      expect(out).toEqual({
+        ok: false,
+        message,
+        applied: false,
+        complete: false,
+        continueCursor: null,
+        rows: [],
+        titles: [],
+        countTruncated: false,
+        walkTruncated: false,
+      });
+    };
+
+    // The good row comes first: every row is checked before any is written.
+    await refused([rows.base, other], UPDATE_CARDS_ROW_NOT_IN_SET);
+    await refused([rows.base, rows.sport], UPDATE_CARDS_ROW_NOT_IN_SET);
+    await refused([rows.base, gone], UPDATE_CARDS_ROW_MISSING);
+    await refused([], UPDATE_CARDS_ROW_COUNT);
+    const many = await t.run(async (ctx) => {
+      const ids: RowId[] = [];
+      for (let i = 0; i <= UPDATE_CARDS_MAX_ROWS; i++) {
+        ids.push(
+          await ctx.db.insert("selectorOptions", {
+            level: "variantType",
+            value: `Type ${i}`,
+            parentId: rows.setName,
+            platformData: {},
+            children: [],
+            lastUpdated: NOW,
+          }),
+        );
+      }
+      return ids;
+    });
+    await refused(many, UPDATE_CARDS_ROW_COUNT);
+    expect(await snapshot(t)).toBe(before);
+    expect(rowIds).toHaveLength(3);
+  });
+
+  test("a cursor continues only the call it was handed out for", async () => {
+    const t = harness();
+    const { rows, rowIds } = await stocked(t);
+    const start = Date.now();
+    let ticks = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => start + 30_000 * ticks++);
+    let cursor: string;
+    try {
+      cursor = (await run(t, { setId: rows.setName, rowIds })).continueCursor!;
+    } finally {
+      clock.mockRestore();
+    }
+    const before = await snapshot(t);
+
+    for (const args of [
+      { setId: rows.setName, rowIds, apply: true, cursor },
+      { setId: rows.setName, rowIds: [rows.base, rows.heritage], cursor },
+      { setId: rows.setName, rowIds, cursor: "not a cursor" },
+    ]) {
+      const out = await run(t, args);
+      expect(out).toMatchObject({ ok: false, message: UPDATE_CARDS_CHECKLIST_CHANGED, rows: [] });
+    }
+    expect(await snapshot(t)).toBe(before);
+  });
+
+  test("answers with no marketplace id and no user id", async () => {
+    const t = harness();
+    const rows = await seed(t, FEATURES);
+    await t.run((ctx) =>
+      ctx.db.patch(rows.chrome, { platformData: { bsc: "bsc-slot-SECRET", sportlots: "sl-slot-SECRET" } }),
+    );
+    await titledCard(t, rows.chrome, {
+      platformData: { bsc: { ref: "bsc-ref-SECRET", src: "b0" }, sportlots: { ref: "sl-ref-SECRET", src: "s0" } },
+    });
+    for (const apply of [false, true]) {
+      const out = await run(t, { setId: rows.setName, rowIds: [rows.chrome], apply });
+      expect(out.ok).toBe(true);
+      const text = JSON.stringify(out);
+      expect(text).not.toContain("SECRET");
+      expect(text).not.toContain(ADMIN.subject);
+    }
   });
 });
