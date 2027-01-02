@@ -1235,6 +1235,8 @@ describe("linkCardsToSide — variation names bind only a card named by this mar
   test("a card named by this marketplace needs equal names to cross letters", () => {
     const r = linkCardsToSideWith([card], shifted, {}, { nameTags: STARTING_NAME_TAGS, variationNamesFrom: new Set(["a"]) });
     expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+  });
+});
 
 describe("linkCardsToSide — NEO-1109: a tag written after a comma on the fetched name", () => {
   test("a card known by its card name links the fetched \"Mike Trout, ERR\"", () => {
