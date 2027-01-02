@@ -8,9 +8,11 @@
  *             mutation and rolls it back, so a preview is the apply's answer.
  *
  * These correct a card's DATA. Every write goes through the card editor's own
- * writers (`updateCardImpl`, `setCardFeatureImpl`), so their checks and what
- * follows from a write (title, description, caption, index rows, the eBay
- * queue) are production's. No title is ever set from here, a title or
+ * writers (`updateCardImpl`, `setCardFeatureImpl`), one after another as the
+ * editor saves them (players, teams and number; the autograph type; the chips;
+ * then the title rebuild), so their checks and what follows from a write
+ * (title, description, caption, index rows, the eBay queue) are production's.
+ * No title is ever set from here, a title or
  * description somebody typed is kept and said so, and no marketplace link is
  * read beyond "is there one" or ever written.
  *
@@ -30,8 +32,11 @@ import {
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
+import { findSportForSelectorOption } from "./cardChecklist";
 import { pageCardPlayerLinksForPlayer } from "./cardPlayerLinks";
+import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import { queueRetitledCardLater } from "./listingTitleRequeue";
+import { playerBelongsToSport } from "./players";
 import { MAX_VARIANT_TYPES_PER_SET, resolveBuildSource } from "./parallelChecklistBuild";
 import {
   RESTAMP_MAX_PAGES,
@@ -48,6 +53,7 @@ import { variantTypeKind } from "./variantRole";
 import { loadTagMap } from "./lib/attributeTagStore";
 import type { AttributeTagMap } from "./lib/attributeTags";
 import { hasAttribute } from "./lib/cardAttributes";
+import { ownSentenceOf } from "./lib/ownSentence";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
   cardCaptionChangeValidator,
@@ -56,10 +62,12 @@ import {
   cardFlagValidator,
   cardSwapValidator,
   cardTitleChangeValidator,
+  type CardChange,
   type CardEdit,
   type CardSwap,
 } from "./lib/cardEdits/shapes";
 import {
+  applyChipOps,
   cardChanges,
   cardIdentity,
   cardIdentityAfter,
@@ -71,6 +79,8 @@ import {
   planSwap,
   planWrites,
   readCursor,
+  sameList,
+  typedTitleTooLongRefusal,
   type CardNames,
   type CardPlan,
 } from "./lib/cardEdits/rules";
@@ -91,8 +101,8 @@ export const CARD_EDIT_LIMITS = {
   writesPerPage: 10,
   /** Rows one query asks "is this built from that row?" about. */
   carryRows: 50,
-  /** Player link rows a swap reads at a time. */
-  swapLinks: 100,
+  /** Player link rows a swap reads at a time: one page of writes, so the budget is asked between pages. */
+  swapLinks: 10,
   /** Cards one read query walks. */
   listScan: 200,
   listDefault: 50,
@@ -114,15 +124,13 @@ export const ROW_NOT_IN_SET = "That row isn't in this set.";
 export const CARD_GONE = "That card is gone. Refresh and try again.";
 export const CARD_NOT_IN_SET = "That card isn't in this set.";
 export const EDIT_FAILED = "That didn't save. Try again.";
+/** A swap's target is gone: the card editor's own words for it. */
+export const SWAP_TEAM_GONE = "One of the selected teams no longer exists.";
+export const SWAP_PLAYER_GONE = "One of the selected players no longer exists.";
 export const CHECKLIST_CHANGED = "This checklist changed mid-way. Give it another go.";
 export const SEARCH_TEXT_TOO_LONG = `Keep the search text to ${SEARCH_TEXT_MAX} characters or fewer.`;
 export const tooManyRows = (count: number) =>
   `This set has ${count} checklists, more than ${ROWS_MAX} a call covers. Name one row.`;
-
-/** A refusal of our own, as the action returns it; anything else propagates. */
-function refusalOf(error: unknown): string | null {
-  return error instanceof ConvexError && typeof error.data === "string" ? error.data : null;
-}
 
 async function requireSet(ctx: ReadCtx, setId: RowId): Promise<void> {
   const set = await ctx.db.get(setId);
@@ -412,7 +420,7 @@ export const list = action({
       else out.continueCursor = formatCursor(key, { r: rows[at], a: after });
       return out;
     } catch (error) {
-      const ours = refusalOf(error);
+      const ours = ownSentenceOf(error);
       if (ours === null) throw error;
       return refused(ours);
     }
@@ -569,15 +577,51 @@ async function planForEdit(ctx: ReadCtx, card: Card, edit: CardEdit, tags: Attri
   });
 }
 
+/**
+ * Marks the players or teams change when one the write put on the card is of
+ * another sport than the set. Never refused: the card editor allows it.
+ */
+async function markOtherSport(
+  ctx: ReadCtx,
+  setSport: () => Promise<RowId | undefined>,
+  before: Card,
+  after: Card,
+  changes: CardChange[],
+): Promise<void> {
+  const added = <I extends string>(was: I[] | undefined, now: I[] | undefined) =>
+    (now ?? []).filter((id) => !(was ?? []).includes(id));
+  for (const change of changes) {
+    if (change.field === "teams") {
+      for (const id of added(before.teamOnCardIds, after.teamOnCardIds)) {
+        const sport = await setSport();
+        const team = await ctx.db.get(id);
+        if (sport && team && team.sportId !== sport) change.otherSport = true;
+      }
+    } else if (change.field === "players") {
+      for (const id of added(before.playerIds, after.playerIds)) {
+        const sport = await setSport();
+        const player = await ctx.db.get(id);
+        if (sport && player && !(await playerBelongsToSport(ctx, player, sport))) {
+          change.otherSport = true;
+        }
+      }
+    }
+  }
+}
+
+type WriteAs = {
+  userId: string;
+  rowName: string;
+  replaceTypedTitle: boolean;
+  /** The call's own name for `replaceTypedTitle`, for a refusal to say. */
+  replaceFlag: "replaceTypedTitle" | "replaceTypedTitles";
+  tags: AttributeTagMap;
+  setSport: () => Promise<RowId | undefined>;
+};
+
 /** Writes one planned card through the card editor's writers, and says what moved. */
-async function writeCard(
-  ctx: MutationCtx,
-  userId: string,
-  card: Card,
-  rowName: string,
-  plan: CardPlan,
-  replaceTypedTitle: boolean,
-): Promise<Outcome> {
+async function writeCard(ctx: MutationCtx, card: Card, plan: CardPlan, as: WriteAs): Promise<Outcome> {
+  const { userId, rowName, replaceTypedTitle } = as;
   const unmoved: Outcome = {
     cardId: card._id,
     rowName,
@@ -594,7 +638,15 @@ async function writeCard(
   const description = card.listingDescription?.trim() ?? "";
   const descriptionTyped = description !== "" && !generatedDescriptionForms(inputs).includes(description);
   if (!writes && !titleTyped) return unmoved;
+  if (titleTyped && !replaceTypedTitle && card.listingTitle.trim().length > LISTING_TITLE_MAX) {
+    return refusedCard(card._id, rowName, card.cardNumber, typedTitleTooLongRefusal(as.replaceFlag));
+  }
 
+  // One save after another, as the card editor makes them: a later one reads
+  // what the earlier ones left (who Signed By names, the chips a team card gets).
+  if (Object.keys(plan.writes).length > 0) {
+    await updateCardImpl(ctx, userId, { id: card._id, ...plan.writes });
+  }
   if (plan.autographFormat !== undefined) {
     await setCardFeatureImpl(ctx, {
       cardChecklistId: card._id,
@@ -603,14 +655,18 @@ async function writeCard(
     });
   }
   let attributes: string[] | undefined;
-  if (plan.chips) {
+  if (plan.chipOps) {
     const now = (await ctx.db.get(card._id))?.attributes ?? [];
-    if (JSON.stringify(now) !== JSON.stringify(plan.chips)) attributes = plan.chips;
+    const next = applyChipOps(now, plan.chipOps, as.tags);
+    if (!sameList(next, now)) attributes = next;
   }
+  // The rebuild, last. The players go with it again because that write is the
+  // one that drops a cameo who is now the card's own player.
+  const { playerIds, playerNamesOnCard } = plan.writes;
   await updateCardImpl(ctx, userId, {
     id: card._id,
-    ...plan.writes,
     ...(attributes ? { attributes } : {}),
+    ...(playerIds ? { playerIds, ...(playerNamesOnCard ? { playerNamesOnCard } : {}) } : {}),
     regenerateListing: true,
     // A field the call sets is kept as sent: this is how typed text stays.
     ...(titleTyped && !replaceTypedTitle ? { listingTitle: card.listingTitle } : {}),
@@ -627,13 +683,15 @@ async function writeCard(
   const names = nameReader(ctx);
   await names.load(card);
   await names.load(after);
+  const changes = cardChanges(card, after, names);
+  await markOtherSport(ctx, as.setSport, card, after, changes);
 
   return {
     cardId: card._id,
     rowName,
     number: after.cardNumber,
     status: "applied",
-    changes: cardChanges(card, after, names),
+    changes,
     title: {
       before: card.listingTitle,
       after: after.listingTitle,
@@ -689,6 +747,8 @@ export const editPage = internalMutation({
     const tags = await loadTagMap(ctx);
     // A card the call names is written by its own edit, never by a carry.
     const named = new Set<string>((args.edits ?? []).flatMap((e) => e.cardIds));
+    let sport: Promise<RowId | undefined> | undefined;
+    const setSport = () => (sport ??= findSportForSelectorOption(ctx, args.setId));
     const out: EditPage = { cards: [], misses: [] };
     for (const unit of args.units) {
       const edit = unit.edit === undefined ? undefined : args.edits?.[unit.edit];
@@ -758,10 +818,15 @@ export const editPage = internalMutation({
       } else {
         continue;
       }
-      out.cards.push({
-        ...(await writeCard(ctx, args.userId, card, rowName, plan, replaceTypedTitle)),
-        ...carried,
+      const outcome = await writeCard(ctx, card, plan, {
+        userId: args.userId,
+        rowName,
+        replaceTypedTitle,
+        replaceFlag: args.swap ? "replaceTypedTitles" : "replaceTypedTitle",
+        tags,
+        setSport,
       });
+      out.cards.push({ ...outcome, ...carried });
     }
     if (args.dryRun) throw new ConvexError({ dryRunResult: out });
     return out;
@@ -889,6 +954,12 @@ export const swapPage = internalQuery({
   }),
   handler: async (ctx, args) => {
     await requireSet(ctx, args.setId);
+    // A gone target refuses the whole swap here, not each card as it is reached.
+    if (args.swap.kind === "team") {
+      if (!(await ctx.db.get(args.swap.toTeamId))) throw new ConvexError(SWAP_TEAM_GONE);
+    } else if (!(await ctx.db.get(args.swap.toPlayerId))) {
+      throw new ConvexError(SWAP_PLAYER_GONE);
+    }
     const env: EditEnv = { ctx, setId: args.setId, rows: new Map() };
     const rowId = args.swap.rowId;
     if (rowId !== undefined && (await rowOf(env, rowId)).set !== args.setId) {
@@ -1066,8 +1137,9 @@ async function runUnits(
         ...(call.edits ? { edits: call.edits } : {}),
       });
       // Our own sentence, or ours in its place: never the error's text.
-      gathered.add({ ...label, status: "refused", reason: refusalOf(error) ?? EDIT_FAILED, changes: [] });
-      if (refusalOf(error) === null) {
+      const ours = ownSentenceOf(error);
+      gathered.add({ ...label, status: "refused", reason: ours ?? EDIT_FAILED, changes: [] });
+      if (ours === null) {
         console.warn(
           JSON.stringify({ msg: "card_edit_card_failed", setId: call.setId, cardId: label.cardId, userId: call.userId }),
         );
@@ -1214,7 +1286,7 @@ export const edit = action({
         }
       }
     } catch (error) {
-      const ours = refusalOf(error);
+      const ours = ownSentenceOf(error);
       if (ours === null) throw error;
       return refused(ours);
     } finally {

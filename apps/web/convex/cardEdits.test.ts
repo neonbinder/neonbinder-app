@@ -9,6 +9,7 @@
  */
 
 import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
@@ -17,6 +18,7 @@ import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addPlayer, addTeam } from "../lib/testing/tidy-world";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
+import { syncPlayerSports } from "./players";
 import { generateListingDescription } from "./features/generateListing";
 import { listingInputsForStoredCard, titleForStoredCard } from "./storedCardTitle";
 import {
@@ -24,15 +26,32 @@ import {
   CARD_GONE,
   CARD_NOT_IN_SET,
   CHECKLIST_CHANGED,
+  EDIT_FAILED,
   ROW_NOT_IN_SET,
   SEARCH_TEXT_TOO_LONG,
+  SWAP_PLAYER_GONE,
+  SWAP_TEAM_GONE,
 } from "./cardEdits";
 import {
   CARD_TWICE_REFUSAL,
   NOTHING_TO_SET_REFUSAL,
   ONE_OF_EDITS_OR_SWAP,
   TEAMS_AND_NO_TEAM_REFUSAL,
+  typedTitleTooLongRefusal,
 } from "./lib/cardEdits/rules";
+
+/** The card editor's writer, made to throw what a test hands it. Off by default. */
+const writer = vi.hoisted(() => ({ throws: null as Error | null }));
+vi.mock("./selectorOptions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./selectorOptions")>();
+  return {
+    ...real,
+    updateCardImpl: (...args: Parameters<typeof real.updateCardImpl>) => {
+      if (writer.throws) throw writer.throws;
+      return real.updateCardImpl(...args);
+    },
+  };
+});
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -64,6 +83,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const t of live.splice(0)) await cancelScheduled(t);
   Object.assign(CARD_EDIT_LIMITS, limits);
+  writer.throws = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -979,5 +999,289 @@ describe("edit: card numbers", () => {
     expect((await get(t, id)).cardNumber).toBe("5");
     await update(` ${"1".repeat(32)} `);
     expect((await get(t, id)).cardNumber).toBe("1".repeat(32));
+  });
+});
+
+// ─── one field at a time, as the card editor saves them ────────────────────
+
+describe("edit: several fields in one edit", () => {
+  /** Everything the card holds that two routes can be compared on. */
+  const stored = async (t: T, id: CardId) => {
+    const { _id, _creationTime, lastUpdated, sortOrder, teamNoneConfirmedAt, ...rest } = await get(t, id);
+    // The No Team stamp is the time of the save: only whether it is there compares.
+    return { ...rest, noTeamStamped: teamNoneConfirmedAt !== undefined };
+  };
+  const editor = (t: T) => admin(t);
+  const save = (t: T, id: CardId, patch: Record<string, unknown>) =>
+    editor(t).mutation(api.selectorOptions.updateCard, { id, ...patch } as never);
+  const signed = (t: T, id: CardId, value: string) =>
+    editor(t).mutation(api.selectorOptions.setCardFeature, { cardChecklistId: id, key: "autographed", value });
+  const chip = async (t: T, id: CardId, token: string) =>
+    save(t, id, { attributes: [...((await get(t, id)).attributes ?? []), token] });
+  /** The walk's rebuild of the title and description. */
+  const rebuild = (t: T, id: CardId) => save(t, id, { regenerateListing: true });
+
+  /**
+   * Two cards alike: one edited here (previewed first), one saved a field at a
+   * time. Both must read the same, and the preview must equal the apply.
+   */
+  async function bothRoutes(
+    seed: Seed,
+    set: (w: World) => Record<string, unknown>,
+    byHand: (t: T, w: World, id: CardId) => Promise<unknown>,
+    seedOf?: (w: World) => Partial<Seed>,
+  ) {
+    const t = harness();
+    const w = await world(t);
+    const full = { number: "10", ...seed, ...(seedOf?.(w) ?? {}) };
+    const here = await card(t, w, full);
+    const there = await card(t, w, full);
+    const edits = [{ cardIds: [here], set: set(w), overwrite: true }];
+    const preview = await edit(t, w, { edits }, true);
+    const applied = await edit(t, w, { edits });
+    expect(preview).toEqual({ ...applied, dryRun: true });
+    expect(applied.counts).toMatchObject({ applied: 1, refused: 0 });
+    await byHand(t, w, there);
+    await rebuild(t, there);
+    expect(await stored(t, here)).toEqual(await stored(t, there));
+    return { t, w, card: await get(t, here) };
+  }
+
+  test("a new player and an autograph type: Signed By names the new player", async () => {
+    const { card: after } = await bothRoutes(
+      {},
+      (w) => ({ player: { fromPlayerId: w.rose, toPlayerId: w.bench }, autograph: "On Card" }),
+      async (t, w, id) => {
+        await save(t, id, { playerIds: [w.bench], playerNamesOnCard: [{ playerId: w.bench, nameOnCard: "Pete Rose" }] });
+        await signed(t, id, "On Card");
+      },
+      (w) => ({ players: [{ id: w.rose }] }),
+    );
+    expect(after.features?.signedBy).toBe("Johnny Bench");
+    expect(after.attributes).toEqual(["AU"]);
+  });
+
+  test("teams and a flag: the team card keeps its TC chip", async () => {
+    const { card: after } = await bothRoutes(
+      { extra: { cardName: "New York Mets" } },
+      (w) => ({ teamIds: [w.mets], rookie: true }),
+      async (t, w, id) => {
+        await save(t, id, { teamOnCardIds: [w.mets] });
+        await chip(t, id, "RC");
+      },
+    );
+    expect(after.attributes).toEqual(["TC", "RC"]);
+    expect(after.listingTitle).toContain("RC");
+  });
+
+  test("teams and a flag: the stadium card keeps its STAD chip", async () => {
+    const { card: after } = await bothRoutes(
+      { extra: { cardName: "Shea Park" } },
+      (w) => ({ teamIds: [w.mets], relic: true }),
+      async (t, w, id) => {
+        await save(t, id, { teamOnCardIds: [w.mets] });
+        await chip(t, id, "RELIC");
+      },
+    );
+    expect(after.attributes).toEqual(["STAD", "RELIC"]);
+  });
+
+  test("number, print run, No Team, short print and an autograph taken off", async () => {
+    const { card: after } = await bothRoutes(
+      { extra: { attributes: ["SP", "AU"], features: { autographed: "On Card" } } },
+      () => ({ cardNumber: "88", printRun: 25, noTeam: true, shortPrint: "SSP", autograph: "none" }),
+      async (t, _w, id) => {
+        await save(t, id, { teamNone: true });
+        await save(t, id, { cardNumber: "88" });
+        await save(t, id, { printRun: 25 });
+        await signed(t, id, "");
+        await save(t, id, { attributes: ["SSP"] });
+      },
+      (w) => ({ players: [{ id: w.rose }], teams: [w.padres] }),
+    );
+    expect(after.attributes).toEqual(["SSP"]);
+    expect(after.features?.autographed).toBeUndefined();
+  });
+
+  test("a cameo who becomes the card's player stops being one", async () => {
+    const { w, card: after } = await bothRoutes(
+      {},
+      (w) => ({ player: { fromPlayerId: w.rose, toPlayerId: w.bench } }),
+      async (t, w, id) => {
+        await save(t, id, {
+          playerIds: [w.bench],
+          playerNamesOnCard: [{ playerId: w.bench, nameOnCard: "Pete Rose" }],
+          regenerateListing: true,
+        });
+      },
+      (w) => ({ players: [{ id: w.rose }], extra: { secondaryPlayerIds: [w.bench] } }),
+    );
+    expect(after.playerIds).toEqual([w.bench]);
+    expect(after.secondaryPlayerIds).toBeUndefined();
+  });
+});
+
+// ─── a typed title too long to keep ────────────────────────────────────────
+
+describe("edit: a kept title over the cap", () => {
+  const LONG = "Typed by hand ".repeat(7).trim();
+
+  test("refuses the card in words that name the way out, and writes nothing", async () => {
+    const t = harness();
+    const w = await world(t);
+    const a = await card(t, w, { players: [{ id: w.rose }], teams: [w.padres], typedTitle: LONG });
+    const before = await get(t, a);
+    const edits = [{ cardIds: [a], set: { rookie: true } }];
+    const preview = await edit(t, w, { edits }, true);
+    const applied = await edit(t, w, { edits });
+    expect(preview).toEqual({ ...applied, dryRun: true });
+    expect(applied.cards[0]).toMatchObject({
+      status: "refused",
+      reason: typedTitleTooLongRefusal("replaceTypedTitle"),
+    });
+    expect(await get(t, a)).toEqual(before);
+
+    const swap = { kind: "team", playerId: w.rose, fromTeamId: w.padres, toTeamId: w.mets };
+    const swapped = await edit(t, w, { swap });
+    expect(swapped.cards[0].reason).toBe(typedTitleTooLongRefusal("replaceTypedTitles"));
+    expect(await get(t, a)).toEqual(before);
+
+    const rebuilt = await one(t, w, a, { rookie: true }, { replaceTypedTitle: true });
+    expect(rebuilt.counts.applied).toBe(1);
+    expect((await get(t, a)).listingTitle).not.toBe(LONG);
+  });
+});
+
+// ─── a swap's target and its budget (S3) ───────────────────────────────────
+
+describe("edit: swap, gone target and time", () => {
+  test("a gone team or player refuses the whole swap, previewed or applied", async () => {
+    const t = harness();
+    const w = await world(t);
+    const a = await card(t, w, { players: [{ id: w.rose }], teams: [w.padres] });
+    const before = await get(t, a);
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.yankees);
+      await ctx.db.delete(w.bench);
+    });
+    const swaps = [
+      [{ kind: "team", playerId: w.rose, fromTeamId: w.padres, toTeamId: w.yankees }, SWAP_TEAM_GONE],
+      [{ kind: "player", fromPlayerId: w.rose, toPlayerId: w.bench }, SWAP_PLAYER_GONE],
+    ] as const;
+    for (const [swap, message] of swaps) {
+      for (const dryRun of [true, false]) {
+        const out = await edit(t, w, { swap }, dryRun);
+        expect(out).toMatchObject({ ok: false, message, complete: false, continueCursor: null, cards: [] });
+        expect(out.counts).toEqual({ applied: 0, alreadySo: 0, refused: 0, typedTitleKept: 0 });
+      }
+    }
+    expect(await get(t, a)).toEqual(before);
+  });
+
+  test.each([
+    ["a player swap", "player", false],
+    ["a player swap's preview", "player", true],
+    ["a team swap", "team", false],
+  ] as const)("out of time, %s stops after one page of cards and resumes at the next", async (_l, kind, dryRun) => {
+    CARD_EDIT_LIMITS.budgetMs = 0;
+    const t = harness();
+    const w = await world(t);
+    const ids: CardId[] = [];
+    for (let i = 0; i < 25; i++) ids.push(await card(t, w, { players: [{ id: w.gooden }], teams: [w.padres] }));
+    const swap =
+      kind === "player"
+        ? { kind, fromPlayerId: w.gooden, toPlayerId: w.rose }
+        : { kind, playerId: w.gooden, fromTeamId: w.padres, toTeamId: w.mets };
+    let cursor: string | undefined;
+    const seen: CardId[] = [];
+    let alreadySo = 0;
+    let calls = 0;
+    do {
+      const out = await edit(t, w, { swap, ...(cursor ? { cursor } : {}) }, dryRun);
+      expect(out.cards.length).toBeLessThanOrEqual(CARD_EDIT_LIMITS.writesPerPage);
+      seen.push(...out.cards.map((c) => c.cardId));
+      alreadySo += out.counts.alreadySo;
+      cursor = out.continueCursor ?? undefined;
+      calls++;
+    } while (cursor && calls < 10);
+    expect(cursor).toBeUndefined();
+    expect(alreadySo).toBe(0);
+    expect([...seen].sort()).toEqual([...ids].sort());
+  });
+});
+
+// ─── another sport's player or team (N1) ───────────────────────────────────
+
+describe("edit: another sport", () => {
+  async function football(t: T) {
+    return t.run(async (ctx) => {
+      const sport = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Football",
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      const league = await ctx.db.insert("leagues", {
+        level: "major",
+        name: "National Football League",
+        nameNormalized: "football league national",
+        sportId: sport,
+        lastUpdated: NOW,
+      });
+      return {
+        sport,
+        chargers: await addTeam(ctx, { sport, league }, "San Diego", "Chargers"),
+        elway: await addPlayer(ctx, { sport }, "John Elway"),
+      };
+    });
+  }
+
+  test("is allowed and marked on the change, the same in a preview", async () => {
+    const t = harness();
+    const w = await world(t);
+    const f = await football(t);
+    const a = await card(t, w, { players: [{ id: w.rose }], teams: [w.padres] });
+    const edits = [
+      { cardIds: [a], set: { teamIds: [f.chargers], player: { fromPlayerId: w.rose, toPlayerId: f.elway } }, overwrite: true },
+    ];
+    const preview = await edit(t, w, { edits }, true);
+    const applied = await edit(t, w, { edits });
+    expect(preview).toEqual({ ...applied, dryRun: true });
+    expect(applied.counts.applied).toBe(1);
+    const changes = applied.cards[0].changes;
+    expect(changes.find((c) => c.field === "players")).toMatchObject({ otherSport: true });
+    expect(changes.find((c) => c.field === "teams")).toMatchObject({ otherSport: true });
+    expect((await get(t, a)).teamOnCardIds).toEqual([f.chargers]);
+  });
+
+  test("the set's own sport, and a player who also plays it, carry no mark", async () => {
+    const t = harness();
+    const w = await world(t);
+    const f = await football(t);
+    await t.run((ctx) => syncPlayerSports(ctx, f.elway, [w.sport]));
+    const a = await card(t, w, { players: [{ id: w.rose }], teams: [w.padres] });
+    const out = await one(t, w, a, { teamIds: [w.mets], player: { fromPlayerId: w.rose, toPlayerId: f.elway } }, { overwrite: true });
+    expect(out.counts.applied).toBe(1);
+    for (const change of out.cards[0].changes) expect(change).not.toHaveProperty("otherSport");
+  });
+});
+
+// ─── only our own sentences (N2) ───────────────────────────────────────────
+
+describe("edit: what a thrown refusal says", () => {
+  test.each([
+    ["a sentence of ours", new ConvexError("That card is locked. Try again."), "That card is locked. Try again."],
+    ["a coded refusal's words", new ConvexError({ code: "X_REFUSED", reason: "Pick that player." }), "Pick that player."],
+    ["a URL", new ConvexError("Request to https://secret.example.com/v1 failed."), EDIT_FAILED],
+    ["a machine code", new ConvexError("NAME_TAKEN:k57abc123def"), EDIT_FAILED],
+    ["a plain error", new Error("boom at the back"), EDIT_FAILED],
+  ])("%s", async (_label, thrown, reason) => {
+    const t = harness();
+    const w = await world(t);
+    const a = await card(t, w, { players: [{ id: w.rose }], teams: [w.padres] });
+    writer.throws = thrown;
+    const out = await one(t, w, a, { rookie: true });
+    expect(out.cards).toMatchObject([{ status: "refused", reason }]);
   });
 });

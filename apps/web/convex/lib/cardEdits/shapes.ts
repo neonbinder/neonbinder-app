@@ -92,6 +92,11 @@ export const cardChangeValidator = v.object({
   field: cardChangeFieldValidator,
   before: textOrNull,
   after: textOrNull,
+  /**
+   * On `players` or `teams`: one the write puts on the card is of another sport
+   * than the set. Allowed, as in the card editor; said so it can be checked.
+   */
+  otherSport: v.optional(v.literal(true)),
 });
 export type CardChange = Infer<typeof cardChangeValidator>;
 

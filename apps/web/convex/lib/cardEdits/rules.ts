@@ -13,6 +13,7 @@ import type { Doc, Id } from "../../_generated/dataModel";
 import { AUTOGRAPH_CHIP, isAutographFormat, type AutographFormat } from "../autographRule";
 import { hasAttribute, withoutAttribute, type ChipAliasEntries } from "../cardAttributes";
 import { normalizeEntityName } from "../../../lib/entities/normalize-name";
+import { LISTING_TITLE_MAX } from "../../features/listingLimits";
 import { cleanCardNumberForWrite } from "./cardNumber";
 import type { CardChange, CardChangeField, CardEdit, CardEditSet, CardSwap } from "./shapes";
 
@@ -32,6 +33,10 @@ export const TEAM_COUNT_REFUSAL = `Send 1 to ${TEAMS_PER_EDIT} teams.`;
 export const TEAMS_AND_NO_TEAM_REFUSAL = "Send teams or No Team, not both.";
 export const SAME_PLAYER_REFUSAL = "Name two different players.";
 export const SAME_TEAM_REFUSAL = "Name two different teams.";
+
+/** A typed title is kept by sending it back, and one over the cap can't be. `flag` is the call's own. */
+export const typedTitleTooLongRefusal = (flag: "replaceTypedTitle" | "replaceTypedTitles") =>
+  `This card's typed title is over ${LISTING_TITLE_MAX} characters, so it can't be kept. Set ${flag} to rebuild it.`;
 
 /** The input's own faults: the whole call is refused, nothing read or written. */
 export function editInputProblem(input: {
@@ -97,7 +102,7 @@ export function shortPrintOf(
 const sameSet = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((x) => b.includes(x));
 
-const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+export const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** `ids` with `from` read as `to`, once each, order kept. */
@@ -117,10 +122,31 @@ export type CardWrites = {
   playerNamesOnCard?: Array<{ playerId: Id<"players">; nameOnCard: string }>;
 };
 
+/** One chip going on or coming off. */
+export type ChipOp = { add: string } | { remove: string };
+
+/** `ops` on `attributes`, in order. A chip already there is not added twice. */
+export function applyChipOps(
+  attributes: ReadonlyArray<string>,
+  ops: ReadonlyArray<ChipOp>,
+  tags?: ChipAliasEntries,
+): string[] {
+  let chips = [...attributes];
+  for (const op of ops) {
+    if ("remove" in op) chips = withoutAttribute(chips, op.remove, tags);
+    else if (!hasAttribute(chips, op.add, tags)) chips = [...chips, op.add];
+  }
+  return chips;
+}
+
 export type CardPlan = {
   writes: CardWrites;
-  /** The card's chips as the edit leaves them, when they differ from its own. */
-  chips?: string[];
+  /**
+   * The chip changes, when they leave the card's chips other than they are.
+   * Changes, not a finished list: they are made on the chips as they stand
+   * after the other writes, which may have added some of their own.
+   */
+  chipOps?: ChipOp[];
   /** The autograph type to save (`""` clears it). Absent: leave it. */
   autographFormat?: AutographFormat | "";
   /** What the card already holds that the edit would replace, in words. */
@@ -130,7 +156,7 @@ export type CardPlan = {
 export function planWrites(plan: CardPlan): boolean {
   return (
     Object.keys(plan.writes).length > 0 ||
-    plan.chips !== undefined ||
+    plan.chipOps !== undefined ||
     plan.autographFormat !== undefined
   );
 }
@@ -209,12 +235,13 @@ export function planEdit(
 
   const stored = card.attributes ?? [];
   let chips = [...stored];
-  const add = (token: string) => {
-    chips = [...chips, token];
+  const ops: ChipOp[] = [];
+  const change = (op: ChipOp) => {
+    ops.push(op);
+    chips = applyChipOps(chips, [op], facts.tags);
   };
-  const remove = (token: string) => {
-    chips = withoutAttribute(chips, token, facts.tags);
-  };
+  const add = (token: string) => change({ add: token });
+  const remove = (token: string) => change({ remove: token });
 
   for (const [token, wanted, label] of [
     ["RC", set.rookie, "the RC flag"],
@@ -260,7 +287,7 @@ export function planEdit(
   return {
     writes,
     conflicts,
-    ...(sameList(chips, stored) ? {} : { chips }),
+    ...(sameList(chips, stored) ? {} : { chipOps: ops }),
     ...(autographFormat !== undefined ? { autographFormat } : {}),
   };
 }
