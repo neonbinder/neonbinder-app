@@ -1,6 +1,9 @@
 // R1, NEO-941: an LLM client signed in with an admin's own API key takes a brand-new set through
 // every Set Up stage over NeonBinder's remote MCP endpoint (`POST <convex site>/mcp`), from a
 // checklist it pastes as text to Build, and each stage shows in the screen it replaces. In order:
+//   0. NEO-997, the variant type the set lacks: `set_variant_type_add` adds `Parallels` (the set has
+//      Insert and Base alone, read on screen before), the Set Builder's Variant Types column lists it,
+//      and a second call for the type is refused with its sentence and adds no second one.
 //   1. Checklist: `set_checklist_preview` reads the pasted text and writes nothing; a link is
 //      refused as data (`ok: false`, a sentence: text only); `set_checklist_import` saves it in two
 //      pieces of whole sections, stamped `agentText`: a `next` piece with no upload open is refused;
@@ -26,12 +29,14 @@
 //   6. Attributes: `set_attributes`, then one `set_attributes_save` of five changes, each answered on
 //      its own in `results`: the whole set's Set name in titles, Stars' autograph format On Card
 //      (carried down to its parallels), Stars' Relic trait, the whole set's team (found with
-//      `team_search`), and a bad Relic value, refused with its sentence while the rest apply.
+//      `team_search`), its leagues (NEO-1057: born with the sport's own, Major League Baseball,
+//      replaced by NCAA, found with `league_list`), and a bad Relic value, refused with its sentence while the rest apply.
 //   7. Build: `set_build`, polled one row at a time until every row is built.
 // Then the screens: the Checklist step names the saved checklist; Map Base has BASE CARDS ticked;
 // Reconcile inserts and parallels hold the stored sets; Group Parallels shows Stars Gold inside
 // Stars with Icons, Stars Red at the top level; the Attributes grid shows the set name in titles,
-// the Relic trait and the autograph cells On Card; the Build step's ledger and the Set
+// the Relic trait and the autograph cells On Card; the set's Attributes panel has NCAA alone under
+// League; the Build step's ledger and the Set
 // Builder show the built cards. Back steps through the wizard's views (navigation lives in the URL).
 //
 // R2: every stage is read before it is written (the preview writes nothing; the Base reads
@@ -54,13 +59,13 @@
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `mst`): ONE hand-made set per attempt, `mst<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (the cards link catalogue players, as `msu`'s do), with an
-// empty `Insert` type, an empty `Parallel` type and then a `Base` type made by hand, no marketplace
+// empty `Insert` type and then a `Base` type made by hand and a `Parallels` type added over the MCP, no marketplace
 // id anywhere beneath it. The checklist is pasted over the MCP and KEPT: `BASE CARDS` and `BASE
 // CARDS RED` (#1 Gunnar Henderson, #2 Colt Keith), `STARS`, `STARS GOLD` and `STARS RED` (#SC-1
 // Gunnar Henderson, #SC-2 Colt Keith) and `ICONS` (#IC-1 Gunnar Henderson), each `No Team` (a claim, so no card is asked anything and every row builds
 // clean; the seed holds each name once, read only). `set_build` COMMITS twelve cards (Icons gets two, below), which are
 // DELETED at the end so no catalogue player keeps a card here. The whole set's team is the reference
-// catalogue's Baltimore Orioles (read, never written). The set, its rows, their attributes,
+// catalogue's Baltimore Orioles and its league the catalogue's NCAA (read, never written). The set, its rows, their attributes,
 // its checklist and its finished run stand (per attempt, read by no other spec). Re-runnable
 // without a re-seed.
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
@@ -68,7 +73,7 @@ import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import { type Json, MCP_BUDGET, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
 import { setChecklistPanel } from "../../support/published-checklist";
-import { columnOption, columnSelection, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
+import { columnOption, columnSelection, drillToCustom, openAttributesPanel, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 import { buildResults, expandReady, setUpStepHeading } from "../../support/set-up-wizard";
 
 test.use({ screenshot: "off", trace: "off" });
@@ -102,6 +107,11 @@ const builtOf = (s: (typeof ORDER)[number]): readonly Card[] => ("built" in s ? 
 const GRID = "Attributes by insert and parallel";
 /** The whole set's team: the reference catalogue's, read only. */
 const TEAM = "Baltimore Orioles";
+/** The league a Baseball set is born with, and the one the client gives it: the catalogue's, read only. */
+const BORN_LEAGUE = "Major League Baseball";
+const LEAGUE = "NCAA";
+/** The Parallel type's title as `set_variant_type_add` makes it. */
+const PARALLELS = "Parallels";
 
 type Counts = { queued: number; building: number; parked: number; failed: number; built: number; skipped: number };
 type Driver = { listsState: string; asks: number; settledAsk: number; askAgain: boolean; retrying: boolean };
@@ -137,6 +147,7 @@ type AttrRow = {
   autographFormat?: string;
   features: Record<string, string>;
   teams?: { teams: Array<{ teamId: string; name: string }>; noTeam: boolean };
+  leagues?: Array<{ leagueId: string; name: string }>;
 };
 
 const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
@@ -163,16 +174,20 @@ test(
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-      // ══ 1. THE SET: empty Insert and Parallel types, then the Base (R9), no marketplace id ══
+      // ══ 1. THE SET: an empty Insert type, then the Base (R9), no marketplace id ══
       await drillToCustom(page, { ...target, variantType: "Insert" });
-      await drillToCustom(page, { ...target, variantType: "Parallel" });
       await drillToCustom(page, target);
       await selectOrCreate(page, "Variant Types", "Base", { via: "list", confirm: "required" });
       await expect(columnSelection(page, "Variant Types", "Base")).toBeVisible();
       const setId = new URL(page.url()).searchParams.get("set");
       expect(setId, "the set builder's address names the set").toBeTruthy();
       await page.goBack();
-      await expect(columnOption(page, "Variant Types", "Parallel")).toBeVisible();
+      // R2: the two types made here and no Parallel type, which the client adds (stage 0).
+      const variantTypes = page.getByRole("listbox", { name: "Variant Types" }).getByRole("option");
+      await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+      await expect(columnOption(page, "Variant Types", "Insert")).toBeVisible();
+      await expect(variantTypes).toHaveCount(2);
+      const setUrl = page.url();
       // The set is brand new: its row offers Set Up. The wizard is NOT opened here (opening it begins
       // the run and asks the lists; that is set_fetch's to do), so its steps are read by their
       // address at the end, as a rail link or a refresh reaches them.
@@ -201,6 +216,7 @@ test(
           "set_attributes_save",
           "set_fetch",
           "set_build",
+          "set_variant_type_add",
         ]),
       );
       const setupNow = async (): Promise<Setup> => {
@@ -214,6 +230,20 @@ test(
         expect
           .poll(async () => (await setupNow()).fetch.driver, poll)
           .toEqual({ listsState: "done", asks, settledAsk: asks, askAgain: false, retrying: false });
+
+      // ══ 2b. THE MISSING VARIANT TYPE (NEO-997): added, seen in the column, refused the second time ══
+      const addParallel = () => client.call("set_variant_type_add", { setId, type: "parallel" });
+      expect(await addParallel()).toEqual({ ok: true, variantTypeId: expect.any(String) });
+      await page.goto(setUrl);
+      await expect(columnOption(page, "Variant Types", PARALLELS)).toBeVisible();
+      await expect(variantTypes).toHaveCount(3);
+      expect(await addParallel()).toEqual({ ok: false, message: "This set already has a Parallel type." });
+      // The column is a live query: a second row would join it; read again on a fresh load.
+      await page.goto(setUrl);
+      await expect(columnOption(page, "Variant Types", PARALLELS)).toBeVisible();
+      await expect(variantTypes).toHaveCount(3);
+      await page.goto("/profile/api-keys");
+      await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
 
       // ══ 3. CHECKLIST: preview writes nothing, import saves it stamped agentText, a second is refused ══
       const empty = await setupNow();
@@ -460,7 +490,7 @@ test(
       );
       expect(insertRow(regrouped, SECTIONS.starsRed.row).parallels, "Stars Red holds nothing").toEqual([]);
 
-      // ══ 8. ATTRIBUTES: five changes in one save, each answered on its own ══
+      // ══ 8. ATTRIBUTES: six changes in one save, each answered on its own ══
       const grid = async () => {
         const a = (await client.call("set_attributes", { setId })) as { ok: boolean; rows: AttrRow[]; autographFormats: string[]; catalog: Array<{ key: string; kind: string }>; nextCursor: string | null };
         expect(a.ok, JSON.stringify(a).slice(0, 500)).toBe(true);
@@ -484,6 +514,12 @@ test(
       const { teams: found } = (await client.call("team_search", { query: TEAM })) as { teams: Array<{ _id: string; name: string }> };
       expect(found.length, `team_search finds ${TEAM}`).toBeGreaterThan(0);
       const team = found[0];
+      // NEO-1057: the set is born with its sport's league; `league_list` finds the one to give it.
+      expect(wholeSet!.leagues?.map((l) => l.name), "the set's leagues before the save").toEqual([BORN_LEAGUE]);
+      const { leagues } = (await client.call("league_list", {})) as { leagues: Array<{ _id: string; name: string; sportId: string }> };
+      const sportId = leagues.find((l) => l._id === wholeSet!.leagues![0].leagueId)?.sportId;
+      const league = leagues.find((l) => l.name === LEAGUE && l.sportId === sportId);
+      expect(league, `league_list has Baseball's ${LEAGUE}`).toBeTruthy();
       const saved = await client.call("set_attributes_save", {
         setId,
         changes: [
@@ -492,23 +528,28 @@ test(
           { rowId: stars.rowId, field: "feature", key: "isRelic", value: "true" },
           { rowId: wholeSet!.rowId, field: "teams", teamIds: [team._id] },
           { rowId: stars.rowId, field: "feature", key: "isRelic", value: "yes" },
+          { rowId: wholeSet!.rowId, field: "leagues", leagueIds: [league!._id] },
         ],
       });
       expect(saved).toEqual({
         ok: true,
-        applied: 4,
+        applied: 5,
         results: [
           { index: 0, ok: true },
           { index: 1, ok: true },
           { index: 2, ok: true },
           { index: 3, ok: true },
           { index: 4, ok: false, message: 'This is a yes/no switch: send "true", or "" to clear it.' },
+          { index: 5, ok: true },
         ],
       });
       const set = await grid();
       const setRow = set.rows[0];
       expect(setRow).toMatchObject({ role: "set", shortName: SHORT_NAME, teams: { teams: [{ teamId: team._id }], noTeam: false } });
       expect(setRow.teams!.teams[0].name).toMatch(/Orioles/);
+      expect(setRow.leagues, "the whole list is the one sent: NCAA in, the born league out").toEqual([
+        { leagueId: league!._id, name: LEAGUE },
+      ]);
       expect(rowOf(set.rows, SECTIONS.stars.row)).toMatchObject({ autographFormat: "On Card", features: { isRelic: "true" } });
       expect(rowOf(set.rows, SECTIONS.gold.row).autographFormat, "carried down to the parallel").toBe("On Card");
       expect(rowOf(set.rows, SECTIONS.icons.row).autographFormat, "carried down to the hand-placed parallel").toBe("On Card");
@@ -628,6 +669,17 @@ test(
       await page.goBack();
       await expect(goldInStars).toBeVisible();
 
+      // The set's own Attributes panel in the Set Builder: its League control has NCAA alone (NEO-1057).
+      await page.goto(setUrl);
+      await expect(columnOption(page, "Variant Types", PARALLELS)).toBeVisible();
+      await openAttributesPanel(page);
+      const leagueChips = page
+        .getByRole("region", { name: "Set attributes panel" })
+        .getByRole("group", { name: "League", exact: true })
+        .getByRole("listitem");
+      await expect(leagueChips).toHaveCount(1);
+      await expect(leagueChips).toContainText(LEAGUE);
+
       // ══ 11. THE KEY GOES ══
       await page.goto("/profile/api-keys");
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
@@ -652,7 +704,7 @@ test(
       await tidy(SECTIONS.starsRed.cards);
       await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.stars.row });
       await tidy(SECTIONS.stars.cards);
-      await drillToCustom(page, { ...target, variantType: "Parallel", variant: SECTIONS.red.row });
+      await drillToCustom(page, { ...target, variantType: PARALLELS, variant: SECTIONS.red.row });
       await tidy(SECTIONS.red.cards);
       // Production's Set Builder offers Map Base on a Base no marketplace links: Cancel writes nothing.
       await drillToCustom(page, target);
