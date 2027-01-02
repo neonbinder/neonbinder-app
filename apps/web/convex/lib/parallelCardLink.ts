@@ -685,6 +685,11 @@ function nbTwinNumbers(
   ]);
 }
 
+/** The letters straight after a number's last digits, as printed ("401b" → "b"). */
+function endLetters(cardNumber: string): string {
+  return /\d([A-Za-z]+)$/.exec(cardNumber.trim())?.[1] ?? "";
+}
+
 /** The stem tier's key for a number, the side's prefix taken off. */
 function stemKeyOf(cardNumber: string, prefix: string | undefined): string {
   return cardNumberStem(stripPrefixKeepCase(cardNumber, prefix).toUpperCase()).toUpperCase();
@@ -914,19 +919,30 @@ function link(
   /**
    * NEO-1107 — a number with a case-only twin, folded for its own player(s):
    * "SA-Jd" Jim Dodd is the list's "SA-JD" Jim Dodd though "SA-JD" is also Jo
-   * Dane's. Only when that is the one row, and the one NB card, of theirs.
+   * Dane's. Only when that is the one row, and the one NB card, of theirs; among
+   * one player's variations, the one of that name. Letters straight after the
+   * digits must be as printed: "1a" and "1A" are two cards.
    */
   const foldedByWho = (card: Reading, accept: (i: number) => boolean): number[] => {
     if (isNoNumber(card.cardNumber) || identify(card).kind !== "players") return [];
     const s = stripPrefixKeepCase(card.cardNumber, prefixes.nb).toUpperCase();
-    const hits = (stripped.get(s) ?? []).filter(accept);
+    const named = (r: Reading, i: number): boolean =>
+      variationNamesEqual(r.cardVariation, fetched[i].cardVariation);
+    let hits = (stripped.get(s) ?? []).filter(accept);
+    if (hits.length > 1 && card.isVariation) hits = hits.filter((i) => named(card, i));
     if (hits.length !== 1) return [];
-    const theirs = (nbByFolded.get(s) ?? []).filter((c) =>
-      readingsOf(c).some(
-        (r) => r.isVariation === card.isVariation && sameWho(identify(r), whoOfRow(hits[0])),
-      ),
-    );
-    return theirs.length === 1 ? hits : [];
+    const row = hits[0];
+    if (endLetters(card.cardNumber) !== endLetters(fetched[row].cardNumber)) return [];
+    const theirs = (nbByFolded.get(s) ?? [])
+      .map((c) =>
+        readingsOf(c).filter(
+          (r) => r.isVariation === card.isVariation && sameWho(identify(r), whoOfRow(row)),
+        ),
+      )
+      .filter((readings) => readings.length > 0);
+    if (theirs.length === 1) return hits;
+    const sameName = theirs.filter((readings) => readings.some((r) => named(r, row)));
+    return card.isVariation && named(card, row) && sameName.length === 1 ? hits : [];
   };
 
   /** The number alone (variation-aware): the first tier with any hit. */

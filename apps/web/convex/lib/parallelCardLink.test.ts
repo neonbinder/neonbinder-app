@@ -1296,8 +1296,30 @@ describe("linkCardsToSide — NEO-1107: numbers that differ only in capitals", (
 
     expect(link(both, [listedRow("o1", "1A", "Bo Baker")])).toEqual(["none", "o1"]);
     expect(
-      link([both[0]], [listedRow("o1", "1A", "Bo Baker"), listedRow("o2", "1A", "Jo Dane")]),
-    ).toEqual(["o1"]);
+      link([both[1]], [listedRow("o1", "1a", "Bo Baker"), listedRow("o2", "1A", "Jo Dane")]),
+    ).toEqual(["none"]);
+  });
+
+  test("one player's two variations on a twin number pair by name", () => {
+    const named = (id: string, name: string) => ({
+      ...card(id, "Ab-402", "Bo Baker", true),
+      cardVariation: name,
+    });
+    const rowNamed = (ref: string, name: string) => ({
+      ...listedRow(ref, "AB-402", "Bo Baker", true),
+      cardVariation: name,
+    });
+    const cards = [
+      named("n1", "Sepia"),
+      named("n2", "Image"),
+      card("n3", "AB-402", "Jo Dane", true),
+    ];
+
+    expect(link(cards, [rowNamed("o1", "Image"), rowNamed("o2", "Sepia")])).toEqual([
+      "o2",
+      "o1",
+      "none",
+    ]);
   });
 
   test("a card takes neither of its player's two twin rows", () => {

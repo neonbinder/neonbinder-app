@@ -186,7 +186,8 @@ import {
   namesakesForAutoLink,
 } from "./players";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
-import { resolveVariationParents } from "../lib/cards/variations";
+import { cardNumberStem, resolveVariationParents } from "../lib/cards/variations";
+import type { NameTagSet } from "../lib/cards/staff-code-tokens";
 import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import {
   bornVariationNumbers,
@@ -206,6 +207,8 @@ import {
 import {
   cardKey,
   linkCardsToSide,
+  rowAsCard,
+  sameWhoFinder,
   type FetchedParallelCard,
   type LinkableNbCard,
   type SideLinkResult,
@@ -4210,6 +4213,8 @@ function bornSetKeyOf(link?: { setId?: string }, other?: { setId?: string }): st
 /** One card a born variation's parent may be, as the commit's finalize reads it. */
 type BornParentRow = {
   cardNumber: string;
+  cardName: string;
+  players: readonly string[];
   isVariation: boolean;
   variationLabel?: string;
   setKey: string;
@@ -4224,6 +4229,46 @@ type BornParentId = {
   copiedFrom?: Id<"cardChecklist">;
   bornKey?: string;
 };
+
+/**
+ * NEO-1107 — where regular cards share a variation's number in different
+ * capitals ("SA-JD" Jo Dane, "SA-Jd" Jim Dodd): the only one naming the
+ * variation's player(s). Any other several ("11", "11a") are left to
+ * `resolveVariationParents`. Takes and returns positions in `rows`.
+ */
+function ownRegularCards(
+  rows: readonly BornParentRow[],
+  nameTags: NameTagSet,
+): (variation: number) => number | undefined {
+  const stemOf = (row: BornParentRow) => cardNumberStem(row.cardNumber.toUpperCase());
+  const asRow = (row: BornParentRow): FetchedParallelCard => ({
+    ref: "",
+    cardNumber: row.cardNumber,
+    cardName: row.cardName,
+    players: [...row.players],
+  });
+  const regular = new Map<string, number[]>();
+  rows.forEach((row, i) => {
+    if (row.isVariation) return;
+    const on = regular.get(stemOf(row));
+    if (on) on.push(i);
+    else regular.set(stemOf(row), [i]);
+  });
+  const finders = new Map<string, ReturnType<typeof sameWhoFinder>>();
+  return (variation) => {
+    const stem = stemOf(rows[variation]);
+    const on = regular.get(stem) ?? [];
+    const spelled = new Set(on.map((i) => rows[i].cardNumber.trim()));
+    if (spelled.size === new Set([...spelled].map((n) => n.toUpperCase())).size) return undefined;
+    let sameWho = finders.get(stem);
+    if (!sameWho) {
+      sameWho = sameWhoFinder(on.map((i) => rowAsCard(asRow(rows[i]), String(i))), nameTags);
+      finders.set(stem, sameWho);
+    }
+    const hits = new Set(sameWho(asRow(rows[variation])).flat());
+    return hits.size === 1 ? on[[...hits][0]] : undefined;
+  };
+}
 
 /**
  * A born variation's parent: the checklist commit's own finalize
@@ -4241,6 +4286,7 @@ function bornParentsOf(
   shaped: { planned: readonly PlannedBorn[]; drafts: readonly BornDraft[] },
   held: readonly BornParentRow[],
   copies: readonly BornParentRow[],
+  nameTags: NameTagSet,
 ): Map<string, BornParentIndex> {
   const parents = new Map<string, BornParentIndex>();
   const { planned, drafts } = shaped;
@@ -4251,6 +4297,8 @@ function bornParentsOf(
     ...copies,
     ...drafts.map((b, j) => ({
       cardNumber: b.cardNumber,
+      cardName: b.cardName,
+      players: b.players,
       isVariation: b.isVariation === true,
       variationLabel: b.cardVariation,
       setKey: bornSetKeyOf(planned[j].bsc, planned[j].sportlots),
@@ -4264,22 +4312,24 @@ function bornParentsOf(
   });
   const parentByIndex = new Map<number, number>();
   for (const indices of partitions.values()) {
-    // As spelled, then capitals aside for a variation still without one: a copy
-    // may have taken the checklist's capitals (NEO-1109).
-    for (const spelled of [(n: string) => n, (n: string) => n.toUpperCase()]) {
-      const resolved = resolveVariationParents(
+    const resolve = (spelled: (number: string) => string) =>
+      resolveVariationParents(
         indices.map((i) => ({
           cardNumber: spelled(rows[i].cardNumber),
           isVariation: rows[i].isVariation,
           variationLabel: rows[i].variationLabel,
         })),
-      );
-      for (const [child, parent] of resolved.parentByIndex) {
-        if (!parentByIndex.has(indices[child])) {
-          parentByIndex.set(indices[child], indices[parent]);
-        }
-      }
-    }
+      ).parentByIndex;
+    // Capitals aside: a copy may have taken the checklist's (NEO-1109). Then, on
+    // a number with several regular cards, the one spelled the same.
+    const folded = resolve((number) => number.toUpperCase());
+    const asSpelled = resolve((number) => number);
+    const ownRegularCard = ownRegularCards(indices.map((i) => rows[i]), nameTags);
+    indices.forEach((i, at) => {
+      if (!rows[i].isVariation) return;
+      const parent = folded.get(at) ?? ownRegularCard(at) ?? asSpelled.get(at);
+      if (parent !== undefined) parentByIndex.set(i, indices[parent]);
+    });
   }
   drafts.forEach((b, j) => {
     if (b.isVariation !== true) return;
@@ -4998,8 +5048,17 @@ export const buildParallelChecklist = action({
     const section = sectionRowsAsCards(sectionRows, variationNumbersOf([...linkable, ...allRows]));
     const sectionPairs = pairSectionWithSource(section, linkable, prefixes, nameTags);
     /** Fetched cards the section lists, and section rows a list carries. */
-    const listedBySection = claimedByAny(section, allRows, parallelPrefixes, nameTags);
-    const sectionRowsOnAList = claimedByAny(allRows, section, parallelPrefixes, nameTags);
+    // One side at a time: a card both sides list is one card, not two.
+    const listedBySection = new Set(
+      [rows.bsc, rows.sportlots].flatMap((side) => [
+        ...claimedByAny(section, side, parallelPrefixes, nameTags),
+      ]),
+    );
+    const sectionRowsOnAList = new Set(
+      [rows.bsc, rows.sportlots].flatMap((side) => [
+        ...claimedByAny(side, section, parallelPrefixes, nameTags),
+      ]),
+    );
 
     const linkedOn = (side: PlatformSide, cardId: string): FetchedRow | undefined => {
       const outcome = results[side]?.outcomes.get(cardId);
@@ -5417,16 +5476,21 @@ export const buildParallelChecklist = action({
         shaped,
         old.cards.map((c) => ({
           cardNumber: c.cardNumber,
+          cardName: c.cardName,
+          players: c.namesOnCard,
           isVariation: !!c.isVariation,
           variationLabel: c.cardVariation,
           setKey: c.setId ?? "unattributed",
         })),
         newCopies.map((c) => ({
           cardNumber: c.cardNumber ?? c.expect.cardNumber,
+          cardName: linkableById.get(c.sourceCardId)?.cardName ?? "",
+          players: linkableById.get(c.sourceCardId)?.namesOnCard ?? [],
           isVariation: !!sourceCardById.get(c.sourceCardId)?.isVariation,
           variationLabel: sourceCardById.get(c.sourceCardId)?.cardVariation,
           setKey: bornSetKeyOf(c.bsc, c.sportlots),
         })),
+        nameTags,
       );
       const parentOfBorn = new Map<string, BornParentId>();
       for (const [key, parent] of bornParent) {
@@ -5707,10 +5771,13 @@ export const buildParallelChecklist = action({
       [],
       copies.map((c) => ({
         cardNumber: c.cardNumber ?? c.expect.cardNumber,
+        cardName: linkableById.get(c.sourceCardId)?.cardName ?? "",
+        players: linkableById.get(c.sourceCardId)?.namesOnCard ?? [],
         isVariation: !!sourceCardById.get(c.sourceCardId)?.isVariation,
         variationLabel: sourceCardById.get(c.sourceCardId)?.cardVariation,
         setKey: bornSetKeyOf(c.bsc, c.sportlots),
       })),
+      nameTags,
     );
     const parentOfBorn = new Map<string, BornParentId>();
     for (const [key, parent] of bornParent) {

@@ -1542,7 +1542,7 @@ describe("bornVariationNumbers", () => {
  * regular card and variation can differ in capitals; a later list still finds
  * both and adds neither again.
  */
-describe.each<"addNew" | "link">(["addNew", "link"])(
+describe.each<"rebuild" | "addNew" | "link">(["rebuild", "addNew", "link"])(
   "a number the checklist spells in other capitals (%s)",
   (mode) => {
     const IMAGE = { variationName: "Image Variation" };
@@ -1554,14 +1554,27 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
       sl: StubCard[];
       /** Cards the parallel already holds, from before the checklist. */
       held?: CardOptions[];
+      /** More cards of the parent set; BSC lists each there as `s-<ref>`. */
+      parentCards?: Array<{ number: string; who: string; name?: string }>;
+      /** SportLots lists its cards from the first build on. */
+      slFirst?: boolean;
       /** BSC's id for AB-401. */
       ownOfFirst?: string;
     }) {
       const t = convexTest(schema, modules);
-      const { set, source, parallel } = await seed(t, "addNew", { sportlots: true });
+      const { set, source, parallel } = await seed(t, mode === "rebuild" ? "rebuild" : "addNew", {
+        sportlots: true,
+      });
       await addCard(t, source, { number: "AB-401", who: "Aaron Able", ref: "s-1" });
       for (const card of options.held ?? []) await addCard(t, parallel, card);
       bsc.source = [listed("s-1", "AB-401", "Aaron Able")];
+      for (const [i, { number, who, name }] of (options.parentCards ?? []).entries()) {
+        const ref = `s-p${i}`;
+        const variationName = name ? { cardVariation: name, isVariation: true } : {};
+        await addCard(t, source, { number, who, ref, ...(name ? { cardVariation: name } : {}) });
+        bsc.source.push(listed(ref, number, who, variationName));
+      }
+      if (options.slFirst) sl.bySlId = { "sl-par": options.sl };
       bsc.own = [listed(options.ownOfFirst ?? "p-1", "AB-401", "Aaron Able"), ...options.own];
       await section(t, set, parallel, options.rows);
       if (mode === "link") await linking(t, set);
@@ -1572,10 +1585,16 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
       sl.bySlId = { "sl-par": options.sl };
       await run(t, parallel);
 
-      expect((await made(t, parallel)).map((c) => c._id).sort()).toEqual(
-        first.map((c) => c._id).sort(),
-      );
-      return { first, cards: await numbered(t, parallel) };
+      const kept = (cards: typeof first) =>
+        cards.map((c) => (mode === "rebuild" ? `${c.cardName} ${c.cardVariation}` : c._id)).sort();
+      expect(kept(await made(t, parallel))).toEqual(kept(first));
+      const refs = (await made(t, parallel))
+        .map(
+          (c) =>
+            `${c.cardVariation ?? "-"} ${c.platformData.bsc?.ref ?? "-"} ${c.platformData.sportlots?.ref ?? "-"}`,
+        )
+        .sort();
+      return { first, refs, cards: await numbered(t, parallel) };
     }
 
     test("a new card and its variation, the checklist listing only the card", async () => {
@@ -1622,7 +1641,9 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
         ownOfFirst: who === "Aaron Able" ? "p-h" : "p-1",
       });
 
-      expect(cards).toContain(`${number} ${who} - p-h`);
+      // A rebuild replaces the held card, so it takes the checklist's spelling.
+      const regularNumber = mode === "rebuild" ? number.replace("AB", "Ab") : number;
+      expect(cards).toContain(`${regularNumber} ${who} - p-h`);
       expect(cards).toContain(`${expected} ${who} Image Variation p-v`);
       const regular = first.find((c) => c.cardName === who && !c.cardVariation)!;
       expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(regular._id);
@@ -1654,6 +1675,92 @@ describe.each<"addNew" | "link">(["addNew", "link"])(
         "Ab-401 Aaron Able - p-1",
         "SA-JD Jo Dane - p-2",
         "SA-Jd Jim Dodd - p-3",
+      ]);
+    });
+
+    const dane = (ref: string) => listed(ref, "SA-JD", "Jo Dane");
+    const dodd = (ref: string) => listed(ref, "SA-JD", "Jim Dodd");
+
+    test.each([true, false])("a card both marketplaces list and one only the checklist spells (%s)", async (slFirst) => {
+      const { cards } = await thenSportLots({
+        slFirst,
+        parentCards: [{ number: "SA-JD", who: "Jo Dane" }],
+        rows: [row("Ab-401", "Aaron Able"), row("SA-Jd", "Jim Dodd")],
+        own: [dane("p-2"), dodd("p-3")],
+        sl: [dane("o-2"), dodd("o-3")],
+      });
+
+      expect(cards).toEqual([
+        "Ab-401 Aaron Able - p-1",
+        "SA-JD Jo Dane - p-2",
+        "SA-Jd Jim Dodd - p-3",
+      ]);
+    });
+
+    test("a variation hangs under its own player's card, not the other's", async () => {
+      const { first } = await thenSportLots({
+        parentCards: [{ number: "SA-JD", who: "Jim Dodd" }],
+        rows: [
+          row("Ab-401", "Aaron Able"),
+          row("SA-JD", "Jo Dane"),
+          row("SA-Jd", "Jim Dodd"),
+          row("SA-Jd", "Jim Dodd", IMAGE),
+        ],
+        own: [dane("p-2"), dodd("p-3"), variation("p-v", "SA-JD", "Jim Dodd")],
+        sl: [],
+      });
+
+      const jim = first.find((c) => c.cardName === "Jim Dodd" && !c.cardVariation)!;
+      expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(jim._id);
+    });
+
+    test("several regular cards on a number for another reason still give no parent", async () => {
+      const { first } = await thenSportLots({
+        rows: [row("Ab-401", "Aaron Able")],
+        own: [
+          listed("p-2", "11", "Jo Dane"),
+          listed("p-3", "11a", "Jim Dodd"),
+          variation("p-v", "11b", "Jim Dodd"),
+        ],
+        sl: [],
+      });
+
+      expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBeUndefined();
+    });
+
+    test.each([true, false])("two variations of one card each keep their own SportLots card (%s)", async (slFirst) => {
+      const sepia = { cardVariation: "Sepia" };
+      const { refs } = await thenSportLots({
+        slFirst,
+        parentCards: [
+          { number: "AB-402", who: "Bo Baker" },
+          { number: "AB-402", who: "Bo Baker", name: "Sepia" },
+        ],
+        rows: [
+          row("Ab-401", "Aaron Able"),
+          row("Ab-402", "Bo Baker"),
+          row("Ab-402", "Bo Baker", { variationName: "Sepia" }),
+          row("Ab-402", "Bo Baker", IMAGE),
+        ],
+        own: [
+          listed("p-2", "AB-402", "Bo Baker"),
+          variation("p-s", "AB-402", "Bo Baker", sepia),
+          variation("p-i", "AB-402", "Bo Baker"),
+        ],
+        sl: [
+          listed("o-2", "AB-402", "Bo Baker"),
+          variation("o-s", "AB-402", "Bo Baker", sepia),
+          variation("o-i", "AB-402", "Bo Baker"),
+        ],
+      });
+
+      // Check for new cards never writes a ref onto a card already held.
+      const on = (ref: string) => (slFirst || mode !== "addNew" ? ref : "-");
+      expect(refs).toEqual([
+        "- p-1 -",
+        `- p-2 ${on("o-2")}`,
+        `Image Variation p-i ${on("o-i")}`,
+        `Sepia p-s ${on("o-s")}`,
       ]);
     });
 
