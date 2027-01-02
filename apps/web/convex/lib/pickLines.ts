@@ -44,7 +44,7 @@ export function saleItemKey(item: Pick<SaleItem, "platformCardId" | "condition" 
 type KeyedItem = Pick<SaleItem, "platformCardId" | "condition" | "sellerSku">;
 
 /** cyrb53: a fast, well-mixed 53-bit string hash, base 36. Not cryptographic. */
-function hash53(text: string): string {
+export function hash53(text: string): string {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < text.length; i += 1) {

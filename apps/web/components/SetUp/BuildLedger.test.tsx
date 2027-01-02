@@ -72,6 +72,24 @@ describe("deriveBuildRows", () => {
     ]);
   });
 
+  it("adds the names waiting for a lookup to a built row, and nothing at none (NEO-1147)", () => {
+    const rows = deriveBuildRows(
+      ["a", "b", "c", "d"].map((leafId) => job({ name: leafId, leafId, status: "built" })),
+      new Map([
+        ["a", { ...facts(24), namesAwaitingLookup: 37 }],
+        ["b", { ...facts(30, 3), namesAwaitingLookup: 1 }],
+        ["c", { ...facts(24), namesAwaitingLookup: 0 }],
+        ["d", facts(24)],
+      ]),
+    );
+    expect(rows.map((r) => [r.state, r.text])).toEqual([
+      ["done", "Built 24 cards · 37 names waiting for a lookup"],
+      ["tidy", "Built · 3 cards left · 1 name waiting for a lookup"],
+      ["done", "Built 24 cards"],
+      ["done", "Built 24 cards"],
+    ]);
+  });
+
   it("reads a skipped job as a Skipped row with nothing to do", () => {
     const [row] = deriveBuildRows([job({ name: "A", leafId: "a", status: "skipped", failure: "stale" })], new Map());
     expect(row).toMatchObject({ state: "skipped", text: "Skipped", tidyCount: 0 });

@@ -235,7 +235,8 @@ beforeEach(() => {
   hoisted.onRelink.mockClear();
   hoisted.fetchSettled = false;
   hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
-  hoisted.plan = undefined;
+  // The set has a Base that counts: nothing to pick (NEO-1138 asks the server even so).
+  hoisted.plan = { source: { id: "base1", value: "Base", kind: "base", hasCards: true }, sourcePickable: false, parallels: [], truncated: false };
   hoisted.mutation.mockReset();
   hoisted.mutation.mockResolvedValue(undefined);
 });
@@ -1079,11 +1080,28 @@ describe("a set with no Base (NEO-791)", () => {
     expect(hoisted.start).toHaveBeenCalledTimes(1);
   });
 
-  it("shows no pick for a set that has a Base, even when the plan says pickable", () => {
+  // NEO-1138: whether a Base counts is the server's answer, not the screen's.
+  it("asks beside a Base row too when the server says a pick is owed, and holds Build it", () => {
     hoisted.plan = PICKABLE;
+    renderNoBase(FROM_ATTRIBUTES, props.facts);
+    expect(screen.getByRole("radiogroup", { name: /Which parallel do the others copy from\?/ })).toBeTruthy();
+    expect(buildIt().getAttribute("aria-disabled")).toBe("true");
+    expect(hoisted.start).not.toHaveBeenCalled();
+  });
+
+  it("shows no pick for a set whose Base the server counts", () => {
     renderNoBase(undefined, props.facts);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(buildIt().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("offers the pick above the ledger when a row of the run failed and it is still owed", () => {
+    hoisted.plan = PICKABLE;
+    hoisted.jobs = [{ ...ROOKIES, status: "failed" }];
+    renderNoBase(undefined, props.facts);
+    const group = screen.getByRole("radiogroup", { name: /Which parallel do the others copy from\?/ });
+    const ledger = screen.getByRole("list", { name: "Build results" });
+    expect(group.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows no pick for a no-Base set with no Parallel type rows to choose from", () => {

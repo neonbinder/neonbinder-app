@@ -764,19 +764,19 @@ describe("a card carrying an unknown tag (NEO-743)", () => {
 
 describe("the set's own No Team (NEO-639, decision A)", () => {
   it("reaches the Team tile when the checklist says so", async () => {
-    mount([pink("a", "1")], { setNoTeam: true });
+    mount([pink("a", "1")], { search: "?tidy=a", setNoTeam: true });
     expect((await screen.findByTestId("tile-team")).getAttribute("data-set-no-team")).toBe("yes");
   });
 
   it("is not told to the Team tile otherwise", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     expect((await screen.findByTestId("tile-team")).getAttribute("data-set-no-team")).toBe("no");
   });
 });
 
 describe("the footer", () => {
   it("has the four buttons, by their exact words", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     for (const name of [
       "Back",
@@ -789,7 +789,7 @@ describe("the footer", () => {
   });
 
   it("holds Save & next while anything is pink, says why, and never blocks Skip", async () => {
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     const save = button("Save & next (Enter)");
     expect(save.getAttribute("aria-disabled")).toBe("true");
@@ -803,7 +803,7 @@ describe("the footer", () => {
   });
 
   it("Skip moves on with no write, and the end screen counts the skipped card", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
@@ -813,7 +813,7 @@ describe("the footer", () => {
   });
 
   it("Save & next adds the default stint for each career gap shown (saveCard), then moves to the next card", async () => {
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -848,7 +848,7 @@ describe("the footer", () => {
   });
 
   it("holds Save & next while the career question is in flight, so a gap not shown yet is never saved without its stint", async () => {
-    const view = mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    const view = mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     view.rerenderWith({ careerGapsReady: false });
     const save = button("Save & next (Enter)");
@@ -863,7 +863,7 @@ describe("the footer", () => {
   });
 
   it("Save & next on a blue card with no career gap writes nothing: nothing records that it was seen", async () => {
-    mount([blue("a", "1"), pink("b", "2")]);
+    mount([blue("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -872,7 +872,7 @@ describe("the footer", () => {
 
   it("shows `Didn't save, try again` and stays on the card when the write fails", async () => {
     saveCard.mockRejectedValueOnce(new Error("nope"));
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     expect((await screen.findByRole("alert")).textContent).toBe("Didn't save, try again");
@@ -893,7 +893,7 @@ describe("the footer", () => {
       order.push("saveCard");
       return { keys: [] };
     });
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -906,7 +906,7 @@ describe("the footer", () => {
       wrote(GAP.playerId, GAP.teamId);
       return true;
     });
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -918,7 +918,7 @@ describe("the footer", () => {
       wrote("other-player", GAP.teamId);
       return true;
     });
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -936,7 +936,7 @@ describe("the footer", () => {
         wrote("p1", "t1");
         return true;
       });
-      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      mount([twoTeamCard(), pink("b", "2")], { search: "?tidy=a", careerGaps: twoGaps() });
       await screen.findByTestId("tile-team");
       fireEvent.click(button("Save & next (Enter)"));
       await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -944,7 +944,7 @@ describe("the footer", () => {
     });
 
     it("a gap whose form was cleared is not named to saveCard, and no stint is written: the card moves on", async () => {
-      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
       await screen.findByTestId("tile-team");
       fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
       fireEvent.click(button("Save & next (Enter)"));
@@ -953,7 +953,7 @@ describe("the footer", () => {
     });
 
     it("clearing one team's gap names only the other team's gap", async () => {
-      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      mount([twoTeamCard(), pink("b", "2")], { search: "?tidy=a", careerGaps: twoGaps() });
       await screen.findByTestId("tile-team");
       fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
       fireEvent.click(button("Save & next (Enter)"));
@@ -962,7 +962,7 @@ describe("the footer", () => {
     });
 
     it("both gaps cleared: nothing is named", async () => {
-      mount([twoTeamCard(), pink("b", "2")], { careerGaps: twoGaps() });
+      mount([twoTeamCard(), pink("b", "2")], { search: "?tidy=a", careerGaps: twoGaps() });
       await screen.findByTestId("tile-team");
       fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
       fireEvent.click(await screen.findByRole("button", { name: "Clear gap t2 stub" }));
@@ -972,7 +972,7 @@ describe("the footer", () => {
     });
 
     it("Back to the cleared card in the same sitting: Save & next still names no gap", async () => {
-      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
       await screen.findByTestId("tile-team");
       fireEvent.click(await screen.findByRole("button", { name: "Clear gap t1 stub" }));
       fireEvent.click(button("Save & next (Enter)"));
@@ -986,7 +986,7 @@ describe("the footer", () => {
     });
 
     it("a clear for one team never silences another team's gap on the card", async () => {
-      mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+      mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
       await screen.findByTestId("tile-team");
       fireEvent.click(await screen.findByRole("button", { name: "Clear gap t2 stub" }));
       fireEvent.click(button("Save & next (Enter)"));
@@ -998,7 +998,7 @@ describe("the footer", () => {
 
   it("NEO-657: a before-save hook that reports false holds the card, with the save-failed line, and writes nothing", async () => {
     careerBeforeSave = vi.fn(async () => false);
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Save & next (Enter)"));
     expect((await screen.findByRole("alert")).textContent).toBe("Didn't save, try again");
@@ -1007,7 +1007,7 @@ describe("the footer", () => {
   });
 
   it("Back steps to the card before, as it is now", async () => {
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     // At the oldest card Back says so with aria-disabled (never native `disabled`,
     // which would drop a keyboard operator out of the tab order), and does nothing.
@@ -1025,7 +1025,7 @@ describe("the footer", () => {
   it("Back and Skip hold with aria-disabled while a save is in flight, and Back's focus goes to Save for later", async () => {
     let finish: (v: unknown) => void = () => {};
     saveCard.mockReturnValueOnce(new Promise((r) => (finish = r)));
-    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b") });
+    mount([gapCard("a", "1"), gapCard("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a", "b") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -1045,7 +1045,7 @@ describe("the footer", () => {
   });
 
   it("the card header is a group named by the header line only, not the tally", async () => {
-    mount([pink("a", "38b", { cardVariation: "Image Variation" })]);
+    mount([pink("a", "38b", { cardVariation: "Image Variation" })], { search: "?tidy=a" });
     const group = await screen.findByRole("group", { name: "#38b · Image Variation · Mike Trout" });
     const line = document.getElementById(group.getAttribute("aria-labelledby")!) as HTMLElement;
     expect(group.getAttribute("tabindex")).toBe("-1");
@@ -1054,7 +1054,7 @@ describe("the footer", () => {
   });
 
   it("keeps the card number on one line: 'FS-3' never wraps to '#FS-' over '3'", async () => {
-    mount([pink("a", "FS-3")]);
+    mount([pink("a", "FS-3")], { search: "?tidy=a" });
     const group = await screen.findByRole("group", { name: "#FS-3 · Mike Trout" });
     const line = document.getElementById(group.getAttribute("aria-labelledby")!) as HTMLElement;
     const number = line.querySelector("span") as HTMLElement;
@@ -1065,7 +1065,7 @@ describe("the footer", () => {
   });
 
   it("draws the key hints in brackets and keeps them in the accessible names on a coarse pointer", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     for (const name of ["Save for later (Esc)", "Save & next (Enter)"]) {
       const control = button(name);
@@ -1085,7 +1085,7 @@ describe("a title in the box over 80 holds Save & next (NEO-839)", () => {
   const box = () => button("Box over 80");
 
   it("holds Save & next by click and by Enter, counts as one to fix, and lets go when the box does", async () => {
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     expect(button(SAVE).getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(box());
@@ -1106,7 +1106,7 @@ describe("a title in the box over 80 holds Save & next (NEO-839)", () => {
   });
 
   it("adds one to what the card already has to fix, never more", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     expect(screen.getByText(mustFixLine(1))).toBeTruthy();
     fireEvent.click(box());
@@ -1116,7 +1116,7 @@ describe("a title in the box over 80 holds Save & next (NEO-839)", () => {
   });
 
   it("does not carry to the next card, and never blocks Skip", async () => {
-    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b") });
+    mount([gapCard("a", "1"), gapCard("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a", "b") });
     await screen.findByTestId("tile-team");
     fireEvent.click(box());
     expect(button("Skip: not ready to list").getAttribute("aria-disabled")).toBeNull();
@@ -1150,7 +1150,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   });
 
   it("saves a trimmed edit, then moves on exactly one card", async () => {
-    mount([cut("a", "1"), cut("b", "2"), pink("c", "3")]);
+    mount([cut("a", "1"), cut("b", "2"), cut("c", "3")], { search: "?tidy=a" });
     await editTitle(`  ${EDITED}  `);
     expect(updateCard).not.toHaveBeenCalled();
     fireEvent.click(button(SAVE));
@@ -1166,7 +1166,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
     const a = cut("a", "1");
     const b = cut("b", "2");
     const c = cut("c", "3");
-    const view = mount([a, b, c]);
+    const view = mount([a, b, c], { search: "?tidy=a" });
     updateCard.mockImplementation(async () => {
       await Promise.resolve();
       // The live cards arrive with the title stored, before the write's own answer.
@@ -1187,7 +1187,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   });
 
   it("writes nothing for text that is the stored title, and moves on", async () => {
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle();
     expect(field().value).toBe(STORED);
     fireEvent.click(button(SAVE));
@@ -1196,7 +1196,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   });
 
   it("writes nothing for an edit put back to the stored title", async () => {
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle(EDITED);
     fireEvent.change(field(), { target: { value: STORED } });
     fireEvent.click(button(SAVE));
@@ -1205,7 +1205,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   });
 
   it("an emptied box holds Save & next like a title over 80: one to fix, nothing written", async () => {
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle("");
     expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByText(mustFixLine(1))).toBeTruthy();
@@ -1226,7 +1226,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   });
 
   it("Esc out of an emptied box goes back to the saved title and lets Save & next go", async () => {
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle("");
     expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
     fireEvent.keyDown(field(), { key: "Escape" });
@@ -1239,7 +1239,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
 
   it("a failed save stays on the card with the typed text and the failed line, then a retry moves on", async () => {
     updateCard.mockRejectedValueOnce(new Error("nope"));
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle(EDITED);
     fireEvent.click(button(SAVE));
     await waitFor(() => expect(screen.getAllByText(/^Didn't save, try again\.?$/).length).toBeGreaterThan(0));
@@ -1257,7 +1257,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   it("waits for a Save title already in flight: one write, and the walk moves on after it lands", async () => {
     let land!: () => void;
     updateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (land = () => resolve(null))));
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle(EDITED);
     fireEvent.click(screen.getByRole("button", { name: "Save title" }));
     await screen.findByRole("button", { name: "Saving…" });
@@ -1273,7 +1273,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   it("a Save title in flight that fails holds the card, text kept", async () => {
     let fail!: () => void;
     updateCard.mockImplementationOnce(() => new Promise<null>((_, reject) => (fail = () => reject(new Error("no")))));
-    mount([cut("a", "1"), cut("b", "2")]);
+    mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
     await editTitle(EDITED);
     fireEvent.click(screen.getByRole("button", { name: "Save title" }));
     await screen.findByRole("button", { name: "Saving…" });
@@ -1302,7 +1302,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
       ...cut("a", "1"),
       listingTitle: "2024 Topps Chrome Update Aaron Judge #USC118 RC Rookie",
     } as CardChecklistRow;
-    mount([card, cut("b", "2")]);
+    mount([card, cut("b", "2")], { search: "?tidy=a" });
     await screen.findByRole("button", { name: "Edit title" });
     fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
     fireEvent.click(screen.getByRole("button", { name: "Put back Seattle Mariners" }));
@@ -1324,7 +1324,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
       return { keys: [] };
     });
     const card = { ...gapCard("a", "1"), listingTitle: STORED, listingTitleTruncated: true } as CardChecklistRow;
-    mount([card, pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([card, pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await editTitle(EDITED);
     fireEvent.click(button(SAVE));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -1336,7 +1336,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
   it("a failed title keeps the career gaps unwritten too (nothing half-saved)", async () => {
     updateCard.mockRejectedValueOnce(new Error("nope"));
     const card = { ...gapCard("a", "1"), listingTitle: STORED, listingTitleTruncated: true } as CardChecklistRow;
-    mount([card, pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([card, pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await editTitle(EDITED);
     fireEvent.click(button(SAVE));
     expect(await screen.findByText("Didn't save, try again")).toBeTruthy();
@@ -1346,7 +1346,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
 
   describe("what the other ways out do with an unsaved title", () => {
     it("Skip moves on and the typed title is not written", async () => {
-      mount([cut("a", "1"), cut("b", "2")]);
+      mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
       await editTitle(EDITED);
       fireEvent.click(button("Skip: not ready to list"));
       await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -1354,7 +1354,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
     });
 
     it("Back moves back and the typed title is not written", async () => {
-      mount([cut("a", "1"), cut("b", "2")]);
+      mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
       await screen.findByRole("button", { name: "Edit title" });
       fireEvent.click(button("Skip: not ready to list"));
       await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -1365,7 +1365,7 @@ describe("Save & next writes the title in the Listing title box first (NEO-839)"
     });
 
     it("Save for later closes the walk and the typed title is not written", async () => {
-      const { onClose } = mount([cut("a", "1"), cut("b", "2")]);
+      const { onClose } = mount([cut("a", "1"), cut("b", "2")], { search: "?tidy=a" });
       await editTitle(EDITED);
       fireEvent.click(button("Save for later (Esc)"));
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -1400,7 +1400,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   });
 
   it("holds while the box is untouched, over, blank or Esc'd, and lets go on a valid title that is written first", async () => {
-    mount([overCard("a", "1"), overCard("b", "2")]);
+    mount([overCard("a", "1"), overCard("b", "2")], { search: "?tidy=a" });
     await screen.findByLabelText(/^Card title for #/);
     // Untouched: the stored title holds the card, counted once.
     expect(button(SAVE).getAttribute("aria-disabled")).toBe("true");
@@ -1440,7 +1440,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   });
 
   it("never credits any other item: a card with another pink still counts it", async () => {
-    mount([overCard("a", "1", { teamOnCardIds: [] }), overCard("b", "2")]);
+    mount([overCard("a", "1", { teamOnCardIds: [] }), overCard("b", "2")], { search: "?tidy=a" });
     await screen.findByLabelText(/^Card title for #/);
     expect(screen.getByText(mustFixLine(2))).toBeTruthy();
     fireEvent.change(field(), { target: { value: EDITED } });
@@ -1453,7 +1453,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   });
 
   it("NEO-831: a caption over 20 is one more to fix, and a valid title in the box does not credit it", async () => {
-    mount([overCard("a", "1", { stickerCaption: "Midnight Thunder Trout" }), overCard("b", "2")]);
+    mount([overCard("a", "1", { stickerCaption: "Midnight Thunder Trout" }), overCard("b", "2")], { search: "?tidy=a" });
     await screen.findByLabelText(/^Card title for #/);
     expect(screen.getByText(mustFixLine(2))).toBeTruthy();
     fireEvent.change(field(), { target: { value: EDITED } });
@@ -1462,7 +1462,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   });
 
   it("does not carry the credit to the next card", async () => {
-    mount([overCard("a", "1"), overCard("b", "2")]);
+    mount([overCard("a", "1"), overCard("b", "2")], { search: "?tidy=a" });
     await screen.findByLabelText(/^Card title for #/);
     fireEvent.change(field(), { target: { value: EDITED } });
     fireEvent.click(button("Skip: not ready to list"));
@@ -1474,7 +1474,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
   it("a failed write holds the card with the typed text, says it once, and a retry moves on", async () => {
     updateCard.mockRejectedValueOnce(new Error("nope"));
-    mount([overCard("a", "1"), overCard("b", "2")]);
+    mount([overCard("a", "1"), overCard("b", "2")], { search: "?tidy=a" });
     await screen.findByLabelText(/^Card title for #/);
     fireEvent.change(field(), { target: { value: EDITED } });
     fireEvent.click(button(SAVE));
@@ -1492,7 +1492,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
   it("a failure with a reason from the server shows the reason on the tile and the walk's line", async () => {
     updateCard.mockRejectedValueOnce(new ConvexError("That title is already used."));
-    mount([overCard("a", "1"), overCard("b", "2")]);
+    mount([overCard("a", "1"), overCard("b", "2")], { search: "?tidy=a" });
     await screen.findByLabelText(/^Card title for #/);
     fireEvent.change(field(), { target: { value: EDITED } });
     fireEvent.click(button(SAVE));
@@ -1503,7 +1503,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   it("Save for later while the title is being written leaves the walk closed when the write lands", async () => {
     let land!: () => void;
     updateCard.mockImplementationOnce(() => new Promise<null>((resolve) => (land = () => resolve(null))));
-    const { onClose } = mount([overCard("a", "1"), overCard("b", "2")], { unmountOnClose: true });
+    const { onClose } = mount([overCard("a", "1"), overCard("b", "2")], { search: "?tidy=a", unmountOnClose: true });
     await screen.findByLabelText(/^Card title for #/);
     fireEvent.change(field(), { target: { value: EDITED } });
     fireEvent.click(button(SAVE));
@@ -1521,7 +1521,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   it("Save for later while the career gaps are being written leaves the walk closed too", async () => {
     let land!: () => void;
     saveCard.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({ keys: [] }))));
-    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b"), unmountOnClose: true });
+    mount([gapCard("a", "1"), gapCard("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a", "b"), unmountOnClose: true });
     await screen.findByTestId("tile-team");
     fireEvent.click(button(SAVE));
     await waitFor(() => expect(saveCard).toHaveBeenCalledTimes(1));
@@ -1535,7 +1535,7 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
   describe("the walk's Didn't save line clears when a tile's answer saves", () => {
     const failFirstSave = async () => {
       updateCard.mockRejectedValueOnce(new Error("nope"));
-      mount([overCard("a", "1"), overCard("b", "2")]);
+      mount([overCard("a", "1"), overCard("b", "2")], { search: "?tidy=a" });
       await screen.findByLabelText(/^Card title for #/);
       fireEvent.change(field(), { target: { value: EDITED } });
       fireEvent.click(button(SAVE));
@@ -1636,28 +1636,28 @@ describe("a stored title over 80 with a valid title in the box lets Save & next 
 
 describe("the keys", () => {
   it("Enter outside a field is Save & next", async () => {
-    mount([gapCard("a", "1"), pink("b", "2")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1"), pink("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     await waitFor(() => expect(saveCard).toHaveBeenCalledTimes(1));
   });
 
   it("Enter does nothing while the card is pink", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(saveCard).not.toHaveBeenCalled();
   });
 
   it("Esc is Save for later", async () => {
-    const { onClose } = mount([pink("a", "1")]);
+    const { onClose } = mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("Esc closes an open inline part first, then means Save for later", async () => {
-    const { onClose } = mount([blue("a", "1")]);
+    const { onClose } = mount([blue("a", "1")], { search: "?tidy=a" });
     fireEvent.click(await screen.findByRole("button", { name: "Open the editor" }));
     expect(screen.getByText("Editor open")).toBeTruthy();
     // While it is open, Enter never means Save & next either.
@@ -1688,7 +1688,7 @@ describe("focus", () => {
   });
 
   it("NEO-626: when the awaited card arrives, focus moves on by the same rule", async () => {
-    const view = mount([blue("a", "1")], { careerGapsReady: false });
+    const view = mount([blue("a", "1")], { search: "?tidy=a", careerGapsReady: false });
     await nextFrame();
     view.rerenderWith({ careerGapsReady: true });
     await screen.findByTestId("tile-team");
@@ -1697,7 +1697,7 @@ describe("focus", () => {
   });
 
   it("on opening, lands on Save & next when nothing on the card is pink", async () => {
-    mount([blue("a", "1")]);
+    mount([blue("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     expect(document.activeElement).toBe(button("Save & next (Enter)"));
@@ -1705,14 +1705,14 @@ describe("focus", () => {
 
   it("on opening, lands on the first control of the first pink tile", async () => {
     playerLevel = "fix";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     expect(document.activeElement).toBe(playerControlButton());
   });
 
   it("after Save & next, the next card gets the same rule: Save & next when it is clear, else its first pink control", async () => {
-    mount([blue("a", "1"), blue("b", "2")]);
+    mount([blue("a", "1"), blue("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     fireEvent.click(button("Save & next (Enter)"));
@@ -1722,7 +1722,7 @@ describe("focus", () => {
   });
 
   it("after Save & next onto a pink card, lands on that card's first pink control", async () => {
-    mount([blue("a", "1"), pink("b", "2")]);
+    mount([blue("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     playerLevel = "fix";
@@ -1734,7 +1734,7 @@ describe("focus", () => {
 
   it("after Skip and after Back, each card gets the rule again", async () => {
     playerLevel = "fix";
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     fireEvent.click(button("Skip: not ready to list"));
@@ -1750,7 +1750,7 @@ describe("focus", () => {
   it("a pink tile whose control has not arrived yet holds focus on the header, and the control gets it when it does", async () => {
     playerLevel = "fix";
     playerControlLate = true;
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     // Something is pink, so Save & next is not the answer; the card header holds focus.
@@ -1764,7 +1764,7 @@ describe("focus", () => {
   it("a control that arrives late does not pull focus from someone who has already moved on", async () => {
     playerLevel = "fix";
     playerControlLate = true;
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     act(() => button("Back").focus());
@@ -1777,7 +1777,7 @@ describe("focus", () => {
   it("NEO-842: lands on the control the tile marks, not an earlier unmarked one", async () => {
     playerLevel = "fix";
     playerControl = "marked";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     expect(document.activeElement).toBe(button("Marked lead"));
@@ -1786,7 +1786,7 @@ describe("focus", () => {
   it("NEO-842: with no marked control, skips the marked pencil region and lands on the first other control", async () => {
     playerLevel = "fix";
     playerControl = "unmarked-first";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     expect(document.activeElement).toBe(button("Unmarked control"));
@@ -1795,7 +1795,7 @@ describe("focus", () => {
   it("NEO-842: the pencil takes focus as a last resort, when it is the tile's only control", async () => {
     playerLevel = "fix";
     playerControl = "pencil-only";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     expect(document.activeElement).toBe(button("Edit names stub"));
@@ -1803,7 +1803,7 @@ describe("focus", () => {
 
   it("NEO-842: a tile with no marks keeps landing on its first control", async () => {
     playerLevel = "fix";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     expect(document.activeElement).toBe(playerControlButton());
@@ -1812,7 +1812,7 @@ describe("focus", () => {
   it("NEO-842: when the marked control unmounts, the repair lands on the new marked control by the same rule", async () => {
     playerLevel = "fix";
     playerControl = "marked";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     await nextFrame();
     const lead = button("Marked lead");
@@ -1826,7 +1826,7 @@ describe("focus", () => {
   it("hands focus to a combobox without opening its list", async () => {
     playerLevel = "fix";
     playerControl = "combobox";
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     const box = await screen.findByRole("combobox", { name: "Find a player" });
     await nextFrame();
     expect(document.activeElement).toBe(box);
@@ -1838,7 +1838,7 @@ describe("focus", () => {
     // Pink for the team, answered on the tile: the card is saveable once the
     // stub's answer lands, so use a blue card (nothing pink) for the Enter.
     teamCallsAnswered = false;
-    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b") });
+    mount([gapCard("a", "1"), gapCard("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a", "b") });
     const answer = await screen.findByRole("button", { name: "No team on this card" });
     await nextFrame();
     act(() => answer.focus());
@@ -1861,7 +1861,7 @@ describe("focus", () => {
   });
 
   it("S1: after an answer with nothing pink left, focus is on Save & next, and Enter there saves and advances", async () => {
-    mount([gapCard("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("a", "b") });
+    mount([gapCard("a", "1"), gapCard("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("a", "b") });
     const answer = await screen.findByRole("button", { name: "No team on this card" });
     await nextFrame();
     act(() => answer.focus());
@@ -1878,7 +1878,7 @@ describe("focus", () => {
   });
 
   it("S1: the walk's Enter on that focused Save & next does not also act as a second save", async () => {
-    mount([blue("a", "1"), blue("b", "2")]);
+    mount([blue("a", "1"), blue("b", "2")], { search: "?tidy=a" });
     const answer = await screen.findByRole("button", { name: "No team on this card" });
     await nextFrame();
     act(() => answer.focus());
@@ -1891,7 +1891,7 @@ describe("focus", () => {
 
   it("S1: with something still pink, focus goes to the first control of the first pink tile", async () => {
     playerLevel = "fix";
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     const answer = await screen.findByRole("button", { name: "No team on this card" });
     await nextFrame();
     act(() => answer.focus());
@@ -1901,7 +1901,7 @@ describe("focus", () => {
   });
 
   it("Esc still means Save for later after the focused button unmounts", async () => {
-    const { onClose } = mount([blue("a", "1")]);
+    const { onClose } = mount([blue("a", "1")], { search: "?tidy=a" });
     const answer = await screen.findByRole("button", { name: "No team on this card" });
     await nextFrame();
     act(() => answer.focus());
@@ -1912,7 +1912,7 @@ describe("focus", () => {
   });
 
   it("does not take focus from a field being typed in", async () => {
-    mount([blue("a", "1")]);
+    mount([blue("a", "1")], { search: "?tidy=a" });
     const answer = await screen.findByRole("button", { name: "No team on this card" });
     await nextFrame();
     const field = document.createElement("input");
@@ -1928,7 +1928,7 @@ describe("focus", () => {
 describe("an open inline text edit saves when the operator clicks away (NEO-706)", () => {
   const openEdit = async () => {
     playerControl = "edit";
-    const view = mount([pink("a", "1")]);
+    const view = mount([pink("a", "1")], { search: "?tidy=a" });
     fireEvent.click(await screen.findByRole("button", { name: "Edit names" }));
     const field = screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement;
     await nextFrame();
@@ -2067,7 +2067,7 @@ describe("the end screen", () => {
   });
 
   it("holds one status line for the whole sitting, empty until the end screen says something", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     const statuses = screen.getAllByRole("status");
     const verdict = statuses.find((el) => el.className.includes("mb-2"));
@@ -2080,7 +2080,7 @@ describe("the end screen", () => {
   });
 
   it("says what a team answer saved in its own always-mounted status line, which outlives the tile and is not the alert", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
     expect(line?.textContent).toBe("");
@@ -2095,7 +2095,7 @@ describe("the end screen", () => {
   it("tallies the sitting: cards that left the walk are fixed, the rest are skipped", async () => {
     const cards = [blue("a", "1"), pink("b", "2")];
     const tree = (rows: CardChecklistRow[]) => (
-      <MemoryRouter initialEntries={["/?tidy=first"]}>
+      <MemoryRouter initialEntries={["/?tidy=a"]}>
         <UrlProbe />
         <TidyUpWalk
           leafId={LEAF}
@@ -2144,7 +2144,7 @@ describe("the end screen", () => {
   });
 
   it("closes at the end of the walk, with no summary screen, when the host skips it (the Set Up wizard)", async () => {
-    const { onClose } = mount([pink("a", "1")], { skipSummary: true });
+    const { onClose } = mount([pink("a", "1")], { search: "?tidy=a", skipSummary: true });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -2158,7 +2158,7 @@ describe("the end screen", () => {
 
   it("ends with onFinished, not onClose, when the host gives one (Tidy Up All's next row)", async () => {
     const onFinished = vi.fn();
-    const { onClose } = mount([pink("a", "1")], { skipSummary: true, onFinished });
+    const { onClose } = mount([pink("a", "1")], { search: "?tidy=a", skipSummary: true, onFinished });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
@@ -2167,7 +2167,7 @@ describe("the end screen", () => {
 
   it("still ends the whole run with onClose on Save for later and Esc, whatever onFinished is", async () => {
     const onFinished = vi.fn();
-    const { onClose } = mount([pink("a", "1"), pink("b", "2")], { skipSummary: true, onFinished });
+    const { onClose } = mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a", skipSummary: true, onFinished });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     fireEvent.click(button("Save for later (Esc)"));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -2247,7 +2247,8 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
   });
 
   it("opens on the first pink card when a blue one with a lower number was passed too (C3)", async () => {
-    await skipAll([blue("a", "1"), pink("b", "2")]);
+    // Pink is walked first (NEO-1086), so it is the card the walk opens on.
+    await skipAll([pink("b", "2"), blue("a", "1")]);
     fireEvent.click(button("Review the skipped card"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     // The blue card is still offered, after the pink one.
@@ -2315,7 +2316,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
   it("brings back only the skipped ones: a card that was fixed stays counted as fixed", async () => {
     const cards = [blue("a", "1"), pink("b", "2")];
     const tree = (rows: CardChecklistRow[]) => (
-      <MemoryRouter initialEntries={["/?tidy=first"]}>
+      <MemoryRouter initialEntries={["/?tidy=a"]}>
         <UrlProbe />
         <TidyUpWalk
           leafId={LEAF}
@@ -2385,7 +2386,7 @@ describe("no bulk Add all (Jason, 2026-11-22: remove that button)", () => {
   beforeEach(() => convexQuery.mockClear());
 
   it("the walk's chrome carries no Add all control, and the walk asks the server for no new-player list", async () => {
-    mount([pink("a", "1", { pendingPlayerNames: ["Quinn Rookie", "Abe Rookie"] })]);
+    mount([pink("a", "1", { pendingPlayerNames: ["Quinn Rookie", "Abe Rookie"] })], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     expect(screen.queryByRole("button", { name: /^Add (all|the first)/ })).toBeNull();
@@ -2402,7 +2403,7 @@ describe("no bulk Add all (Jason, 2026-11-22: remove that button)", () => {
 
 describe("the walk's own surface (NEO-645 audit)", () => {
   it("marks its panel so a coarse pointer gets size-2 buttons there and only there", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     const panel = screen.getByRole("dialog").firstElementChild as HTMLElement;
     expect(panel.className).toContain("tidy-walk");
@@ -2544,7 +2545,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     const a = blue("a", "1");
     const b = pink("b", "2");
     const c = pink("c", "3");
-    const view = mount([a, b, c], { sportId: "sport-1" });
+    const view = mount([a, b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     // The Apply to all is in flight for b; Save is pressed at once.
@@ -2570,7 +2571,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   it("shows the card normally when the hold settles and it still needs the operator", async () => {
     const a = blue("a", "1");
     const b = pink("b", "2");
-    mount([a, b], { sportId: "sport-1" });
+    mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Apply to card b"));
@@ -2592,7 +2593,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     const a = blue("a", "1");
     // While it is held the card has nothing to fix (Save is where focus would land);
     // when the hold lifts its row says it needs the operator.
-    const view = mount([a, blue("b", "2")], { sportId: "sport-1" });
+    const view = mount([a, blue("b", "2")], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Apply to card b"));
@@ -2617,7 +2618,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   });
 
   it("a hold that times out shows the card, so the skeleton is never stuck", async () => {
-    mount([blue("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    mount([blue("a", "1"), pink("b", "2")], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Apply to card b"));
@@ -2647,7 +2648,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     const b = pink("b", "2");
     const c = pink("c", "3");
     const d = pink("d", "4");
-    const view = mount([a, b, c, d], { sportId: "sport-1" });
+    const view = mount([a, b, c, d], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     // b and c are both being resolved.
@@ -2670,8 +2671,8 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   it("the footer stays live under the skeleton: Skip moves past the card, Save writes nothing to it", async () => {
     const a = blue("a", "1");
     const b = blue("b", "2");
-    const c = pink("c", "3");
-    mount([a, b, c], { sportId: "sport-1" });
+    const c = blue("c", "3");
+    mount([a, b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Apply to card b"));
@@ -2694,7 +2695,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   it("reaching the end through silent steps is the normal end screen", async () => {
     const a = blue("a", "1");
     const b = pink("b", "2");
-    const view = mount([a, b], { sportId: "sport-1" });
+    const view = mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Apply to card b"));
@@ -2712,7 +2713,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     const c = pink("c", "3");
     let view!: ReturnType<typeof mount>;
     // The pass looked at b before the operator linked Max Muncy on a card: it found nothing to link.
-    view = mount([a, b, c], { sportId: "sport-1" });
+    view = mount([a, b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(enqueue).toHaveBeenCalled());
     await nextFrame();
@@ -2736,7 +2737,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   it("what linking did to a card that is then shown is said once it is shown", async () => {
     const a = blue("a", "1");
     const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy", "Other Name"] });
-    mount([a, b], { sportId: "sport-1" });
+    mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(enqueue).toHaveBeenCalled());
     await nextFrame();
@@ -2752,7 +2753,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   it("with no write since the pass checked it, the next card opens at once with no skeleton and no extra call", async () => {
     const a = blue("a", "1");
     const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
-    mount([a, b], { sportId: "sport-1" });
+    mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(enqueue).toHaveBeenCalled());
     await nextFrame();
@@ -2769,7 +2770,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
     let land!: () => void;
     linkOnOpenCards.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({ linked: [], unvisited: [] }))));
-    mount([a, b], { sportId: "sport-1" });
+    mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(linkOnOpenCards).toHaveBeenCalled());
     save();
@@ -2785,7 +2786,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   it("never moves a card the operator has touched: it stays when it becomes whole, and when the call returns", async () => {
     const b = pink("b", "2");
     const c = pink("c", "3");
-    const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
+    const view = mount([pink("a", "1"), b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     // The operator presses Apply to all on this card: a hand on it (NEO-737).
     fireEvent.pointerDown(button("Apply to card b"));
@@ -2798,7 +2799,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
   });
 
   it("Save & next, Skip and Back carry no busy state and nothing says the walk is checking a card", async () => {
-    mount([blue("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    mount([blue("a", "1"), pink("b", "2")], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     const saveButton = button("Save & next (Enter)");
@@ -2820,7 +2821,7 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
 
   /** Save & next off the blue first card, onto b (nothing holds it): b is shown. */
   async function onB(rows: CardChecklistRow[]) {
-    const view = mount(rows, { sportId: "sport-1" });
+    const view = mount(rows, { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     save();
@@ -2908,7 +2909,7 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
   it("steps past the card a Delete card lands on when it settles untouched", async () => {
     const b = pink("b", "2");
     const c = pink("c", "3");
-    const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
+    const view = mount([pink("a", "1"), b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Delete card"));
@@ -2924,7 +2925,7 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
   it("stays on a card reached by Back, even when it has nothing left", async () => {
     const a = pink("a", "1");
     const b = pink("b", "2");
-    const view = mount([a, b], { sportId: "sport-1" });
+    const view = mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Skip: not ready to list"));
@@ -2941,7 +2942,7 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
   it("stays on a skipped card offered again by \"Review the N skipped\", even when it has nothing left", async () => {
     const a = pink("a", "1");
     const b = pink("b", "2");
-    const view = mount([a, b], { sportId: "sport-1" });
+    const view = mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Skip: not ready to list"));
@@ -2961,7 +2962,7 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
     const a = blue("a", "1");
     const b = pink("b", "2");
     const c = pink("c", "3");
-    const view = mount([a, b, c], { sportId: "sport-1" });
+    const view = mount([a, b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Apply to card b"));
@@ -2990,8 +2991,8 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
 
   it("does not step while the career gaps are not ready: the answer must be current", async () => {
     const a = blue("a", "1");
-    const c = pink("c", "3");
-    const view = mount([a, gapCard("b", "2"), c], {
+    const c = blue("c", "3");
+    const view = mount([a, gapCard("b", "2"), c], { search: "?tidy=a",
       sportId: "sport-1",
       careerGaps: gapsFor("b"),
       careerGapsReady: true,
@@ -3041,7 +3042,7 @@ describe("NEO-862: focus the walk places itself is not a touch", () => {
 
   /** The card opens with the walk's own focus in its title box. */
   async function opened() {
-    const view = mount([overCard("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    const view = mount([overCard("a", "1"), blue("b", "2")], { sportId: "sport-1" });
     await screen.findByLabelText(/^Card title for #/);
     await nextFrame();
     expect(document.activeElement).toBe(field());
@@ -3051,7 +3052,7 @@ describe("NEO-862: focus the walk places itself is not a touch", () => {
   it("steps on when the card settles with the walk's own focus in the box, and focus lands on the next card", async () => {
     const view = await opened();
     playerLevel = "fix";
-    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    act(() => view.rerenderCards([whole("a", "1"), blue("b", "2")]));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     await nextFrame();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
@@ -3062,12 +3063,12 @@ describe("NEO-862: focus the walk places itself is not a touch", () => {
     const longCaption = "Dugout Collection Griffey";
     const captionCard = (id: string, number: string) =>
       ({ ...whole(id, number), stickerCaption: longCaption }) as unknown as CardChecklistRow;
-    const view = mount([captionCard("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    const view = mount([captionCard("a", "1"), blue("b", "2")], { sportId: "sport-1" });
     const box = await screen.findByLabelText("Caption for #1");
     await nextFrame();
     expect(document.activeElement).toBe(box);
     playerLevel = "fix";
-    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    act(() => view.rerenderCards([whole("a", "1"), blue("b", "2")]));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     await nextFrame();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
@@ -3077,7 +3078,7 @@ describe("NEO-862: focus the walk places itself is not a touch", () => {
     realCaptionTile = true;
     const captionCard = (id: string, number: string) =>
       ({ ...whole(id, number), stickerCaption: "Dugout Collection Griffey" }) as unknown as CardChecklistRow;
-    const view = mount([captionCard("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    const view = mount([captionCard("a", "1"), pink("b", "2")], { search: "?tidy=a", sportId: "sport-1" });
     const box = await screen.findByLabelText("Caption for #1");
     await nextFrame();
     fireEvent.keyDown(box, { key: "a" });
@@ -3120,7 +3121,7 @@ describe("NEO-737 adversarial: races around the step-past", () => {
   const save = () => fireEvent.click(button("Save & next (Enter)"));
 
   async function onB(rows: CardChecklistRow[]) {
-    const view = mount(rows, { sportId: "sport-1" });
+    const view = mount(rows, { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     save();
@@ -3194,7 +3195,7 @@ describe("NEO-737 adversarial: races around the step-past", () => {
 
   it("the end screen after a step-past still offers the cards that were skipped earlier", async () => {
     const a = pink("a", "1");
-    const view = mount([a, pink("b", "2")], { sportId: "sport-1" });
+    const view = mount([a, pink("b", "2")], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Skip: not ready to list"));
@@ -3230,8 +3231,8 @@ describe("NEO-737 adversarial: races around the step-past", () => {
 
     /** b is shown, forward-arrived and untouched, with a career gap its save will write. */
     async function onGapB() {
-      const rows = [blue("a", "1"), gapCard("b", "2"), pink("c", "3"), pink("d", "4")];
-      const view = mount(rows, { sportId: "sport-1", careerGaps: gapsFor("b"), careerGapsReady: true });
+      const rows = [blue("a", "1"), gapCard("b", "2"), blue("c", "3"), blue("d", "4")];
+      const view = mount(rows, { search: "?tidy=a", sportId: "sport-1", careerGaps: gapsFor("b"), careerGapsReady: true });
       await screen.findByTestId("tile-player");
       await nextFrame();
       save();
@@ -3287,7 +3288,7 @@ describe("NEO-737 parity audit: the step-past follows production", () => {
   const skeletonUp = () => document.querySelector('[aria-busy="true"]') !== null;
 
   async function onB(rows: CardChecklistRow[], opts: { sportId?: string } = { sportId: "sport-1" }) {
-    const view = mount(rows, opts);
+    const view = mount(rows, { search: "?tidy=a", ...opts });
     await screen.findByTestId("tile-player");
     await nextFrame();
     save();
@@ -3319,7 +3320,7 @@ describe("NEO-737 parity audit: the step-past follows production", () => {
   it("2. an inline part open on the card being left does not mark the next card touched", async () => {
     const a = blue("a", "1");
     const c = pink("c", "3");
-    const view = mount([a, pink("b", "2"), c], { sportId: "sport-1" });
+    const view = mount([a, pink("b", "2"), c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     fireEvent.click(button("Open the editor"));
@@ -3358,7 +3359,7 @@ describe("NEO-737 parity audit: the step-past follows production", () => {
     saveNames.mockImplementationOnce(() => new Promise<void>((resolve) => (land = resolve)));
     const a = pink("a", "1");
     const c = pink("c", "3");
-    const view = mount([a, pink("b", "2"), c], { sportId: "sport-1" });
+    const view = mount([a, pink("b", "2"), c], { search: "?tidy=a", sportId: "sport-1" });
     fireEvent.click(await screen.findByRole("button", { name: "Edit names" }));
     const field = screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement;
     await nextFrame();
@@ -3394,7 +3395,7 @@ describe("NEO-737 parity audit: the step-past follows production", () => {
   it("6. 'Card #N deleted.' is still said when the walk steps past the card the Delete landed on", async () => {
     const b = pink("b", "2");
     const c = pink("c", "3");
-    const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
+    const view = mount([pink("a", "1"), b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     // Frames wait for the test, so the step lands before the frame that would say the line.
@@ -3420,7 +3421,7 @@ describe("NEO-737 parity audit: the step-past follows production", () => {
     const a = blue("a", "1");
     const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
     const c = pink("c", "3");
-    const view = mount([a, b, c], { sportId: "sport-1" });
+    const view = mount([a, b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(enqueue).toHaveBeenCalled());
     await nextFrame();
@@ -3441,7 +3442,7 @@ describe("NEO-737 parity audit: the step-past follows production", () => {
 
 describe("NEO-656: the walk reads live data and keeps nothing", () => {
   it("asks the set's facts once when it opens", async () => {
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     expect(tidyLeafFacts).toHaveBeenCalledTimes(1);
     expect(tidyLeafFacts).toHaveBeenCalledWith({ selectorOptionId: LEAF });
@@ -3479,7 +3480,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   it("waits for the facts: nothing is linked or queued before they land (NEO-694)", async () => {
     let landed: (v: unknown) => void = () => {};
     tidyLeafFacts.mockImplementationOnce(() => new Promise((resolve) => (landed = resolve)));
-    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { sportId: "sport-1" });
+    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     expect(linkOnOpenCards).not.toHaveBeenCalled();
@@ -3499,7 +3500,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
       act(() => view.rerenderCards([a, linkedB, c]));
       return { linked: [], unvisited: [] };
     });
-    view = mount([a, b, c], { sportId: "sport-1" });
+    view = mount([a, b, c], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(enqueue).toHaveBeenCalled());
     fireEvent.click(button("Skip: not ready to list"));
@@ -3515,7 +3516,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
       act(() => view.rerenderCards([a, linkedB]));
       return { linked: [{ cardId: "b", printed: "Max Muncy", player: "Max Muncy" }], unvisited: [] };
     });
-    view = mount([a, b], { sportId: "sport-1" });
+    view = mount([a, b], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(enqueue).toHaveBeenCalled());
     const queued = enqueue.mock.calls.flatMap((c) => (c[0] as { items: { name: string }[] }).items.map((i) => i.name));
@@ -3532,7 +3533,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
         ? { linked: [], unvisited: cards.slice(30).map((c) => c.cardId) }
         : { linked: [], unvisited: [] };
     });
-    mount(rows, { sportId: "sport-1" });
+    mount(rows, { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(linkOnOpenCards.mock.calls.length).toBeGreaterThan(4));
     const sizes = linkOnOpenCards.mock.calls.map((c) => (c[0] as { cards: unknown[] }).cards.length);
@@ -3543,7 +3544,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
 
   it("a lookup queue that fails never blocks the walk or Skip", async () => {
     enqueue.mockRejectedValue(new Error("down"));
-    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { sportId: "sport-1" });
+    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     expect(button("Skip: not ready to list").getAttribute("aria-disabled")).toBeNull();
@@ -3551,7 +3552,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   });
 
   it("forgets the leaf's lookup rows when the walk closes, and when it ends (NEO-694)", async () => {
-    const view = mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { sportId: "sport-1" });
+    const view = mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     expect(forgetLeaf).not.toHaveBeenCalled();
     view.unmount();
@@ -3559,7 +3560,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   });
 
   it("forgets them at the end screen too", async () => {
-    mount([blue("a", "1")], { sportId: "sport-1" });
+    mount([blue("a", "1")], { search: "?tidy=a", sportId: "sport-1" });
     await screen.findByTestId("tile-player");
     fireEvent.click(button("Save & next (Enter)"));
     await screen.findByRole("button", { name: "Done (Esc)" });
@@ -3567,7 +3568,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   });
 
   it("link on open (NEO-680): the open card's waiting player names go to the server once, the next card's do not", async () => {
-    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] }), pink("b", "2", { pendingPlayerNames: ["Shohei Ohtani"] })]);
+    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] }), pink("b", "2", { pendingPlayerNames: ["Shohei Ohtani"] })], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     await waitFor(() => expect(linkOnOpen).toHaveBeenCalledTimes(1));
     expect(linkOnOpen).toHaveBeenCalledWith({ cardId: "a" });
@@ -3577,7 +3578,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     playerLevel = "fix";
     let resolveLink: (linked: Linked) => void = () => {};
     linkOnOpen.mockImplementationOnce(() => new Promise<Linked>((resolve) => (resolveLink = resolve)));
-    const view = mount([pink("a", "1", { pendingPlayerNames: ["Hyeseong Kim"] })]);
+    const view = mount([pink("a", "1", { pendingPlayerNames: ["Hyeseong Kim"] })], { search: "?tidy=a" });
     const control = await screen.findByRole("button", { name: "Player control" });
     await nextFrame();
     act(() => control.focus());
@@ -3598,7 +3599,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   });
 
   it("keeps nothing in storage but the sitting's own place", async () => {
-    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })]);
+    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     const keys = Object.keys(window.sessionStorage);
@@ -3616,7 +3617,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   });
 
   it("the end screen counts a passed card by its live level: pink is skipped, blue alone is still to check", async () => {
-    mount([pink("a", "1"), gapCard("b", "2")], { careerGaps: gapsFor("b") });
+    mount([pink("a", "1"), gapCard("b", "2")], { search: "?tidy=a", careerGaps: gapsFor("b") });
     await screen.findByTestId("tile-player");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -3627,7 +3628,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
   });
 
   it("a blue-only passed card says 'still to check', never 'skipped'", async () => {
-    mount([gapCard("a", "1")], { careerGaps: gapsFor("a") });
+    mount([gapCard("a", "1")], { search: "?tidy=a", careerGaps: gapsFor("a") });
     await screen.findByTestId("tile-team");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
@@ -3673,7 +3674,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("sits left, beside Back, and not among the buttons on the right", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     const names = screen.getAllByRole("button").map((b) => b.textContent);
     const at = (label: string) => names.findIndex((n) => n === label);
@@ -3808,7 +3809,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
 
   it("says the server's sentence when a collector owns the card, keeps the card, and refocuses Delete card", async () => {
     deleteCard.mockRejectedValueOnce(new ConvexError("Hold up! 3 collectors have this card, so it stays in the catalog."));
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     await nextFrame();
     // A real press focuses the button first.
@@ -3828,7 +3829,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
 
   it("gives the plain sentence when the failure is not one the server worded", async () => {
     deleteCard.mockRejectedValueOnce(new Error("Server Error"));
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     fireEvent.click(del());
     fireEvent.click(button("Confirm delete"));
@@ -3837,7 +3838,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("Escape puts Confirm delete back to Delete card and does not close the walk; the next Escape does", async () => {
-    const { onClose } = mount([pink("a", "1")]);
+    const { onClose } = mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     del().focus();
     fireEvent.click(del());
@@ -3851,7 +3852,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("leaving the button disarms it", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     del().focus();
     fireEvent.click(del());
@@ -3862,7 +3863,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("says what arming does, once: the card, Confirm delete and Esc", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     del().focus();
     fireEvent.click(del());
@@ -3872,7 +3873,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("says 'Delete cancelled.' when Escape puts it back, and nothing when focus leaves", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     del().focus();
     fireEvent.click(del());
@@ -3905,7 +3906,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("a press outside the button disarms it (a tap that never focuses it), a press on it does not", async () => {
-    mount([pink("a", "1")]);
+    mount([pink("a", "1")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     del().focus();
     fireEvent.click(del());
@@ -4025,7 +4026,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   it("holds Save & next and Skip while the delete is in flight", async () => {
     let finish!: () => void;
     deleteCard.mockImplementationOnce(() => new Promise<null>((resolve) => (finish = () => resolve(null))));
-    mount([blue("a", "1"), blue("b", "2")]);
+    mount([blue("a", "1"), blue("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-team");
     fireEvent.click(del());
     fireEvent.click(button("Confirm delete"));
@@ -4037,7 +4038,7 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("is not offered on a card visiting from another product (the checklist unlinks it)", async () => {
-    mount([pink("a", "1", { isCrossListed: true, crossListingId: "x1" as never })]);
+    mount([pink("a", "1", { isCrossListed: true, crossListingId: "x1" as never })], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
   });
@@ -4073,7 +4074,7 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
   const blueTitle = () => title().className.includes("text-neon-blue-text");
 
   it("is the only progress there is: no count, a named progressbar with a percent and no text value", async () => {
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     expect(screen.queryByText(/cards? left/)).toBeNull();
     expect(bar().getAttribute("aria-label")).toBe("Wizard progress");
@@ -4122,7 +4123,7 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("covers a whole Tidy Up All run: the earlier rows' cards are done, the later rows' are still to do", async () => {
-    mount([pink("a", "1"), pink("b", "2")], { run: { before: 2, after: 4, total: 0, raiseTotal: vi.fn() } });
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a", run: { before: 2, after: 4, total: 0, raiseTotal: vi.fn() } });
     await screen.findByTestId("tile-player");
     // 2 finished of 2 + 2 here + 4 after.
     expect(barPercent()).toBe("25");
@@ -4132,7 +4133,7 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
 
   it("tells a run's next row how many cards this one moved past", async () => {
     const onFinished = vi.fn();
-    mount([pink("a", "1"), pink("b", "2")], { skipSummary: true, onFinished });
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a", skipSummary: true, onFinished });
     await screen.findByTestId("tile-player");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
@@ -4142,7 +4143,7 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
   });
 
   it("turns the title blue on the set's first card only, and again on Back to it; the title's text is unchanged", async () => {
-    mount([pink("a", "1"), pink("b", "2")]);
+    mount([pink("a", "1"), pink("b", "2")], { search: "?tidy=a" });
     await screen.findByTestId("tile-player");
     expect(blueTitle()).toBe(true);
     expect(title().textContent).toBe("Tidy up 2024 Topps Chrome");
@@ -4275,7 +4276,7 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
 
 describe("Drop Team / Drop Number when necessary (NEO-711)", () => {
   // Every card is the leaf's own. a and b lost only their team, n only its
-  // number, x both; p is pink. Each carries why its title was cut, written with it.
+  // number, x both; p has no reason. Each carries why its title was cut, written with it.
   const TITLE = "2024 Topps Chrome #1 Mike Trout";
   const cut = (id: string, number: string, team: boolean, num: boolean, extra: Partial<CardChecklistRow> = {}) =>
     ({
@@ -4293,7 +4294,8 @@ describe("Drop Team / Drop Number when necessary (NEO-711)", () => {
     cut("b", "2", true, false),
     cut("n", "3", false, true),
     cut("x", "4", true, true),
-    pink("p", "5", { selectorOptionId: LEAF } as Partial<CardChecklistRow>),
+    // A cut title with no recorded reason: no setting releases it.
+    { ...blue("p", "5"), selectorOptionId: LEAF } as unknown as CardChecklistRow,
   ];
   const OFF = { team: false, number: false };
   const TEAM = { team: true, number: false };
@@ -4358,7 +4360,7 @@ describe("Drop Team / Drop Number when necessary (NEO-711)", () => {
       cut("s", "2", true, false, { listingTitle: "2024 Topps Chrome #2 Mike Trout" }),
       { ...blue("r", "3"), selectorOptionId: LEAF } as unknown as CardChecklistRow,
     ];
-    mount(rows, { titleDrops: BOTH });
+    mount(rows, { search: "?tidy=a", titleDrops: BOTH });
     await waitFor(() => expect(url()).toBe("?tidy=g"));
     expect(tile().getAttribute("data-cut")).toBe("yes");
     fireEvent.click(button("Save & next (Enter)"));

@@ -21,10 +21,13 @@
  *      landed yet sorts after the ones that have, so the operator does not open
  *      a half-loaded card while a loaded one is waiting. (NEO-656: the name
  *      lookups run when a card opens, so they no longer order the walk.)
- *   2. then the leaf's own order (`leafRank`; the Base checklist first). One
+ *   2. then pink before blue (NEO-1086: Tidy Up opened from "2 to fix" starts
+ *      with those cards). The level is read live, so a card that turns blue
+ *      under the operator moves down the order; Next and Back go by card id;
+ *   3. then the leaf's own order (`leafRank`; the Base checklist first). One
  *      checklist is one leaf, so this is a constant today. It is a parameter
  *      so a walk that spans leaves needs no new sort;
- *   3. then the natural card number (USC2 before USC10).
+ *   4. then the natural card number (USC2 before USC10).
  */
 import { compareCardNumbers } from "../../lib/cards/card-number";
 import {
@@ -105,6 +108,7 @@ export function walkOrder<Row extends WalkRow>(
   return entries.sort(
     (a, b) =>
       Number(!a.ready) - Number(!b.ready) ||
+      Number(b.attention.level === "fix") - Number(a.attention.level === "fix") ||
       (rank.get(a.row._id) ?? 0) - (rank.get(b.row._id) ?? 0) ||
       compareCardNumbers(a.row.cardNumber, b.row.cardNumber),
   );

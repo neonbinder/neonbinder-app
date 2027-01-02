@@ -5787,6 +5787,8 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
         }),
     ],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
+    // NEO-997 — add a variant type the set lacks.
+    ["setUpVariantType.add", (t, s) => t.mutation(api.setUpVariantType.add, { setId: s.setId, type: "base" })],
   ];
 
   test.each(calls)("%s rejects an anonymous caller", async (_name, call) => {
@@ -5969,6 +5971,10 @@ describe("NEO-773: Update Cards is admin-gated", () => {
       "cardFeaturesResolve.updateCardsPage",
       (t, rowId) => t.mutation(api.cardFeaturesResolve.updateCardsPage, { selectorOptionId: rowId, cursor: null }),
     ],
+    [
+      "cardFeaturesResolve.updateCards",
+      (t, rowId) => t.action(api.cardFeaturesResolve.updateCards, { setId: rowId, rowIds: [rowId], apply: true }),
+    ],
   ];
 
   test.each(CALLS)("%s rejects an anonymous caller and updates nothing", async (_name, call) => {
@@ -6008,9 +6014,9 @@ describe("NEO-773: Update Cards is admin-gated", () => {
     expect(await thickness(t, ids.cardId)).toBe("20");
   });
 
-  test("both calls the admin gate before any read or write", () => {
+  test("each calls the admin gate before any read or write", () => {
     const src = readFileSync(join(__dirname, "cardFeaturesResolve.ts"), "utf8");
-    for (const name of ["updateCardsPlan", "updateCardsPage"]) {
+    for (const name of ["updateCardsPlan", "updateCardsPage", "updateCards"]) {
       const at = src.indexOf(`export const ${name} = `);
       const handler = src.indexOf("handler: async (ctx", at);
       const body = src.slice(handler, handler + 300);
@@ -6213,6 +6219,14 @@ describe("NEO-780: setsToBuild is admin-gated", () => {
   test("the nightly check's range read stays internal", () => {
     const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
     expect(src).toContain("export const yearRange = internalQuery({");
+  });
+
+  // NEO-1142: the set search by name. Behaviour and refusals: setsToBuild.test.ts.
+  test("search gates with requireAdmin ahead of any read", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const search = query("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
   });
 
   test("setsToBuildDoor gates with requireAdmin ahead of any read", () => {
@@ -6730,6 +6744,7 @@ describe("NEO-906: tidyWorklist.setWorklist is admin-gated", () => {
     ["setWorklistAs", "internalAction"],
     ["worklistLeafPage", "internalQuery"],
     ["worklistGapCards", "internalQuery"],
+    ["worklistLeafCounts", "internalQuery"],
     ["worklistLabels", "internalQuery"],
     ["worklistBuild", "internalQuery"],
     ["worklistNames", "internalQuery"],
@@ -7111,5 +7126,55 @@ describe("NEO-976: the sharing choice is the signed-in collector's own", () => {
       if (saved === undefined) delete process.env.TESTING_RESET_SECRET;
       else process.env.TESTING_RESET_SECRET = saved;
     }
+  });
+});
+
+// NEO-1002 / NEO-1054 — reading back and correcting built cards. Behaviour:
+// cardEdits.test.ts.
+describe("NEO-1002: cardEdits is admin-gated", () => {
+  const CALLS: Array<[string, (t: ReturnType<typeof convexTest>, setId: Id<"selectorOptions">) => Promise<unknown>]> = [
+    ["cardEdits.list", (t, setId) => t.action(api.cardEdits.list, { setId })],
+    [
+      "cardEdits.edit",
+      (t, setId) => t.action(api.cardEdits.edit, { setId, dryRun: false, edits: [{ cardIds: [], set: { rookie: true } }] }),
+    ],
+  ];
+  const seedSet = (t: ReturnType<typeof convexTest>) =>
+    t.run((ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Topps",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+
+  test.each(CALLS)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t, await seedSet(t))).rejects.toThrow(/not authenticated/i);
+  });
+
+  test.each(CALLS)("%s rejects a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const setId = await seedSet(t);
+    await expect(call(t.withIdentity({ subject: "member", role: "member" }) as never, setId)).rejects.toThrow(
+      /admin access required/i,
+    );
+  });
+
+  test("each calls the admin gate before any read or write", () => {
+    const src = readFileSync(join(__dirname, "cardEdits.ts"), "utf8");
+    for (const name of ["list", "edit"]) {
+      const body = src.slice(src.indexOf(`export const ${name} = action(`));
+      const handler = body.slice(body.indexOf("handler: async (ctx"));
+      const gateAt = handler.indexOf("await requireAdmin(ctx)");
+      expect(gateAt, name).toBeGreaterThan(-1);
+      expect(handler.slice(0, gateAt), name).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
+    for (const name of ["listPage", "editPlan", "carryCandidates", "carryPage", "swapPage", "unitLabel"]) {
+      expect(src).toContain(`export const ${name} = internalQuery({`);
+    }
+    expect(src).toContain("export const editPage = internalMutation({");
   });
 });

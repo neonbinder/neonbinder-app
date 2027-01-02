@@ -264,6 +264,7 @@ describe("tidyAttention.leafAttention", () => {
       blocking: false,
       awaitingTeamLookup: 0,
       settleWaiting: 0,
+      namesAwaitingLookup: 0,
     });
   });
 

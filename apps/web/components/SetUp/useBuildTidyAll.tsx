@@ -27,7 +27,8 @@ export function useBuildTidyAll(jobs: readonly SetUpJobView[] | undefined) {
         facts &&
         before.total === facts.total &&
         before.attention === facts.attention &&
-        before.blocking === facts.blocking
+        before.blocking === facts.blocking &&
+        before.namesAwaitingLookup === facts.namesAwaitingLookup
       ) {
         return prev;
       }

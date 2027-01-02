@@ -768,7 +768,7 @@ describe("setWorklist: cursor, budget and caps", () => {
     expect(out.leaves).toHaveLength(3);
   });
 
-  test("past the question cap a call returns the cap and says how many more, keeping its place", async () => {
+  test("past the question cap a page lists the cap, says how many more, and the next page carries on", async () => {
     const t = newT();
     const w = await world(t);
     await t.run(async (ctx) => {
@@ -788,7 +788,25 @@ describe("setWorklist: cursor, budget and caps", () => {
     expect(out.questions).toHaveLength(5);
     expect(out.counts).toMatchObject({ questions: 5, questionsMore: 2 });
     expect(out.complete).toBe(false);
-    expect(out.continueCursor).toBeNull();
+    const next = await t.action(internal.tidyWorklist.setWorklistAs, {
+      userId: "user_worklist_admin",
+      setId: w.set,
+      questionsMax: 5,
+      cursor: out.continueCursor!,
+    });
+    expect(next.questions).toHaveLength(2);
+    expect(new Set([...out.questions, ...next.questions].map((q) => q.key)).size).toBe(7);
+    // The page carried on inside the checklist it started; the others follow it.
+    expect(next.continueCursor).toBe(w.base);
+    const last = await t.action(internal.tidyWorklist.setWorklistAs, {
+      userId: "user_worklist_admin",
+      setId: w.set,
+      questionsMax: 5,
+      cursor: next.continueCursor!,
+    });
+    expect(last.questions).toHaveLength(0);
+    expect(last.complete).toBe(true);
+    expect(last.continueCursor).toBeNull();
   });
 
   test("a later leaf that would pass the cap waits for the next call", async () => {

@@ -88,7 +88,13 @@ export interface LeafAttention {
   attention: number;
   /** A card holds the leaf's parallels back (production's `blocksParallelBuild`). */
   blocking: boolean;
+  /** NEO-1147: names on cards whose team lookup has not ended. Absent: none. */
+  namesAwaitingLookup?: number;
 }
+
+/** What a built row adds while names wait for their lookup; nothing at none. */
+const namesWaitingText = (count: number) =>
+  count > 0 ? ` · ${count} ${count === 1 ? "name" : "names"} waiting for a lookup` : "";
 
 export interface DerivedBuildRow {
   job: SetUpJobView;
@@ -130,15 +136,17 @@ export function deriveBuildRows(
         };
       case "built": {
         const facts = attention.get(job.leafId);
+        const waiting = namesWaitingText(facts?.namesAwaitingLookup ?? 0);
         if (facts && facts.attention > 0) {
           return {
             job,
             state: "tidy",
-            text: `Built · ${cardsLeftText(facts.attention)}`,
+            text: `Built · ${cardsLeftText(facts.attention)}${waiting}`,
             tidyCount: facts.attention,
           };
         }
-        return { job, state: "done", text: facts ? `Built ${cardsText(facts.total)}` : "Built", tidyCount: 0 };
+        const built = facts ? `Built ${cardsText(facts.total)}` : "Built";
+        return { job, state: "done", text: `${built}${waiting}`, tidyCount: 0 };
       }
       case "queued": {
         const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;

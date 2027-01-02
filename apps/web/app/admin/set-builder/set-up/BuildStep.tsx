@@ -82,13 +82,12 @@ function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
   );
   // NEO-791: a set with no Base builds from the parallel the operator picked. That parallel is a
   // checklist row of its own (unindented); the type's other parallels are built from it (indented).
-  const noBase = !facts.base;
-  const plan = useBaseParallelsPlan(noBase && facts.parallelType ? facts.parallelType._id : null);
-  const chosen = noBase ? plan?.source : undefined;
+  // NEO-1138: which it is, is the server's answer (an empty Base may not count).
+  const plan = useBaseParallelsPlan(facts.parallelType?._id ?? null);
+  const chosen = plan?.source?.kind === "chosenParallel" ? plan.source : undefined;
   const ready =
     (!facts.insertType || insertTree !== undefined) &&
-    (!facts.parallelType || baseParallels !== undefined) &&
-    (!(noBase && facts.parallelType) || plan !== undefined);
+    (!facts.parallelType || (baseParallels !== undefined && plan !== undefined));
   const rows = useMemo<BuildLedgerRow[]>(() => {
     const waiting = (key: string, name: string, indented: boolean): BuildLedgerRow => ({
       key,
@@ -411,12 +410,17 @@ export default function BuildStep({
 
   // NEO-791: a set with no Base builds from a parallel the operator picks. While that pick is owed
   // nothing starts, on its own or by Build it; the server refuses the same case (`setUp.go`).
+  // NEO-1138: the server also says when an empty Base doesn't count, so the plan is asked beside a
+  // Base too, but only while a pick could be owed: before a run, or with a row that failed (the plan
+  // is a heavy read to keep subscribed through a build).
   const noRun = jobs !== undefined && jobs.length === 0;
-  const parallelTypeId = !facts.base ? facts.parallelType?._id : undefined;
+  const failed = jobs?.some((job) => job.status === "failed") === true;
+  const parallelTypeId =
+    !facts.base || jobs === undefined || noRun || failed ? facts.parallelType?._id : undefined;
   const plan = useBaseParallelsPlan(parallelTypeId ?? null);
   const planLoading = parallelTypeId !== undefined && plan === undefined;
   const pickNeeded = plan?.sourcePickable === true && !plan.source;
-  const pickOwed = pickNeeded && noRun;
+  const pickOwed = pickNeeded && (noRun || failed);
   const picked = plan?.source;
 
   // Safe to start twice (a leaf that has a job is left alone), so a refresh on this step is harmless.
@@ -446,9 +450,11 @@ export default function BuildStep({
       <h2 ref={stepHeadingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
         Build
       </h2>
-      {pickOwed && parallelTypeId && plan ? (
+      {pickOwed && parallelTypeId && plan && (
         <ParallelSourcePick parallelTypeId={parallelTypeId} options={plan.parallels} parkFocusRef={stepHeadingRef} />
-      ) : (jobs === undefined || noRun) && starting ? (
+      )}
+      {/* Before a run the pick stands alone; with failed rows it sits above their ledger. */}
+      {pickOwed && noRun ? null : (jobs === undefined || noRun) && starting ? (
         <PlannedLedger facts={facts} />
       ) : jobs === undefined ? (
         <p className="text-sm text-ink-3">Loading…</p>
