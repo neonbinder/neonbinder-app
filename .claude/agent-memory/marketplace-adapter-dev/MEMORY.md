@@ -151,3 +151,4 @@
 - [New copy field for the listing folds](reference_new_copy_field_for_the_listing_folds.md) — several hand-built copy shapes; a missed optional field fails silently
 - [eBay drain plans match targets by identity](reference_ebay_drain_plans_match_targets_by_identity.md) — copying plan.target breaks `p.target === t`; grep before rewriting
 - [AbortSignal.timeout ignores fake timers](reference_abort_signal_timeout_ignores_fake_timers.md) — spy it with a setTimeout-backed controller
+- [Publish 25001: item or outage](reference_publish_generic_error_is_card_or_outage.md) — hold one item; repair before the outage verdict; 5xx delete may have happened

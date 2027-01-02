@@ -1244,6 +1244,18 @@ export async function getOfferBySku(
   return { ok: true, value: null };
 }
 
+/** eBay's `offer.status` and `listing.listingStatus` as one offer read showed them, for a log line. */
+export interface EbayOfferSeen {
+  status: string | null;
+  listingStatus: string | null;
+}
+
+/** An eBay enum value as a log may carry it: its upper-case word, else "other". */
+function enumSeen(value: unknown): string | null {
+  if (value === undefined) return null;
+  return typeof value === "string" && /^[A-Z_]{1,32}$/.test(value) ? value : "other";
+}
+
 /** `ListingStatusEnum` values that mean the listing is over. */
 const ENDED_LISTING_STATUSES: ReadonlySet<string> = new Set(["ENDED", "EBAY_ENDED"]);
 
@@ -1270,6 +1282,8 @@ export async function isSkuListingDown(
   ctx: SessionCtx,
   session: EbaySellerSession,
   sku: string,
+  /** Told what the read showed, offer by offer (NEO-1177's log); it decides nothing. */
+  onRead?: (offers: EbayOfferSeen[]) => void,
 ): Promise<EbayResult<boolean>> {
   const r = await sendGetOffers(ctx, session, sku);
   if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: true } : r;
@@ -1278,6 +1292,12 @@ export async function isSkuListingDown(
     logFailure("getOffers", r.value.status, { reason: "body_without_offers" });
     return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable, { httpStatus: r.value.status }) };
   }
+  onRead?.(
+    body.offers.slice(0, 5).map((o) => ({
+      status: enumSeen(isRecord(o) ? o.status : undefined),
+      listingStatus: enumSeen(isRecord(o) && isRecord(o.listing) ? o.listing.listingStatus : undefined),
+    })),
+  );
   // A `total` above what came back: there are offers this answer does not show.
   if (typeof body.total === "number" && body.total > body.offers.length) return { ok: true, value: false };
   const down = body.offers.every((o) => {
