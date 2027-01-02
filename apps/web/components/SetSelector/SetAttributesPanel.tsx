@@ -372,6 +372,15 @@ export default function SetAttributesPanel({
       ? { level: "parallel", parentId: row._id }
       : "skip",
   );
+  // NEO-1099 — the sample title says the split season as the parallel's own
+  // copies will, so the server says whether that parallel's leagues run one.
+  // Read only while the sample can show.
+  const sampleLeagues = useQuery(
+    api.selectorOptions.getSelectorOptionLeagues,
+    row?.metadata?.parallelsNameThemselves === true && parallelRowsBeneath?.[0]
+      ? { selectorOptionId: parallelRowsBeneath[0]._id }
+      : "skip",
+  );
   // NEO-619 (a11y 2.4.3) — the row the switch was last shown for. Once shown,
   // the cell stays mounted until the selected row changes: pressing it off
   // with no parallel left, or the last parallel going, must not unmount the
@@ -575,7 +584,13 @@ export default function SetAttributesPanel({
   const firstParallelBeneath = parallelRowsBeneath?.[0];
   const parallelsSampleTitle =
     parallelsNameThemselvesOn && firstParallelBeneath
-      ? parallelSampleTitleFor(row, chain, features, firstParallelBeneath)
+      ? parallelSampleTitleFor(
+          row,
+          chain,
+          features,
+          firstParallelBeneath,
+          sampleLeagues?.splitSeason,
+        )
       : undefined;
   const titlesDescription = showShortNameRow
     ? setNameInTitlesFor(row, chain, features)
@@ -1663,13 +1678,14 @@ export function parallelSampleTitleFor(
   chain: ReadonlyArray<TitleChainRowDoc>,
   features: Record<string, string>,
   parallel: TitleChainRowDoc & { features?: Record<string, string> | null },
+  /** NEO-1099 — the parallel's leagues run a split season (the server's answer). */
+  splitSeason?: boolean,
 ): string {
   const above = chain.filter((c) => c._id !== row._id).reverse();
-  const facts = titleChainFacts([
-    asChainRow(parallel),
-    asChainRow(row),
-    ...above.map(asChainRow),
-  ]);
+  const facts = {
+    ...titleChainFacts([asChainRow(parallel), asChainRow(row), ...above.map(asChainRow)]),
+    ...(splitSeason ? { splitSeason: true } : {}),
+  };
   // The insert's node-only keys (its default Print run) are its own: a real
   // parallel copy never takes them, so the sample must not either.
   const inherited = Object.fromEntries(

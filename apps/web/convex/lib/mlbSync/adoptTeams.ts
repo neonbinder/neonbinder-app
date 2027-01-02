@@ -25,7 +25,7 @@ export type StintTeamFacts = {
   /** The team is in the sport being synced. */
   inSport: boolean;
   /** The team's league level, when it has a league that has one. */
-  leagueLevel?: "major" | "minor" | "college" | "international" | "independent" | "other";
+  leagueLevel?: "major" | "minor" | "college" | "highSchool" | "international" | "independent" | "other";
   /** The team lists at least one parent club. */
   hasParentClub: boolean;
   /** The team's MLB club id, when linked. */

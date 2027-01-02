@@ -4,7 +4,9 @@ import {
   brandedSetName,
   generateListingTitle,
   generateListingDescription,
+  earlierBuildInputs,
   leftOutOfTitle,
+  preNeo1099Inputs,
   readsAsGeneratedDescription,
   rookieAsRc,
   titleSurnames,
@@ -212,11 +214,14 @@ describe("assessListingTitle (NEO-101)", () => {
       ...BASE,
       cardVariation: "Image Variation; Wearing sunglasses",
     });
-    // NEO-693: the whole line is 82 characters, so the quiet step 3 reads it
-    // "VAR: <name>"; the name itself is kept as typed.
+    // NEO-1099: a name that says "Variation" takes no label; it is kept as typed.
     expect(title).toBe(
-      "2024 Topps Chrome Elly De La Cruz #50 VAR: Image Variation; Wearing sunglasses",
+      "2024 Topps Chrome Elly De La Cruz #50 Image Variation; Wearing sunglasses",
     );
+    // NEO-693: a labelled line over 80 is read "VAR: <name>" (the quiet step 4).
+    expect(
+      assessListingTitle({ ...BASE, cardVariation: "Image Picture; Wearing sunglasses" }).title,
+    ).toBe("2024 Topps Chrome Elly De La Cruz #50 VAR: Image Picture; Wearing sunglasses");
     // Room for the full word: "Variation: <name>" verbatim.
     expect(
       assessListingTitle({ ...BASE, cardVariation: "Image; Wearing sunglasses" }).title,
@@ -264,7 +269,7 @@ describe("assessListingTitle (NEO-101)", () => {
       parallelName: "Image Variation",
       cardVariation: "Image Variation",
     });
-    expect(title).toBe("2024 Topps Chrome Julio Rodriguez #300b Variation: Image Variation");
+    expect(title).toBe("2024 Topps Chrome Julio Rodriguez #300b Image Variation");
     // A duplicate is not "dropped" — it is right there in the title.
     expect(dropped).toEqual([]);
   });
@@ -559,13 +564,12 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
     "Variation",
   ];
 
-  test("for any inputs: fits is the length test, and nothing that is never cut is cut", () => {
-    const rand = mulberry32(20260902);
-    const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)];
-    const words = (n: number) =>
-      Array.from({ length: n }, () => pick(WORDS)).join(" ");
-
-    for (let i = 0; i < 2000; i++) {
+  // Every input is drawn here, from one seed in one order, and checked a slice
+  // at a time: all of them in one test ran close to the time limit.
+  const rand = mulberry32(20260902);
+  const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)];
+  const words = (n: number) => Array.from({ length: n }, () => pick(WORDS)).join(" ");
+  const fuzzed = Array.from({ length: 2000 }, () => {
       // Card numbers stay within real-world shape (BSC/SportLots numbers are a
       // handful of characters; sku.ts already caps its own copy at 10).
       const cardNumber = `${Math.floor(rand() * 100000)}${
@@ -611,6 +615,13 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
         parallelIsRole: rand() < 0.5,
       };
 
+    return inputs;
+  });
+  const SLICE = 500;
+
+  test.each([0, 500, 1000, 1500])("for any inputs (from %i): fits is the length test, and nothing that is never cut is cut", (from) => {
+    for (const inputs of fuzzed.slice(from, from + SLICE)) {
+      const { cardNumber } = inputs;
       const a = assessListingTitle(inputs);
       const { title, dropped } = a;
       const context = JSON.stringify(inputs);
@@ -1036,10 +1047,11 @@ describe("NEO-335 — the insert's name is set identity", () => {
     ).toBe("1996 Upper Deck Collector's Choice Silver Signature Insert Ken Griffey Jr. #5");
   });
 
-  test("an insert whose every word the set already says adds nothing", () => {
+  // NEO-1099 (ruling 12): printed when it fits without costing anything else.
+  test("an insert whose every word the set already says is printed when it fits", () => {
     expect(
       generateListingTitle({ ...score, manufacturer: "Topps", setName: "Topps Chrome", insertName: "Chrome" }),
-    ).toBe("1996 Topps Chrome Insert Ken Griffey Jr. #5");
+    ).toBe("1996 Topps Chrome Chrome Insert Ken Griffey Jr. #5");
   });
 
   test("never cut: a long insert stays whole and the title STOPs over the cap (flagged)", () => {
@@ -1268,7 +1280,7 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (steps 7 and 8)", (
         cardVariation: "Image Variation",
         parallelIsRole: true,
       }),
-    ).toBe("1996 Score Ken Griffey Jr. #5 Variation: Image Variation");
+    ).toBe("1996 Score Ken Griffey Jr. #5 Image Variation");
   });
 
   // NEO-711 (2026-12-01) — was "the trims come before Insert: the team and
@@ -1293,11 +1305,11 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (steps 7 and 8)", (
     expect(a.dropped).toEqual([]);
   });
 
-  test("a label that fits again with the fewest trims comes back (NEO-713)", () => {
-    // One word shorter than the case above: the refill puts "Insert" back and
-    // takes only the "#" off to make room ("Jr." stays); "Parallel" stays out.
+  test("a label does not come back when it would need a trim (NEO-1099, ruling 13)", () => {
+    // One word shorter than the case above: "Insert" would fit with the "#"
+    // off (NEO-713 put it back so), and filler never costs that.
     const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners Club"] });
-    expect(a.title).toBe("1996 Score Dugout Collection Insert Gold Ken Griffey Jr. 5 Seattle Mariners Club");
+    expect(a.title).toBe("1996 Score Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners Club");
     expect(a.dropped).toEqual([]);
   });
 
@@ -1385,16 +1397,14 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is step 11", () 
     ).toBe("2024 Topps Chrome Rookie Debut Patch Autographs Elly De La Cruz #RD-12 RELIC /99");
   });
 
-  test("tried before a team is cut, and kept when the trims then fit the team in", () => {
-    // NEO-711: steps 1-11 go ("Rookie" -> "RC" at 11), and before step 12
-    // the trims "#" (1) and "Autographs" -> "Autograph" (6) bring the title
-    // to 80 with the team in. It was "... Rookie Debut Patch Autographs
-    // Insert Elly De La Cruz #RD-12" with the team left out (old row 12).
+  test("not tried until the whole team has gone, so the printed name stays beside it", () => {
+    // NEO-1099 (NEO-1042): "Rookie" -> "RC" is step 17, after the whole team
+    // (16). The team going leaves room, and "Rookie" is never swapped.
     const a = assessListingTitle({ ...debut, teamNames: ["Cincinnati Reds"] });
     expect(a.title).toBe(
-      "2024 Topps Chrome RC Debut Patch Autograph Elly De La Cruz RD-12 Cincinnati Reds",
+      "2024 Topps Chrome Rookie Debut Patch Autographs Insert Elly De La Cruz #RD-12",
     );
-    expect(a.dropped).toEqual([]);
+    expect(a.dropped).toEqual(["Cincinnati Reds"]);
   });
 
   test("kept on a title still over the cap: four characters back, and never reported", () => {
@@ -1434,11 +1444,11 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is step 11", () 
       isRelic: true,
       printRun: 99,
     });
-    // NEO-746: RC (step 17) goes before the number and the first name now, and
-    // the plural trim then fits the title; the name is otherwise whole (there
-    // is no "Rookie" in it to swap for "RC").
-    expect(fresh.title).toContain("Freshman Debut Patch Autograph");
-    expect(fresh.title).not.toMatch(/\bRC\b/);
+    // NEO-1099: the number (18) goes before the RC chip (20); the name is whole
+    // (there is no "Rookie" in it to swap for "RC").
+    expect(fresh.title).toBe(
+      "2024 Topps Chrome Freshman Debut Patch Autographs Elly De La Cruz RELIC /99 RC",
+    );
     expect(generateListingDescription({ ...debut, isRelic: true, printRun: 99 })).toContain(
       "Rookie Debut Patch Autographs",
     );
@@ -1770,7 +1780,9 @@ describe("NEO-535 — a parallel's leading insert words are said once", () => {
       sport: "Football",
     };
     const title = generateListingTitle(proSet);
-    expect(title).toBe("2026 Pro Set Metal 1989 Base Prismatic Blue Parallel Joe Montana #89B-1 Football");
+    // NEO-1099 (ruling 12, "before 'Parallel'"): the held-back "Pro Set" takes
+    // the place of the other row's filler.
+    expect(title).toBe("2026 Pro Set Metal 1989 Pro Set Base Prismatic Blue Joe Montana #89B-1 Football");
     expect(title).not.toMatch(/Base\s+Base/);
   });
 
@@ -2375,5 +2387,127 @@ describe("NEO-831 titleSurnames: the last names a sticker caption says", () => {
 
   test("a generational suffix is dropped", () => {
     expect(titleSurnames(of(["Ken Griffey Jr."]))).toEqual(["Griffey"]);
+  });
+});
+
+// NEO-1099 (ruling 7; Jason: "it should generate 2026-27 and drop the 27 if it
+// doesn't fit within our specifications").
+describe("a split season", () => {
+  const lebron: ListingCardInputs = {
+    year: "2026",
+    manufacturer: "Topps",
+    setName: "Topps Flagship",
+    splitSeason: true,
+    titleLevels: [{ name: "Base", base: true }],
+    playerNames: ["LeBron James"],
+    cardNumber: "239",
+    sport: "Basketball",
+    teamNames: ["Los Angeles Lakers"],
+    teamSplits: [{ location: "Los Angeles", name: "Lakers" }],
+  };
+
+  test("the title says both years, and nothing reads the year as left out", () => {
+    const a = assessListingTitle(lebron);
+    expect(a.title).toBe("2026-27 Topps Flagship Base LeBron James #239 Los Angeles Lakers Basketball");
+    expect(a.dropped).toEqual([]);
+    expect(leftOutOfTitle(lebron, a.title)).toEqual([]);
+    expect(titleDescription(lebron)).toBe("2026-27 Topps Flagship");
+    expect(generateListingTitle({ ...lebron, year: "1999" })).toMatch(/^1999-00 Topps /);
+  });
+
+  test("a long title falls back to the one year, quietly", () => {
+    const long: ListingCardInputs = {
+      ...lebron,
+      titleLevels: [{ name: "Chrome Orange Sparkle Refractor", typeName: "Parallels" }],
+      playerNames: ["Shai Gilgeous-Alexander"],
+      printRun: 25,
+    };
+    const a = assessListingTitle(long);
+    expect(a.title).toBe(
+      "2026 Topps Flagship Chrome Orange Sparkle Refractor Shai Gilgeous-Alexander /25",
+    );
+    // Step 3 is neither a Tidy Up step nor a word anyone is shown as left out.
+    expect(a.tidyUpSteps).toEqual([16, 18]);
+    expect(leftOutOfTitle(long, a.title)).toEqual(["Los Angeles Lakers", "#239"]);
+  });
+
+  test("the season's end goes at step 3, before a team's location or the sport", () => {
+    const celtic: ListingCardInputs = {
+      ...lebron,
+      setName: "Topps Chrome",
+      titleLevels: undefined,
+      playerNames: ["Bo " + "x".repeat(29)],
+      cardNumber: "7",
+      teamNames: ["Boston Celtics"],
+      teamSplits: [{ location: "Boston", name: "Celtics" }],
+    };
+    expect(generateListingTitle(celtic)).toBe(
+      `2026 Topps Chrome Bo ${"x".repeat(29)} #7 Boston Celtics Basketball`,
+    );
+  });
+
+  test("the season's end goes (step 3) before \"Variation:\" shortens (step 4)", () => {
+    const player = "Bo " + "x".repeat(37);
+    const varied: ListingCardInputs = {
+      year: "2026",
+      manufacturer: "Topps",
+      setName: "Topps Chrome",
+      splitSeason: true,
+      playerNames: [player],
+      cardNumber: "7",
+      cardVariation: "Sliding",
+    };
+    expect(generateListingTitle(varied)).toBe(
+      `2026 Topps Chrome ${player} #7 Variation: Sliding`,
+    );
+  });
+
+  test("a saved set name is used as typed", () => {
+    const boxed: ListingCardInputs = {
+      ...lebron,
+      setShortName: "2026 Saved Name",
+      titleLevels: [{ name: "Chrome Orange Sparkle Refractor Wave Prismatic", typeName: "Parallels" }],
+      printRun: 25,
+    };
+    const a = assessListingTitle(boxed);
+    expect(a.shortNameUsed).toBe(true);
+    expect(a.title).toMatch(/^2026 Saved Name LeBron James /);
+  });
+
+  test("the old build knows none of it, so its titles stay the builder's own", () => {
+    const old = preNeo1099Inputs(lebron);
+    expect(old.splitSeason).toBeUndefined();
+    const written = "2026 Topps Flagship Base LeBron James #239 Los Angeles Lakers Basketball";
+    expect(generateListingTitle(old)).toBe(written);
+    expect(earlierBuildInputs(lebron).map((i) => generateListingTitle(i))).toContain(written);
+  });
+});
+
+// NEO-1099 (ruling 5): a high school team shortens to its school, like a college.
+describe("a high school team", () => {
+  const lawrence: ListingCardInputs = {
+    year: "2026",
+    manufacturer: "Leaf",
+    setName: "Leaf Optichrome",
+    sport: "Football",
+    titleLevels: [{ name: "Gold Wave", typeName: "Parallels" }],
+    playerNames: ["Neimann Lawrence"],
+    cardNumber: "BA-NL1",
+    teamNames: ["American Heritage Patriots"],
+    teamSplits: [{ location: "American Heritage", name: "Patriots", highSchool: true }],
+  };
+
+  test("keeps the school and drops the mascot", () => {
+    const a = assessListingTitle(lawrence);
+    expect(a.title).toBe("2026 Leaf Optichrome Gold Wave Neimann Lawrence #BA-NL1 American Heritage");
+    expect(a.dropped).toEqual([]);
+  });
+
+  test("the old build kept the mascot", () => {
+    const old = preNeo1099Inputs(lawrence);
+    expect(old.teamSplits).toEqual([{ location: "American Heritage", name: "Patriots" }]);
+    expect(generateListingTitle(old)).toBe(
+      "2026 Leaf Optichrome Gold Wave Neimann Lawrence #BA-NL1 Patriots Football",
+    );
   });
 });

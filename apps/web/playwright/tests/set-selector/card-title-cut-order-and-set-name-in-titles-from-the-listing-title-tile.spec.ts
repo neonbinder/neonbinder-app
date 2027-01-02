@@ -11,24 +11,30 @@
 // description, which keeps everything.
 //   * NEO-609: each level names itself and then its variant type's name, in the
 //     singular ("<row> Insert"); the type name is a quiet cut (step 7).
-//   * NEO-711: before every step (the first included) the five small trims are
-//     tried one at a time, each on top of the ones before: the number's "#",
-//     then periods, " & " between players, that comma, plurals (a name's "Jr"
-//     is step 14 now, not a trim). A trim is never reported left out. Card
-//     Q's full title is EXACTLY 81 characters: trim 1 alone (its "#") makes
-//     it fit, so the type name stays. Card H is 82: trim 1
-//     leaves it at 81 and trim 2 (the period in its number) at 80; the drawer
-//     lists nothing left out, though the title's number now reads differently.
+//   * NEO-711: before every step the small trims are tried: the number's "#",
+//     periods, " & " between players, that comma, plurals (a name's "Jr" is
+//     step 13, not a trim). A trim is never reported left out. Card Q is 81
+//     without its type name: the "#" alone makes it fit, so the sport (step 9)
+//     stays. Card H is 82 there: the "#" leaves it at 81 and the period in its
+//     number at 80; the drawer lists nothing left out, though the title's
+//     number now reads differently.
+//   * NEO-1099 (Jason, 2026-12-31: "Yes, filler never costs"): "Insert" and
+//     "Parallel" stay in, or go back in, only when the title fits with nothing
+//     trimmed for them. Card F is 81 in full and its "#" alone would make it
+//     fit, but "Insert" goes and the "#" stays. Card K has room for "Insert"
+//     again only without its "#", so it stays out. Cards CH, E and B have the
+//     room, so theirs says "Insert".
 //   * NEO-713: the trims are chosen per instance, the combination that saves
 //     the FEWEST characters and still fits; among equal savings the fewest
 //     changes, then "#", periods, ", ", " ", plurals. Card P (under the
-//     insert "Patches") is 82 and holds a "#", two periods in its number and
-//     the plural: "Patches" -> "Patch" alone saves the 2 in one change, so
-//     the "#" and both periods stay. (The cumulative NEO-711 rule took the
+//     insert "Patches") is 82 without its type name and holds a "#", two
+//     periods in its number and the plural: "Patches" -> "Patch" alone
+//     saves the 2 in one change, so the "#" and both periods stay. (The cumulative NEO-711 rule took the
 //     "#", then every period, and kept "Patches".)
 //   * NEO-713, the refill: a cut piece put back that makes the title over 80
-//     stays when the fewest trims for that longer title bring it to 80. Cards
-//     D and K get their type name back at the cost of the number's "#".
+//     stays when the fewest trims for that longer title bring it to 80. Card D
+//     gets its sport back at the cost of the number's "#" (a real word may
+//     cost a trim, filler never does).
 //   * Card A is 81 once the quiet cuts before it are made (the type name, step
 //     7; the sport, step 9): trim 1, its "#", then fits, and nothing is
 //     reported left out.
@@ -39,12 +45,19 @@
 //     generated assessment: the NEO-535 stale-note fix), and Regenerate brings
 //     both back.
 //   * NEO-746 (Jason, 2026-12-06: "we should move 21, 25 and 26 to right after
-//     14 so they are above the tidy up line"): Case Hit (step 15), SP / SSP
-//     (16) and RC (17) are cut before the cameos, the team and the number, and
-//     above the Tidy Up line. Card CH, given the Case Hit chip in its drawer,
-//     keeps its number and gives up "Case Hit": the drawer lists that one pill,
-//     and its checklist mark never says "listing title was cut short" (a cut
-//     above the line never sends a card to Tidy Up).
+//     14 so they are above the tidy up line"): a cut of Case Hit, SP / SSP or RC
+//     never sends a card to Tidy Up. Case Hit (step 14) still goes before the
+//     cameos, the team and the number. Card CH, given the Case Hit chip in its
+//     drawer, keeps its number and gives up "Case Hit": the drawer lists that one pill,
+//     and its checklist mark never says "listing title was cut short".
+//   * NEO-1099 (NEO-1042): SP / SSP (step 19) and RC (20) go only after the
+//     whole team (16) and the number (18). Card R's team has no location. Born
+//     with no chips, its title holds the team; given RC and SP in its drawer
+//     it is over 80 with the team however it is trimmed, and would fit without
+//     RC and SP. The team goes, "RC" and "SP" stay, the drawer's one pill is
+//     the team, and a team cut whole is a Tidy Up step: the card's mark says
+//     "listing title was cut short" and the walk stops on it, its Listing title
+//     tile "To check" with the same pill.
 //   * Card C sits under an insert whose name never fits: its stored title is
 //     over 80 after every cut, so the Tidy Up walk (NEO-645) shows its
 //     "Listing title" tile PINK and open for editing. The tile's "Shorten the
@@ -64,14 +77,14 @@
 //     moves the highlight to the new tail.
 //   * /collection's "Find a card" finds card B by its number, a word only its
 //     DESCRIPTION holds now that the title dropped it.
-//   * NEO-606, teams (cut step 13): card D's team has a Location and a Name, and
+//   * NEO-606, teams (cut step 12): card D's team has a Location and a Name, and
 //     dropping the location is the cut that makes the title fit, so its STORED
 //     title (written at creation, no Regenerate) names the team by its
-//     nickname and nothing is reported left out (its type name comes back on
-//     trim 1, the refill above). Card E's team has the same
-//     length and no location: it can only go whole (step 19), and the "Left out
+//     nickname and nothing is reported left out (its sport comes back on the
+//     "#", the refill above). Card E's team has the same
+//     length and no location: it can only go whole (step 16), and the "Left out
 //     to fit" list names it in full, one pill.
-//   * NEO-852, short names (the same step 13): card E's team is then given
+//   * NEO-852, short names (the same step 12): card E's team is then given
 //     three short names in Team Management, in an order the panel keeps over a
 //     reload. Saving them leaves card E's stored title as it was; the Listing
 //     title tile's own Regenerate tries them in that order: the first is too
@@ -80,30 +93,37 @@
 //     nothing out. On the way there a name over 80 characters is refused under
 //     the box, which alone is marked invalid.
 //   * NEO-711, college: card K's team is card D's shape, filed in the
-//     catalogue's NCAA league (level College, read only). At the same step 13 a
+//     catalogue's NCAA league (level College, read only). At the same step 12 a
 //     college team keeps its Location (the school) and drops its Name (the
 //     mascot): card K's stored title ends in the location, nothing left out.
 //   * NEO-637: once the row holds a "Set name in titles", a card added under it
 //     takes the box only when its own title would show "Left out to fit". Card F
-//     (card Q's shape) leaves nothing out and is stored with the builder's
-//     description; card G (card B's shape) would leave its number out, so it is
+//     loses only its type name, which is no loss, and is stored with the
+//     builder's description; card G (card B's shape) would leave its number out, so it is
 //     stored from the box, the number back and no pills. Built from the box with
 //     nothing left out, card G carries no "listing title was cut short" in its
 //     checklist mark, while card B (its number left out) does (NEO-645).
 //
 // R2 - what makes it fail if the feature breaks:
 //   * Every title is a full-string match computed from the cut rules (below),
-//     so a different cut order, a trim not tried before step 1 (card Q would
-//     lose its type name), a lost trim 2 (card H would lose a quiet cut), a
+//     so a different cut order, a trim not tried before the sport's step
+//     (card Q would lose "Baseball"), a lost period trim (card H would), a
 //     cut description word or a prepended year/maker each fail on the value.
+//   * Filler that costs a trim (before NEO-1099) keeps "Insert" on cards F, K,
+//     H and P at the cost of a "#", a period or a plural, and fails on each
+//     value.
+//   * Card R: the order before NEO-1099 cuts SP and RC and keeps the team
+//     ("... #R1 <team>", the title it was born with), and fails on the value,
+//     on its one pill, on the mark (which would not say "cut short") and on
+//     the walk's tile. Its Regenerate runs once the "Title built from" list
+//     holds both chips.
 //   * Card P's value holds "#", both periods and "Patch": the old cumulative
 //     trims (its "#" and periods gone, "Patches" kept) fail on the value.
 //   * Card CH's Regenerate runs once the "Title built from" list holds its
 //     Case Hit chip (the preview has the trait), so the value is the title
-//     built with Case Hit: the old order (the number cut at 17, Case Hit kept
-//     until 21) reads "... George Brett Case Hit Baseball" and fails on the
+//     built with Case Hit: an order with the number cut before Case Hit reads "... George Brett Case Hit Baseball" and fails on the
 //     value, its one pill ("#<num>", not "Case Hit") and its mark, which would
-//     say "listing title was cut short". The mark's absence of that reason is
+//     say "listing title was cut short". Its absence of that reason is
 //     paired with the mark itself (the card has no team, so it has one).
 //   * Card H's and card Q's absences of "Left out to fit" are paired with the
 //     "Title built from" chip of the number, so a trim listed as a loss fails.
@@ -122,9 +142,9 @@
 //     holds no team at all: a team dropped whole where its location would do
 //     (or a location dropped where the team has none) fails on the value.
 //     Card K's holds the location and not the mascot: a college team cut like
-//     any other (the nickname kept) fails on the value. Both hold "Insert" and
-//     a bare number: a refill that does not re-pick the trims for the longer
-//     title (the type name left out, the "#" kept) fails on the value.
+//     any other (the nickname kept) fails on the value. Card D holds the sport
+//     and a bare number: a refill that does not re-pick the trims for the
+//     longer title (the sport left out, the "#" kept) fails on the value.
 //   * NEO-852: the box and the "Current short names" list are read after a
 //     reload, in order, so a list sorted or lost on the way to the server
 //     fails. Card E's title is read before Regenerate (the old value, the team
@@ -167,7 +187,7 @@
 // R7a / data isolation - a PER-ATTEMPT hand-made set `ttl<token>…` under the
 // REAL Baseball / 2024 / Topps (SET-REGISTRY.md, prefix `ttl`): the quick-add
 // PlayerPicker searches the set's sport, where the reference catalogue's
-// Baseball rows live. `Insert` > `Rw<token>…` (cards Q, A, B, D, E) and
+// Baseball rows live. `Insert` > `Rw<token>…` (every card not named here) and
 // `Insert` > the long insert (card C) beneath it, all hand-made, so no
 // marketplace call fires. The row is a minted token, not the reserved-looking
 // "Base" the spec used before NEO-609, and `Insert` > `Patches` (card P,
@@ -177,7 +197,7 @@
 // same row `tidy-up-team-tile-offers-the-whole-career-unpicked-when-no-stint-covers-the-year`
 // reads). Nothing is deleted: the set is this attempt's alone. Cards Q, A, B
 // and C carry no team (the walk records card C as "No team on this card", its own card only);
-// D, E and K carry one each, made in the New team dialog for this attempt
+// D, E, K and R carry one each, made in the New team dialog for this attempt
 // (minted single tokens, GUIDE "Minted names"; a team is never looked up). K's
 // is filed in the reference catalogue's Baseball NCAA league, which is only
 // read.
@@ -189,23 +209,27 @@
 //   description  "2024 Topps <set> <row>" = 11 + 15 + 1 + 14 = 41; the row
 //                sits under the "Insert" type, so the title says "<row>
 //                Insert" (the type name, cut step 7).
-//   card Q       41 + " Insert" 7 + " George Brett" 13 + " #<Q>" 11 +
-//                " Baseball" 9 = 81. Before step 1, trim 1 (the "#"): 80.
-//   card H       the same with a 10-character number holding a period
-//                ("H.9-…"): 82. Trim 1 makes 81, trim 2 (the period) 80.
+//   The filler "Insert" goes before any trim is made for it (NEO-1099).
+//   card Q       41 + " Insert" 7 + " George Brett" 13 + " #<Q>" 18 +
+//                " Baseball" 9 = 88. The type name (81), then the "#": 80.
+//   card H       the same with a 17-character number holding a period
+//                ("H.9-…"): 89. The type name (82), the "#" (81), the period:
+//                80.
 //   card P       "2024 Topps <set> Patches" 34 + " Insert" 7 + 13 +
-//                " #<P>" 19 + " Baseball" 9 = 82, need 2. "Patches" ->
-//                "Patch" saves 2 in one change; "#" + a period or both
-//                periods save 2 in two: the plural alone, 80.
-//   card A       the same with a 25-character number: 97. No trim fits; the
-//                type name (90) and the sport (81) go, then trim 1: 80.
+//                " #<P>" 26 + " Baseball" 9 = 89. The type name (82), need 2.
+//                "Patches" -> "Patch" saves 2 in one change; "#" + a period or
+//                both periods save 2 in two: the plural alone, 80. The number's
+//                two periods stand apart ("P.9-P.1…"), so they are two
+//                changes, not one run of initials ("T.J.", NEO-1099).
+//   card A       the same with a 25-character number: 97. The type name (90)
+//                and the sport (81) go, then the "#": 80.
 //   card B       the same with a 31-character number: 103. The type name
 //                (96), the sport (87), the number (54); the refill tries the
 //                number first, but even bare it makes 86, so it stays out
 //                and the sport and the type name come back: 70, full name.
 //   card CH      41 + " Insert" 7 + 13 + " #<CH>" 19 + " Case Hit" 9 +
-//                " Baseball" 9 = 98 (NEO-746). No trim fits; the type name
-//                (91), the sport (82), then Case Hit (step 15): 73. The
+//                " Baseball" 9 = 98 (NEO-746). The type name (91), the
+//                sport (82), then Case Hit (step 14): 73. The
 //                refill: the sport (82, 81 bare) no, the type name (80)
 //                yes: 80, "#" kept, "Case Hit" left out, no Tidy Up step.
 //                (Born before the chip, the same 80 with nothing left out.)
@@ -218,12 +242,11 @@
 //                again; "#C1" put back makes 97, " Series Brett #C1" past
 //                80. On the box title, "#C1" cut by hand and put back is
 //                the 68 again.
-//   card D       41 + " Insert" 7 + 13 + " #D1" 4 + " <15-character location>
-//                <15-character nickname>" 32 + " Baseball" 9 = 106. Cuts: the
-//                type name (99), the sport (90), the team's location (74): it
-//                fits. The refill: the sport (83) does not come back, the
-//                fewest trims leave it at 82; the type name (81) does, with
-//                trim 1 (its "#"): 80, "Insert" kept, "D1" bare (NEO-713).
+//   card D       41 + " Insert" 7 + 13 + " #D1" 4 + " <17-character location>
+//                <13-character nickname>" 32 + " Baseball" 9 = 106. Cuts: the
+//                type name (99), the sport (90), the team's location (72): it
+//                fits. The refill: the sport (81) comes back with the "#"
+//                trimmed (NEO-713), 80; the type name does not.
 //   card E       the same, with ONE 31-character team name and no location:
 //                the type name, the sport, then the team whole (58); the
 //                refill puts the sport and the type name back: 74.
@@ -234,11 +257,21 @@
 //                the team whole (99) no, the first short name (92) no, the
 //                second (80) yes, "#" kept. The third would fit too (78): the
 //                order decides, not the length.
-//   card K       card D's shape, its team a college one: the same cuts and
-//                refill, the mascot dropped instead of the location: 80.
-//   card F       card Q's shape (a 9-character number), added once the row's
-//                box is "2024 Topps <set>" (26): 80 by trim 1, nothing left
-//                out, so the box is not used.
+//   card K       a college team, 15-character location and 15-character
+//                mascot: the type name (99), the sport (90), the mascot (74).
+//                The refill: the sport (83, 82 bare) no; the type name (81)
+//                would cost the "#", so no (NEO-1099): 74, "#" kept.
+//   card R       a 20-character team with no location, first with no chips:
+//                41 + 7 + 13 + " #R1" 4 + 21 + 9 = 95; the type name (88), the
+//                sport (79): 79 with the team. With " RC" 3, " SP" 3 and the
+//                second " Rookie" 7 it is 108: the type name (101), the sport
+//                (92), the second "Rookie" (85, 84 bare), then the team (step
+//                16): 64. The refill: the team no, "Rookie" (71) and the sport
+//                (80) yes, the type name no: 80. (SP and RC cut first would
+//                have made 79 with the team.)
+//   card F       41 + 7 + 13 + " #<F>" 11 + 9 = 81, added once the row's box
+//                is "2024 Topps <set>" (26): the type name goes and the "#"
+//                stays, 74; a type name is no loss, so the box is not used.
 //   card G       card B's shape (a 31-character number): without the box 70
 //                with the number left out; with it 26 + 13 + 33 + 9 = 81,
 //                trim 1: 80, nothing left out.
@@ -271,15 +304,16 @@ const SET_LEN = 15;
 const ROW_LEN = 14;
 const PLAYER = "George Brett";
 const LONG_INSERT = "Commemorative Anniversary Collectors Edition Hologram Series";
-const NUM_Q = "Q9-123456"; // 9 characters
-const NUM_H = "H.9-123456"; // 10 characters, a period trim 2 takes
-const NUM_H_TRIMMED = "H9-123456";
+const NUM_Q = "Q9-1234567890123"; // 16 characters
+const NUM_H = "H.9-1234567890123"; // 17 characters, a period a trim takes
+const NUM_H_TRIMMED = "H9-1234567890123";
 const NUM_A = "91A-AA1234567890123456789"; // 25 characters
 const NUM_CH = "CH9-1234567890123"; // 17 characters (NEO-746, card CH)
 const NUM_C = "C1";
 const NUM_D = "D1";
 const NUM_E = "E1";
 const NUM_K = "K1";
+const NUM_R = "R1"; // NEO-1099, card R: RC and SP kept, the team cut
 /**
  * NEO-852: the short names card E's team is given, in the operator's order. The
  * first never fits card E's title; the second and the third both do, and the
@@ -294,10 +328,10 @@ const SHORT_NAMES = [SHORT_NAME_LONG, SHORT_NAME_FITS, SHORT_NAME_SHORTEST];
 const SHORT_NAME_TOO_LONG = "Wharf".padEnd(81, "x");
 /** The reference catalogue's Baseball college league (level College), read only. */
 const COLLEGE_LEAGUE = "NCAA";
-const NUM_F = "F9-123456"; // card Q's shape, 9 characters
+const NUM_F = "F9-123456"; // 9 characters: 81 in full, "Insert" goes and the "#" stays
 /** NEO-713: a level name holding a listed plural that drops 2 letters. */
 const PLURAL_INSERT = "Patches";
-const NUM_P = "P.P.9-12345678901"; // 17 characters, two periods a trim could take
+const NUM_P = "P.9-P.123456789012345678"; // 24 characters, two separate periods a trim could take
 
 /**
  * A team made in the New team dialog: `location` set only when the team has
@@ -358,14 +392,14 @@ async function addBrettCard(page: Page, number: string, team?: NewTeam): Promise
 }
 
 test(
-  "Listing titles - small trims come before every cut and are never left out, the cut order drops the number before a first name and a college team's mascot before its school, names a team by the first of its short names that fits, says what it left out, and an over-cap card's Listing title tile sets the row's Set name in titles, used verbatim",
+  "Listing titles - small trims come before every cut and are never left out, the cut order drops a whole team before RC and SP, the number before a first name and a college team's mascot before its school, names a team by the first of its short names that fits, says what it left out, and an over-cap card's Listing title tile sets the row's Set name in titles, used verbatim",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const set = `ttl${env.ATTEMPT_TOKEN}`.padEnd(SET_LEN, "x");
     expect(set, "the set name is exactly SET_LEN characters on every runner").toHaveLength(SET_LEN);
     const row = `Rw${env.ATTEMPT_TOKEN}`.padEnd(ROW_LEN, "x");
     expect(row, "the row is exactly ROW_LEN characters on every runner").toHaveLength(ROW_LEN);
-    expect([NUM_Q.length, NUM_A.length]).toEqual([9, 25]);
+    expect([NUM_Q.length, NUM_H.length, NUM_A.length, NUM_P.length, NUM_F.length]).toEqual([16, 17, 25, 24, 9]);
     const searchToken = `NB${env.ATTEMPT_TOKEN}`;
     const numB = `${searchToken}-`.padEnd(31, "0");
     expect(numB, "card B's number is 31 characters on every runner").toHaveLength(31);
@@ -373,8 +407,8 @@ test(
 
     const description = `2024 Topps ${set} ${row}`;
     const head = `${description} Insert ${PLAYER}`;
-    const titleQ = `${description} Insert ${PLAYER} ${NUM_Q} Baseball`;
-    const titleH = `${description} Insert ${PLAYER} ${NUM_H_TRIMMED} Baseball`;
+    const titleQ = `${description} ${PLAYER} ${NUM_Q} Baseball`;
+    const titleH = `${description} ${PLAYER} ${NUM_H_TRIMMED} Baseball`;
     const titleA = `${description} ${PLAYER} ${NUM_A}`;
     const titleB = `${head} Baseball`;
     const titleCOver = `2024 Topps ${set} ${LONG_INSERT} Brett`;
@@ -383,21 +417,22 @@ test(
     expect([titleQ.length, titleH.length, titleA.length, titleB.length, titleCOver.length, titleCBox.length]).toEqual([
       80, 80, 80, 70, 93, 68,
     ]);
-    // NEO-746: card CH with its Case Hit chip, "Case Hit" (step 15) cut, the
+    // NEO-746: card CH with its Case Hit chip, "Case Hit" (step 14) cut, the
     // number kept.
     const titleCH = `${head} #${NUM_CH}`;
     expect(titleCH).toHaveLength(80);
     // NEO-606: card D's team has a location to give up, card E's (the same
     // length, one name) has none. Single tokens padded to a fixed length.
     const teamD: NewTeam = {
-      location: `Lc${env.ATTEMPT_TOKEN}`.padEnd(15, "x"),
-      name: `Nk${env.ATTEMPT_TOKEN}`.padEnd(15, "x"),
+      location: `Lc${env.ATTEMPT_TOKEN}`.padEnd(17, "x"),
+      name: `N${env.ATTEMPT_TOKEN}`.padEnd(13, "x"),
     };
     const teamE: NewTeam = { name: `Wh${env.ATTEMPT_TOKEN}`.padEnd(31, "x") };
     const teamDFull = `${teamD.location} ${teamD.name}`;
     expect([teamDFull.length, teamE.name.length], "both teams are 31 characters on every runner").toEqual([31, 31]);
-    // NEO-713: the refill brings "Insert" back for the number's "#".
-    const titleD = `${head} ${NUM_D} ${teamD.name}`;
+    expect(teamD.name, "card D's nickname is 13 characters on every runner").toHaveLength(13);
+    // NEO-713: the refill brings the sport back for the number's "#".
+    const titleD = `${description} ${PLAYER} ${NUM_D} ${teamD.name} Baseball`;
     const titleE = `${head} #${NUM_E} Baseball`;
     // NEO-852: the same card once its team has its three short names: 92 with
     // the first, 80 with the second, 78 with the third.
@@ -405,25 +440,35 @@ test(
     const titleEShort = titleEWith(SHORT_NAME_FITS);
     expect(SHORT_NAMES.map((shortName) => shortName.length)).toEqual([24, 12, 10]);
     expect(SHORT_NAMES.map((shortName) => titleEWith(shortName).length)).toEqual([92, 80, 78]);
-    // NEO-711: card K's team is card D's shape, in a college league.
+    // NEO-711: card K's team has a location too, in a college league.
     const teamK: NewTeam = {
       location: `Sc${env.ATTEMPT_TOKEN}`.padEnd(15, "x"),
       name: `Ms${env.ATTEMPT_TOKEN}`.padEnd(15, "x"),
       league: COLLEGE_LEAGUE,
     };
-    const titleK = `${head} ${NUM_K} ${teamK.location}`;
-    expect([titleD.length, titleE.length, titleK.length]).toEqual([80, 74, 80]);
-    // NEO-713: card P, 82 in full; only the plural goes.
-    const titleP = `2024 Topps ${set} Patch Insert ${PLAYER} #${NUM_P} Baseball`;
-    expect(`2024 Topps ${set} ${PLURAL_INSERT} Insert ${PLAYER} #${NUM_P} Baseball`).toHaveLength(82);
+    // NEO-1099: "Insert" would cost the "#", so it stays out and the "#" stays.
+    const titleK = `${description} ${PLAYER} #${NUM_K} ${teamK.location}`;
+    expect([titleD.length, titleE.length, titleK.length]).toEqual([80, 74, 74]);
+    expect(`${head} ${NUM_K} ${teamK.location}`, "card K with Insert back and no # would fit").toHaveLength(80);
+    // NEO-1099 (NEO-1042): card R, its team 20 characters and no location. Born
+    // with no chips it names the team; with RC and SP it gives the team up.
+    const teamR: NewTeam = { name: `Fa${env.ATTEMPT_TOKEN}`.padEnd(20, "x") };
+    expect(teamR.name, "card R's team is 20 characters on every runner").toHaveLength(20);
+    const titleRBorn = `${description} ${PLAYER} #${NUM_R} ${teamR.name}`;
+    const titleR = `${description} ${PLAYER} #${NUM_R} RC SP Rookie Baseball`;
+    expect([titleRBorn.length, titleR.length]).toEqual([79, 80]);
+    // NEO-713: card P, 82 without its type name; only the plural goes.
+    const titleP = `2024 Topps ${set} Patch ${PLAYER} #${NUM_P} Baseball`;
+    expect(`2024 Topps ${set} ${PLURAL_INSERT} ${PLAYER} #${NUM_P} Baseball`).toHaveLength(82);
     expect(titleP).toHaveLength(80);
     // NEO-637: the Rw row's own box, and the two cards added under it.
     const rwBox = `2024 Topps ${set}`;
     const numG = `G${env.ATTEMPT_TOKEN}`.padEnd(31, "0");
     expect(numG, "card G's number is 31 characters on every runner").toHaveLength(31);
-    const titleF = `${description} Insert ${PLAYER} ${NUM_F} Baseball`;
+    const titleF = `${description} ${PLAYER} #${NUM_F} Baseball`;
     const titleG = `${rwBox} ${PLAYER} ${numG} Baseball`;
-    expect([rwBox.length, titleF.length, titleG.length]).toEqual([26, 80, 80]);
+    expect([rwBox.length, titleF.length, titleG.length]).toEqual([26, 74, 80]);
+    expect(`${head} ${NUM_F} Baseball`, "card F with Insert and no # would fit").toHaveLength(80);
 
     const drawer = page.getByRole("dialog", { name: /^Card #/ });
     const cardTitle = drawer.getByRole("textbox", { name: "Card title", exact: true });
@@ -457,9 +502,9 @@ test(
     await addBrettCard(page, NUM_A);
     await addBrettCard(page, numB);
 
-    // ── STEP 1b (NEO-711): card Q, 81 in full, gives up its "#" (trim 1), not its type name ──
-    // Stored at creation. The trims are tried before step 1, so the type name
-    // (step 7) stays, and a trim is never reported left out.
+    // ── STEP 1b (NEO-711): card Q, 81 without its type name, gives up its "#", not its sport ──
+    // Stored at creation. The trims are tried before every step, so the sport
+    // (step 9) stays, and neither a trim nor the type name is reported left out.
     await editCardButton(page, NUM_Q).click();
     await expect(cardTitle).toBeVisible();
     await expect(cardTitle).toHaveValue(titleQ);
@@ -471,7 +516,7 @@ test(
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
 
-    // ── STEP 1c (NEO-711): card H, 82, takes trims 1 and 2 and still leaves nothing out ──
+    // ── STEP 1c (NEO-711): card H, 82 there, gives up its "#" and its period and still leaves nothing out ──
     // Its number reads without the "#" and without its period, yet the drawer
     // lists nothing: a trim is no loss. The chip says the number in full.
     await editCardButton(page, NUM_H).click();
@@ -542,7 +587,7 @@ test(
     // ── STEP 3a (NEO-746): Case Hit is cut above the Tidy Up line ──
     // Card CH gets the Case Hit chip in its drawer. The live preview has the
     // trait once the "Title built from" list holds its chip; Regenerate then
-    // gives up "Case Hit" (step 15) before the number (step 20): the number
+    // gives up "Case Hit" (step 14) before the number (step 18): the number
     // stays, the one pill is "Case Hit", and the card's mark never says the
     // title was cut short (the card has no team, so it has a mark).
     await addBrettCard(page, NUM_CH);
@@ -569,7 +614,7 @@ test(
     // Card D: the location is the cut that makes it fit, so the title it was
     // stored with at creation (no Regenerate here) names the team by its
     // nickname, and nothing is reported left out: a location is not a team,
-    // the sport is a quiet cut and the "#" a trim (NEO-713: the type name
+    // the type name is a quiet cut and the "#" a trim (NEO-713: the sport
     // comes back on that trim).
     // The chips are drawn from the preview, so they prove the list has loaded.
     await addBrettCard(page, NUM_D, teamD);
@@ -590,8 +635,9 @@ test(
     await expect(leftOutPills).toHaveText([pillText(teamE.name)]);
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
-    // Card K (NEO-711): the same step 13 on a college team keeps the school
-    // (its Location) and drops the mascot, nothing reported left out.
+    // Card K (NEO-711): the same step 12 on a college team keeps the school
+    // (its Location) and drops the mascot, nothing reported left out. "Insert"
+    // would fit again without the "#", and filler never costs (NEO-1099).
     await addBrettCard(page, NUM_K, teamK);
     await editCardButton(page, NUM_K).click();
     await expect(cardTitle).toBeVisible();
@@ -601,6 +647,32 @@ test(
     await expectAccessible(page, { within: drawer, label: "Card drawer, a college team named by its school to fit" });
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
+
+    // ── STEP 3b2 (NEO-1099): RC and SP outlast the whole team ──
+    // Card R is born with its team in the title. Its drawer then gives it RC
+    // and SP: with them the team no longer fits, and the team (step 16) goes
+    // before SP (19) and RC (20). The one pill is the team, never "RC" or "SP".
+    await addBrettCard(page, NUM_R, teamR);
+    await editCardButton(page, NUM_R).click();
+    await expect(cardTitle).toBeVisible();
+    await expect(cardTitle).toHaveValue(titleRBorn);
+    for (const [chip, source] of [["RC", "Rookie RC"], ["SP", "Short print SP"]]) {
+      const toggle = drawer
+        .getByRole("group", { name: "Card attributes" })
+        .getByRole("button", { name: `Toggle ${chip}`, exact: true, disabled: false });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect(builtFrom.getByRole("listitem").filter({ hasText: new RegExp(`^${source}$`) })).toBeVisible();
+    }
+    await regenerate.click();
+    await expect(cardTitle).toHaveValue(titleR);
+    await expect(leftOutPills).toHaveText([pillText(teamR.name)]);
+    await expect(overCap).toHaveCount(0);
+    await expectAccessible(page, { within: drawer, label: "Card drawer, RC and SP kept and the team left out" });
+    await doneEditing.click();
+    await expect(cardTitle).toBeHidden();
+    // A team cut whole is a Tidy Up step: the card waits for a person.
+    await expect(cardAttentionMark(page, NUM_R, cutShort)).toBeVisible();
 
     // ── STEP 3c (NEO-852): card E's team gets short names, tried in the operator's order ──
     // The team is given three in Team Management: one that cannot fit, then two
@@ -673,12 +745,19 @@ test(
     await skipUntil(page, tidyWalk(page).getByRole("img", { name: new RegExp(`^Card #${NUM_E}, `) }));
     await expect(tileTitle.getByText(titleE, { exact: true })).toBeVisible();
     await expect(tileTitle).toHaveAccessibleDescription(/To check/);
-    const tileListE = tileTitle.getByRole("list", { name: "Left out to fit", exact: true });
-    await expect(tileListE.getByRole("listitem")).toHaveText([pillText(teamE.name)]);
+    const tileLeftOutPills = tileTitle.getByRole("list", { name: "Left out to fit", exact: true });
+    await expect(tileLeftOutPills.getByRole("listitem")).toHaveText([pillText(teamE.name)]);
     await tileTitle.getByRole("button", { name: "Regenerate card title", exact: true }).click();
     await expect(tileTitle.getByText(titleEShort, { exact: true })).toBeVisible();
-    await expect(tileListE).toHaveCount(0);
+    await expect(tileLeftOutPills).toHaveCount(0);
     await expect(tileTitle).not.toHaveAccessibleDescription(/To (check|fix)/);
+    // NEO-1099: further on, the same walk stops on card R, whose title kept RC
+    // and SP and lost its team.
+    await skipUntil(page, tidyWalk(page).getByRole("img", { name: new RegExp(`^Card #${NUM_R}, `) }));
+    await expect(tileTitle.getByText(titleR, { exact: true })).toBeVisible();
+    await expect(tileTitle).toHaveAccessibleDescription(/To check/);
+    await expect(tileLeftOutPills.getByRole("listitem")).toHaveText([pillText(teamR.name)]);
+    await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, RC and SP kept and the team left out" });
     await saveForLater(page);
     // Stored: the drawer reads the same title, and the card's mark (if any)
     // no longer says it was cut short.
@@ -690,7 +769,7 @@ test(
     await expect(cardTitle).toBeHidden();
     await expect(cardAttentionMark(page, NUM_E, cutShort)).toHaveCount(0);
 
-    // ── STEP 3d (NEO-713): card P, 82, gives up only its plural ──
+    // ── STEP 3d (NEO-713): card P, 82 without its type name, gives up only its plural ──
     // The fewest characters that fit, in the fewest changes: "Patches" ->
     // "Patch" (2, one change) beats "#" + a period or both periods (2, two
     // changes), so the "#" and both periods stay. Stored at creation; a trim
@@ -923,8 +1002,9 @@ test(
     // cards are inserted with the box already stored.
     await addBrettCard(page, NUM_F);
     await addBrettCard(page, numG);
-    // Card F leaves nothing out (only its "#" goes, a trim), so no pills and no
-    // box: the builder's own description opens it.
+    // Card F gives up only its type name, though its "#" alone would have made
+    // room for it (NEO-1099: filler never costs). A type name is no loss, so no
+    // pills and no box: the builder's own description opens it.
     await editCardButton(page, NUM_F).click();
     await expect(cardTitle).toBeVisible();
     await expect(cardTitle).toHaveValue(titleF);

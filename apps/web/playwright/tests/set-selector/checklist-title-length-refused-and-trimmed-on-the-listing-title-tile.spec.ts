@@ -14,8 +14,8 @@
 //
 // The trim goes below 65 on purpose. NEO-693 (Jason, 2026-11-29): a variation
 // card's title says "Variation: <name>"; the quiet cut shortens it to "VAR:
-// <name>" (row 1.5), and only from the Tidy Up line may the name go ("Variation"
-// at 11.5 when that alone fits, "VAR" at 17.5). With 64 characters of name the
+// <name>" (step 4), and only from the Tidy Up line may the name go ("Variation"
+// at step 21 when that alone fits, "VAR" at step 25). With 64 characters of name the
 // rebuilt title still has to leave the name out (`assessListingTitle`).
 // Trimmed to "Gold" the rebuilt title keeps "VAR: Gold" (or "Variation: Gold")
 // and leaves out nothing but the TC chip on every worker (a card with a team and
@@ -44,8 +44,10 @@
 // token-length name would push the team out of the trimmed title. The set and
 // team names are the token padded to its longest (12 characters), so every
 // worker builds the same titles and each is asserted exactly: NEO-713 picks the
-// small trims ("#", the sport, "Insert") per title by the fewest characters,
-// so a title at the 80 boundary keeps or loses its "#" by the token's length.
+// small trims (here only the "#") per title by the fewest characters, so a title
+// at the 80 boundary keeps or loses its "#" by the token's length. NEO-1099
+// (Jason, 2026-12-31: "Yes, filler never costs"): "Insert" is in a title only
+// when nothing had to be trimmed for it.
 // Every title below was computed with `assessListingTitle` at that length.
 //
 // Fixture: a per-worker hand-made set (R7a, `tlf-` in SET-REGISTRY.md) with
@@ -81,9 +83,11 @@ test(
     // ATTEMPT_TOKEN (12) so every worker builds the same titles (NEO-713, header): the whole
     // generated title, the card's name, "Insert" and the sport included, fits 80 (78 for #101,
     // 79 for #102 and #103). A card with a team and no player is born a Team Card (NEO-915), and
-    // its TC chip is the first thing a full title gives up: #101 makes room for it by its "#"
-    // (exactly 80), #102 and #103 leave it out. The set is per attempt, so its cards can carry
-    // plain numbers.
+    // its TC chip is the first thing a full title gives up. With both the chip and "Insert" #101
+    // is 81: its "#" alone would make 80, but filler never costs a trim (NEO-1099), so "Insert"
+    // goes and the "#" and TC stay (74). #102 and #103 are 82 with both, more than the "#" saves,
+    // so they leave TC out and keep "Insert" (79). The set is per attempt, so its cards can
+    // carry plain numbers.
     const num = "101";
     const team = `TLF${env.ATTEMPT_TOKEN}`.padEnd(15, "x");
     // The cards' own names (NEO-645: in every title, ahead of the number).
@@ -103,19 +107,21 @@ test(
     // pill but the last ends in an sr-only ", ", and a RegExp is matched against the raw text.
     const pill = (item: string) => new RegExp(`^${escapeRe(item)}(,\\s*)?$`);
     const leftOutList = (within: typeof drawer) => within.getByRole("list", { name: "Left out to fit", exact: true });
-    // Born with nothing left out, the card's name after the level and before the number.
-    const generated = new RegExp(`^2024 Topps ${set} Base Insert ${name} ${num} ${team} Baseball TC$`);
+    // Born with nothing left out ("Insert" is filler, never listed), the card's name after the
+    // level and before the number.
+    const generated = new RegExp(`^2024 Topps ${set} Base ${name} #${num} ${team} Baseball TC$`);
     const variationText = "Gold Refractor Image Variation Wearing Sunglasses Holding Bat In Dugout";
     // What the trim saves: short enough that the rebuilt title says "VAR: Gold" and leaves
     // out only the TC chip (NEO-693, NEO-915). "Gold Refractor" does not: it is cut to "Variation".
     const trimmed = "Gold";
     expect(variationText.startsWith(`${trimmed} `)).toBe(true);
     // The title every walk write rebuilds once the trim lands: only TC left out. NEO-693: a
-    // variation reads "Variation: <name>", shortened first to "VAR: <name>" (row 1.5, quiet).
-    // With " VAR: Gold" the full title is 8 over for #101 and 9 over for the one-letter-longer
-    // #102/#103 names. NEO-713 takes the fewest characters: for #101 "Insert " and the "#"
-    // (exactly 8), for #102/#103 the sport (9; "Insert " and "#" are one short). The name, the
-    // number and the team stay. Exact, so a wrong pick (or a cut piece kept) fails here.
+    // variation reads "Variation: <name>", shortened first to "VAR: <name>" (step 4, quiet).
+    // With " VAR: Gold" and no TC or "Insert" (step 7) the title is 81 for #101: its "#" alone
+    // makes 80. The one-letter-longer #102/#103 names make it 82, one more than the "#" saves,
+    // so the sport goes (step 9), and "Insert" then fits with nothing trimmed for it (80, "#"
+    // kept). The name, the number and the team stay. Exact, so a wrong pick (or a cut piece
+    // kept) fails here.
     const retitled = (n: string, subject: string) =>
       n === num
         ? `2024 Topps ${set} Base ${subject} ${n} VAR: ${trimmed} ${team} Baseball`
@@ -399,11 +405,11 @@ test(
 
     // ── Regenerate (NEO-693, Jason 2026-11-29): the card is a variation, so its title says
     // "Variation: <name>". This name never fits, so the cut takes "VAR: <name>" down to
-    // "Variation" (row 11.5: that cut alone brings the title to 80), the name is what was left
+    // "Variation" (step 21: that cut alone brings the title to 80), the name is what was left
     // out, and the rebuilt title fits: Regenerate saves it and the editor closes. The card's
-    // name is never cut (NEO-645), so it stays between the level and the number. " Variation"
-    // leaves the title 8 over, and NEO-713's fewest characters are "Insert " and the "#"
-    // (8, against the sport's 9): the number, the team and the sport stay. ──
+    // name is never cut (NEO-645), so it stays between the level and the number. With
+    // " Variation" and no TC or "Insert" the title is 81, and the "#" alone makes 80: the number,
+    // the team and the sport stay. ──
     await regenerateOnTile.click();
     await expect(titleBox).toHaveCount(0);
     await expect(titleTile.getByRole("button", { name: "Edit title", exact: true })).toBeVisible();

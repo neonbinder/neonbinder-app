@@ -16,6 +16,7 @@ import {
 import { withoutWaitingNames } from "../../convex/features/setNameInTitles";
 import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import { variantTypeKindFromTitle } from "../../convex/variantRole";
+import { isNoNumber } from "../../lib/cards/card-number";
 
 /**
  * NEO-101 — "Regenerate", and the source fields behind a generated title.
@@ -65,6 +66,8 @@ type PreviewResult = {
     cardNumber: string;
     playerNames: string[];
     year?: string;
+    /** NEO-1099 — the title prints `year` as "2026-27". */
+    splitSeason?: boolean;
     manufacturer?: string;
     /**
      * NEO-272 — true when NB has not identified this set's brand: the set hangs
@@ -152,6 +155,8 @@ type PreviewResult = {
       location: string;
       name: string;
       college?: boolean;
+      /** NEO-1099 — a high school side shortens like a college. */
+      highSchool?: boolean;
       titleShortNames?: string[];
     }>;
     /** e.g. "Baseball". Optional for the same reason, and genuinely absent for
@@ -235,7 +240,10 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
       if (name) chips.push({ label: "Player", value: name });
     }
   }
-  if (inputs.cardNumber) chips.push({ label: "Number", value: `#${inputs.cardNumber}` });
+  // NEO-1075: a card with no number has none in its title, so no chip.
+  if (inputs.cardNumber && !isNoNumber(inputs.cardNumber)) {
+    chips.push({ label: "Number", value: `#${inputs.cardNumber}` });
+  }
   push("Reprint", inputs.isReprint);
 
   // Then the card's own tokens, in the order the title says them.

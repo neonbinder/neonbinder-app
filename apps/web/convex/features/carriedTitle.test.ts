@@ -10,6 +10,8 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   preNeo693Inputs,
+  preNeo864Inputs,
+  preNeo1099Inputs,
   titleDescription,
   titleDescriptionForms,
   type ListingCardInputs,
@@ -208,7 +210,7 @@ describe("assessParallelCopyTitle", () => {
   });
 
   test("step 1 reads fits && !tidyUp: a title that fits but dropped a whole team does not win (NEO-609)", () => {
-    // "Kanji Gold Refractor" fits in 80 but gives up the Angels (row 12).
+    // "Kanji Gold Refractor" fits in 80 but gives up the Angels (the whole-team step).
     const inputs = parallel("Kanji Gold Refractor", 50);
     const builder = assessListingTitle(inputs);
     expect(builder).toMatchObject({ fits: true, tidyUp: true, firstNameLost: false });
@@ -597,5 +599,86 @@ describe("assessParallelCopyTitle: the unnumbered print run (NEO-714)", () => {
     const outcome = assessParallelCopyTitle(copy(), "Trout PR 25812 Halos");
     expect(outcome.carried).toBe(true);
     expect(outcome.title).toBe(`${HEAD} Trout PR 25812 Halos /50`);
+  });
+});
+
+describe("assessParallelCopyTitle: a PR that equals /N (NEO-1099)", () => {
+  const HEAD = "2024 Topps Chrome Anime Kanji Gold Refractor";
+  const copy = (run: number) => parallel("Kanji Gold Refractor", 50, { unnumberedPrintRun: run });
+
+  test("is not added to a carried title, and a carried one is taken out", () => {
+    for (const carried of ["Trout Halos", "Trout PR 25812 Halos"]) {
+      const outcome = assessParallelCopyTitle(copy(50), carried, 25812);
+      expect(outcome.carried).toBe(true);
+      expect(outcome.title).toBe(`${HEAD} Trout Halos /50`);
+    }
+  });
+
+  test("one that differs from /N is still added", () => {
+    expect(assessParallelCopyTitle(copy(51), "Trout Halos").title).toBe(`${HEAD} Trout Halos /50 PR 51`);
+  });
+});
+
+/**
+ * A card whose description before NEO-1099 differs from both today's and the
+ * one before NEO-864: the set's last word is said once, and the year inside the
+ * insert's name was stripped then and stays now.
+ */
+const YEAR_INSIDE: ListingCardInputs = {
+  ...SOURCE,
+  setName: "Topps Chrome Update",
+  insertName: "Update Best of 2024",
+};
+
+describe("carriedTitleRest: the description before NEO-1099", () => {
+  const before = titleDescription(preNeo1099Inputs(YEAR_INSIDE));
+
+  test("the fixture is what it claims", () => {
+    expect(before).toBe("2024 Topps Chrome Update Best of");
+    expect(titleDescription(YEAR_INSIDE)).toBe("2024 Topps Chrome Update Best of 2024");
+    expect(titleDescription(preNeo864Inputs(YEAR_INSIDE))).toBe("2024 Topps Chrome Update Update Best of");
+  });
+
+  test("a hand edit written around it is still read", () => {
+    expect(rest(`${before} Trout Halos`, YEAR_INSIDE)).toBe("Trout Halos");
+  });
+
+  test("the title the builder wrote then is not a hand edit", () => {
+    const written = assessListingTitle(preNeo1099Inputs(YEAR_INSIDE)).title;
+    expect(rest(written, YEAR_INSIDE)).toBeUndefined();
+  });
+});
+
+// NEO-1099 (ruling 7): "-27" is dropped when it does not fit, carried words
+// included.
+describe("assessParallelCopyTitle on a split season", () => {
+  const split = parallel(LONG, undefined, { splitSeason: true });
+  const plain = parallel(LONG);
+
+  test("words that fit only behind the plain year are kept", () => {
+    const words = "Trout Halos";
+    const seasoned = `${titleDescription(split)} ${words}`;
+    const unseasoned = `${titleDescription(plain)} ${words}`;
+    expect(seasoned).toMatch(/^2024-25 /);
+    expect(seasoned.length).toBeGreaterThan(80);
+    expect(unseasoned.length).toBeLessThanOrEqual(80);
+
+    const out = assessParallelCopyTitle(split, words);
+
+    expect(out.title).toBe(unseasoned);
+    expect(out.carried).toBe(true);
+    expect(out.failing).toBe(false);
+  });
+
+  test("the season's end stays when the carried words fit behind it", () => {
+    const words = "Trout";
+    expect(assessParallelCopyTitle(split, words).title).toBe(`${titleDescription(split)} ${words}`);
+  });
+
+  test("words that fit behind neither year go to the builder's title", () => {
+    const words = `Trout ${"x".repeat(20)}`;
+    const out = assessParallelCopyTitle(split, words);
+    expect(out.carried).toBeUndefined();
+    expect(out.failing).toBe(true);
   });
 });

@@ -10,11 +10,12 @@
 
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
-import { normalizeLeagueName } from "./leagues";
+import { normalizeLeagueName, resolveDefaultLeagueId } from "./leagues";
+import { sportConfigDefaultsFor } from "./sportConfig";
 import { normalizeTeamName } from "./teams";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 
@@ -74,7 +75,14 @@ async function createLeague(
     name: string;
     sportId: Id<"selectorOptions">;
     abbreviation?: string;
-    level?: "major" | "minor" | "college" | "international" | "independent" | "other";
+    level?:
+      | "major"
+      | "minor"
+      | "college"
+      | "highSchool"
+      | "international"
+      | "independent"
+      | "other";
   },
   identity: { subject: string; role: string } = ADMIN,
 ): Promise<Id<"leagues">> {
@@ -480,5 +488,347 @@ describe("leagues.list", () => {
   test("returns nothing to a signed-out caller", async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(api.leagues.list, {})).resolves.toEqual([]);
+  });
+});
+
+// ===========================================================================
+// NEO-1099: the high school level and the split-season flag
+// ===========================================================================
+
+/** A sport row carrying the shipped defaults, as sport creation writes it. */
+async function seedDefaultSport(
+  t: ReturnType<typeof convexTest>,
+  value: string,
+  sportConfig = sportConfigDefaultsFor(value),
+): Promise<Id<"selectorOptions">> {
+  return t.run(async (ctx) =>
+    ctx.db.insert("selectorOptions", {
+      level: "sport",
+      value,
+      platformData: {},
+      children: [],
+      ...(sportConfig ? { sportConfig } : {}),
+      lastUpdated: 1_700_000_000_000,
+    }),
+  );
+}
+
+async function createDefaultLeague(
+  t: ReturnType<typeof convexTest>,
+  sportId: Id<"selectorOptions">,
+) {
+  const id = await t.run((ctx) => resolveDefaultLeagueId(ctx, sportId));
+  await drainScheduled(t);
+  return t.run((ctx) => ctx.db.get(id!));
+}
+
+describe("NEO-1099: high school leagues", () => {
+  test("an operator can create one, and every league read carries it", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    await createLeague(t, { name: "High School", sportId, level: "highSchool" });
+    await drainScheduled(t);
+
+    const rows = await t.withIdentity(ADMIN).query(api.leagues.list, { sportId });
+    expect(rows.map((r) => r.level)).toEqual(["highSchool"]);
+  });
+});
+
+describe("NEO-1099: a sport's default league", () => {
+  // `leagues.splitSeason` is written by the armed backfill only.
+  test.each(["Basketball", "Hockey", "Baseball", "Football"])(
+    "%s: is born without splitSeason",
+    async (sport) => {
+      const t = convexTest(schema, modules);
+      const sportId = await seedDefaultSport(t, sport);
+
+      const league = await createDefaultLeague(t, sportId);
+
+      expect(league).toMatchObject({ level: "major" });
+      expect(league!.splitSeason).toBeUndefined();
+    },
+  );
+});
+
+/** A league row as it stands before the NEO-1099 write. */
+async function insertRawLeague(
+  t: ReturnType<typeof convexTest>,
+  sportId: Id<"selectorOptions">,
+  name: string,
+  level: "major" | "minor" | "other" = "major",
+  extra: { minorLeagueClasses?: Array<{ class: "aaa"; fromYear: number }> } = {},
+): Promise<Id<"leagues">> {
+  return t.run((ctx) =>
+    ctx.db.insert("leagues", {
+      name,
+      nameNormalized: normalizeLeagueName(name),
+      sportId,
+      level,
+      ...extra,
+      lastUpdated: 1_700_000_000_000,
+    }),
+  );
+}
+
+const leagueRow = (t: ReturnType<typeof convexTest>, id: Id<"leagues">) =>
+  t.run((ctx) => ctx.db.get(id));
+
+describe("NEO-1099: backfillLeagueSeasonAndLevel:run", () => {
+  const run = internal.backfillLeagueSeasonAndLevel.run;
+  const arm = () => vi.stubEnv("ALLOW_LEAGUE_SEASON_BACKFILL", "1");
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function world() {
+    const t = convexTest(schema, modules);
+    const basketball = await seedDefaultSport(t, "Basketball");
+    const hockey = await seedDefaultSport(t, "Hockey");
+    const nba = await insertRawLeague(t, basketball, "National Basketball Association");
+    const nhl = await insertRawLeague(t, hockey, "National Hockey League");
+    return { t, basketball, hockey, nba, nhl };
+  }
+
+  test("is a dry run by default, even on an armed deployment", async () => {
+    const { t, basketball, nba, nhl } = await world();
+    arm();
+
+    const out = await t.mutation(run, { part: "splitSeason", leagueIds: [nba, nhl] });
+
+    expect(out).toMatchObject({ armed: false, changed: 2, part: "splitSeason" });
+    expect(out.message).toMatch(/^Dry run/);
+    expect(out.rows[0]).toEqual({
+      leagueId: nba,
+      name: "National Basketball Association",
+      sportId: basketball,
+      sport: "Basketball",
+      level: "major",
+      splitSeason: false,
+      changes: true,
+    });
+    expect((await leagueRow(t, nba))!.splitSeason).toBeUndefined();
+    expect((await leagueRow(t, nhl))!.splitSeason).toBeUndefined();
+  });
+
+  test("refuses to write on an unarmed deployment", async () => {
+    const { t, nba } = await world();
+
+    const out = await t.mutation(run, {
+      part: "splitSeason",
+      leagueIds: [nba],
+      confirm: "BACKFILL",
+    });
+
+    expect(out.armed).toBe(false);
+    expect(out.message).toMatch(/not armed/);
+    expect(out.changed).toBe(1);
+    expect((await leagueRow(t, nba))!.splitSeason).toBeUndefined();
+  });
+
+  test("armed, sets splitSeason on the rows named and no others; a rerun changes nothing", async () => {
+    const { t, basketball, nba, nhl } = await world();
+    const wnba = await insertRawLeague(t, basketball, "Women's National Basketball Association");
+    arm();
+    const args = { part: "splitSeason" as const, leagueIds: [nba, nhl, nba], confirm: "BACKFILL" };
+
+    const first = await t.mutation(run, args);
+
+    expect(first).toMatchObject({ armed: true, changed: 2 });
+    expect(first.rows).toHaveLength(2);
+    expect(await leagueRow(t, nba)).toMatchObject({ splitSeason: true, level: "major" });
+    expect(await leagueRow(t, nhl)).toMatchObject({ splitSeason: true });
+    expect((await leagueRow(t, wnba))!.splitSeason).toBeUndefined();
+    // The strict returns validator accepts the new field.
+    const listed = await t.withIdentity(ADMIN).query(api.leagues.list, { sportId: basketball });
+    expect(listed.find((row) => row._id === nba)!.splitSeason).toBe(true);
+
+    const after = await leagueRow(t, nba);
+    const again = await t.mutation(run, args);
+    expect(again).toMatchObject({ armed: true, changed: 0, message: "Nothing to change." });
+    expect(await leagueRow(t, nba)).toEqual(after);
+  });
+
+  test("armed, sets the level of the rows named to highSchool and leaves splitSeason alone", async () => {
+    const { t, basketball, nba } = await world();
+    const prep = await insertRawLeague(t, basketball, "High School", "other");
+    const wasMinor = await insertRawLeague(t, basketball, "Prep League", "minor", {
+      minorLeagueClasses: [{ class: "aaa", fromYear: 1990 }],
+    });
+    arm();
+    const args = {
+      part: "highSchool" as const,
+      leagueIds: [prep, wasMinor],
+      confirm: "BACKFILL",
+    };
+
+    const out = await t.mutation(run, args);
+
+    expect(out).toMatchObject({ armed: true, changed: 2 });
+    expect(out.rows.map((r) => r.level)).toEqual(["other", "minor"]);
+    expect(await leagueRow(t, prep)).toMatchObject({ level: "highSchool" });
+    expect((await leagueRow(t, prep))!.splitSeason).toBeUndefined();
+    // As `saveLeagueFields`: classes go when the level moves off "minor".
+    expect((await leagueRow(t, wasMinor))!.minorLeagueClasses).toBeUndefined();
+    expect((await leagueRow(t, nba))!.level).toBe("major");
+    expect((await t.mutation(run, args)).changed).toBe(0);
+  });
+
+  test('"value": false takes splitSeason off, dry first; a rerun changes nothing', async () => {
+    const { t, nba, nhl } = await world();
+    await t.run((ctx) => ctx.db.patch(nba, { splitSeason: true }));
+    arm();
+    const args = { part: "splitSeason" as const, leagueIds: [nba, nhl], value: false };
+
+    const dry = await t.mutation(run, args);
+
+    // Only the row that has the flag would change.
+    expect(dry).toMatchObject({ armed: false, changed: 1 });
+    expect(dry.rows.map((r) => r.changes)).toEqual([true, false]);
+    expect((await leagueRow(t, nba))!.splitSeason).toBe(true);
+
+    const out = await t.mutation(run, { ...args, confirm: "BACKFILL" });
+
+    expect(out).toMatchObject({ armed: true, changed: 1 });
+    expect(out.rows[0].splitSeason).toBe(true);
+    expect((await leagueRow(t, nba))!.splitSeason).toBeUndefined();
+    expect((await leagueRow(t, nhl))!.splitSeason).toBeUndefined();
+    expect((await t.mutation(run, { ...args, confirm: "BACKFILL" })).changed).toBe(0);
+  });
+
+  test("refuses to make a major league a high school league, naming it and writing nothing", async () => {
+    const { t, basketball, nba } = await world();
+    const prep = await insertRawLeague(t, basketball, "High School", "other");
+    const args = { part: "highSchool" as const, leagueIds: [prep, nba] };
+    const refusal = /"National Basketball Association" .* is a major league/;
+
+    // A dry run refuses too.
+    await expect(t.mutation(run, args)).rejects.toThrow(refusal);
+    arm();
+    await expect(t.mutation(run, { ...args, confirm: "BACKFILL" })).rejects.toThrow(refusal);
+
+    expect((await leagueRow(t, prep))!.level).toBe("other");
+    expect((await leagueRow(t, nba))!.level).toBe("major");
+  });
+
+  test('refuses "value" on the highSchool part, writing nothing', async () => {
+    const { t, basketball } = await world();
+    const prep = await insertRawLeague(t, basketball, "High School", "other");
+    arm();
+
+    for (const value of [true, false]) {
+      await expect(
+        t.mutation(run, { part: "highSchool", leagueIds: [prep], value, confirm: "BACKFILL" }),
+      ).rejects.toThrow(/"value" belongs to part "splitSeason"/);
+    }
+
+    expect((await leagueRow(t, prep))!.level).toBe("other");
+  });
+
+  test("refuses an id with no league, writing nothing", async () => {
+    const { t, nba, nhl } = await world();
+    await t.run((ctx) => ctx.db.delete(nhl));
+    arm();
+
+    await expect(
+      t.mutation(run, { part: "splitSeason", leagueIds: [nba, nhl], confirm: "BACKFILL" }),
+    ).rejects.toThrow(/No league has the id/);
+    expect((await leagueRow(t, nba))!.splitSeason).toBeUndefined();
+  });
+});
+
+describe("NEO-1099: backfillLeagueSeasonAndLevel:listSportSets", () => {
+  const list = internal.backfillLeagueSeasonAndLevel.listSportSets;
+
+  async function seedRow(
+    t: ReturnType<typeof convexTest>,
+    level: "year" | "manufacturer" | "setName",
+    value: string,
+    parentId: Id<"selectorOptions">,
+    leagueIds?: Array<Id<"leagues">>,
+  ) {
+    return t.run((ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        parentId,
+        platformData: {},
+        children: [],
+        ...(leagueIds ? { leagueIds } : {}),
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+  }
+
+  async function world() {
+    const t = convexTest(schema, modules);
+    const basketball = await seedDefaultSport(t, "Basketball");
+    const hockey = await seedDefaultSport(t, "Hockey");
+    const baseball = await seedDefaultSport(t, "Baseball");
+    const nba = await insertRawLeague(t, basketball, "National Basketball Association");
+    await t.run((ctx) => ctx.db.patch(nba, { splitSeason: true }));
+    const brandUnder = async (sportId: Id<"selectorOptions">, brand: string) => {
+      const year = await seedRow(t, "year", "2026", sportId);
+      return seedRow(t, "manufacturer", brand, year);
+    };
+    const bkBrand = await brandUnder(basketball, "Topps");
+    const hkBrand = await brandUnder(hockey, "Upper Deck");
+    const bbBrand = await brandUnder(baseball, "Topps");
+    await seedRow(t, "setName", "Flagship", bkBrand, [nba]);
+    await seedRow(t, "setName", "Heritage", bbBrand);
+    await seedRow(t, "setName", "Series 1", hkBrand);
+    return { t, basketball, hockey, baseball, nba, bkBrand };
+  }
+
+  test("lists the sets of the sports asked for, with their effective leagues", async () => {
+    const { t, basketball, hockey, nba } = await world();
+
+    const out = await t.query(list, { sportIds: [basketball, hockey] });
+
+    expect(out.isDone).toBe(true);
+    expect(out.sets.map(({ setId: _setId, ...rest }) => rest)).toEqual([
+      {
+        sport: "Basketball",
+        year: "2026",
+        brand: "Topps",
+        set: "Flagship",
+        leagues: [
+          {
+            leagueId: nba,
+            name: "National Basketball Association",
+            level: "major",
+            splitSeason: true,
+          },
+        ],
+      },
+      { sport: "Hockey", year: "2026", brand: "Upper Deck", set: "Series 1", leagues: [] },
+    ]);
+  });
+
+  test("pages through every set", async () => {
+    const { t, basketball, hockey } = await world();
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let calls = 0;
+    for (;;) {
+      const out: { sets: Array<{ set: string }>; isDone: boolean; continueCursor: string } =
+        await t.query(list, {
+          sportIds: [basketball, hockey],
+          pageSize: 1,
+          ...(cursor ? { cursor } : {}),
+        });
+      seen.push(...out.sets.map((s) => s.set));
+      calls += 1;
+      if (out.isDone) break;
+      cursor = out.continueCursor;
+      expect(calls).toBeLessThan(10);
+    }
+    expect(seen).toEqual(["Flagship", "Series 1"]);
+    expect(calls).toBeGreaterThanOrEqual(3);
+  });
+
+  test("refuses a row that is not a sport", async () => {
+    const { t, bkBrand } = await world();
+    await expect(t.query(list, { sportIds: [bkBrand] })).rejects.toThrow(/not a sport row/);
   });
 });

@@ -12,6 +12,7 @@ import {
   assessListingTitle,
   earlierBuildInputs,
   leftOutOfTitle,
+  preNeo1099Inputs,
   preNeo852Inputs,
   type ListingCardInputs,
 } from "./generateListing";
@@ -77,17 +78,22 @@ describe("preNeo852Inputs", () => {
   });
 });
 
-describe("earlierBuildInputs derives every form without the list", () => {
-  test("no earlier form carries a list on any split, the first form included", () => {
+describe("earlierBuildInputs derives every older form without the list", () => {
+  // NEO-1099: the one form that keeps the list is the build before that ticket,
+  // which already had NEO-852's short names.
+  const hasList = (build: ListingCardInputs) =>
+    build.teamSplits?.some((s) => "titleShortNames" in s) === true;
+
+  test("only the pre-NEO-1099 form carries a list on any split", () => {
     const builds = earlierBuildInputs(WITH_LIST);
     expect(builds.length).toBeGreaterThan(1);
-    for (const build of builds) {
-      expect(build.teamSplits?.some((s) => "titleShortNames" in s)).toBe(false);
-    }
+    expect(builds.filter(hasList)).toEqual([preNeo1099Inputs(WITH_LIST)]);
   });
 
-  test("so each earlier form's title is the one written before the list", () => {
-    const titles = earlierBuildInputs(WITH_LIST).map((b) => assessListingTitle(b).title);
+  test("so each form from before the list builds the title written before it", () => {
+    const titles = earlierBuildInputs(WITH_LIST)
+      .filter((b) => !hasList(b))
+      .map((b) => assessListingTitle(b).title);
     expect(titles).toContain(BEFORE);
     expect(titles).not.toContain(TODAY);
   });

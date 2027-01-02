@@ -20,6 +20,7 @@ import {
   assessListingTitle,
   earlierBuildInputs,
   generateListingDescription,
+  preNeo1099Inputs,
   preNeo864Inputs,
   titleBoxText,
   titleDescription,
@@ -99,9 +100,10 @@ describe("the two builds", () => {
 });
 
 describe("earlierBuildInputs derives every form from the flag", () => {
-  test("every earlier form carries it", () => {
+  test("every earlier form carries it, but the one from before NEO-1099", () => {
     for (const card of [OVERLAP, SIGNED]) {
-      for (const build of earlierBuildInputs(card)) expect(build.preNeo864).toBe(true);
+      const without = earlierBuildInputs(card).filter((b) => b.preNeo864 !== true);
+      expect(without).toEqual([preNeo1099Inputs(card)]);
     }
   });
 
@@ -136,16 +138,20 @@ describe("earlierBuildInputs derives every form from the flag", () => {
   });
 
   test("a card they leave alone has no extra form (the forms it always had)", () => {
-    expect(earlierBuildInputs(PLAIN)).toHaveLength(6);
+    expect(earlierBuildInputs(PLAIN)).toHaveLength(7);
     // A signed card whose names say nothing gets AUTO either way.
-    expect(earlierBuildInputs({ ...PLAIN, autographed: "On Card" })).toHaveLength(6);
-    // The form is the card's own inputs with only the flag.
-    const extra = earlierBuildInputs(OVERLAP).at(-1);
-    expect(extra).toEqual({ ...OVERLAP, preNeo864: true });
+    expect(earlierBuildInputs({ ...PLAIN, autographed: "On Card" })).toHaveLength(7);
+    // The form is the card's inputs from before NEO-1099 with only that flag
+    // added; the pre-NEO-1099 form itself follows it.
+    const extra = earlierBuildInputs(OVERLAP).at(-2);
+    expect(extra).toEqual({ ...OVERLAP, preNeo1099: true, preNeo864: true });
   });
 
-  test("the forms are not shown as today's", () => {
-    expect(earlierBuildInputs(OVERLAP).map((b) => assessListingTitle(b).title)).not.toContain(OVERLAP_NEW);
+  test("no form from before NEO-864 builds today's title", () => {
+    const older = earlierBuildInputs(OVERLAP).filter((b) => b.preNeo864 === true);
+    expect(older.map((b) => assessListingTitle(b).title)).not.toContain(OVERLAP_NEW);
+    // NEO-1099 leaves this card's title as it was, so its form reads as today.
+    expect(assessListingTitle(preNeo1099Inputs(OVERLAP)).title).toBe(OVERLAP_NEW);
   });
 });
 

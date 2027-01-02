@@ -189,6 +189,8 @@ describe("previewListingTitle and titleForStoredCard", () => {
     // the second "Rookie". Now step 9 (sport) is made, and before step 10
     // (second Rookie) trims 1 ("#16" -> "16") and 4 (" & " -> " ") fit, so
     // "Rookie" stays.
+    // NEO-1099 (NEO-1015): "variation" has no "Variation:" label, since its
+    // name says "Variation".
     expect(titles).toMatchInlineSnapshot(`
       {
         "dangling": "Topps Chrome Base #18 Baseball",
@@ -197,7 +199,7 @@ describe("previewListingTitle and titleForStoredCard", () => {
         "resolved": "2024 Topps Chrome Dwight Gooden Darryl Strawberry 16 /99 RC New York Mets Rookie",
         "underInsert": "2024 Topps Chrome Future Stars Insert Dwight Gooden #FS-1 AUTO Baseball",
         "underParallel": "2024 Topps Chrome Future Stars Gold Refractor Darryl Strawberry #FS-2 Baseball",
-        "variation": "Topps Chrome Dwight Gooden #16 Variation: Image Variation Baseball",
+        "variation": "Topps Chrome Dwight Gooden #16 Image Variation Baseball",
       }
     `);
   });
@@ -769,8 +771,8 @@ describe("a Proof chain: type names from the rows, one title everywhere (NEO-609
     });
   }
 
-  // "Autographs" trims to "Autograph" and the bare "NNO" stays (NEO-713: the refill re-picks the fewest trims).
-  const WORKED = "2026 Leaf Vivid Animated Autograph Pre-Production Proofs Lazer Red Carlon NNO /1";
+  // NEO-1075: the card is NNO, so no number is said and "Autographs" needs no trim.
+  const WORKED = "2026 Leaf Vivid Animated Autographs Pre-Production Proofs Lazer Red Carlon /1";
 
   test("the stored card, Regenerate and the chunk-born card all say the worked example", async () => {
     const t = convexTest(schema, modules);

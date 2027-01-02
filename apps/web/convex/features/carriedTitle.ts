@@ -48,6 +48,8 @@ import {
   titleDescription,
   titleDescriptionForms,
   preNeo864Inputs,
+  preNeo1099Inputs,
+  titleUnnumberedPrintRun,
   titleBoxText,
   leavesDroppedAutographWord,
   autographWordCount,
@@ -57,6 +59,7 @@ import {
 } from "./generateListing";
 import { LISTING_TITLE_MAX } from "./listingLimits";
 import { isGenerationalSuffix } from "../../lib/players/name-fragment";
+import { saysNoNumber } from "../../lib/cards/card-number";
 
 /** A `/N` print-run token ("/25"). */
 const PRINT_RUN_TOKEN = /^\/\d+$/;
@@ -130,8 +133,9 @@ export function carriedTitleRest({
   const title = sourceTitle.trim();
   if (!title || sourceFlagged || title.length > LISTING_TITLE_MAX) return undefined;
   // Not a hand edit: the builder would write exactly this today, or wrote it
-  // before NEO-693 or NEO-742 (D15: existing text is never rewritten, so a
-  // stored title is still the builder's own when it equals an earlier build).
+  // under an earlier rule (`earlierBuildInputs`; D15: existing text is never
+  // rewritten, so a stored title is still the builder's own when it equals an
+  // earlier build).
   if (assessListingTitle(sourceInputs).title === title) return undefined;
   if (earlierBuildInputs(sourceInputs).some((b) => assessListingTitle(b).title === title)) {
     return undefined;
@@ -144,12 +148,19 @@ export function carriedTitleRest({
   // NEO-904: and the text as an earlier build said it (the whole box, the longer
   // descriptions); today's shorter form of it is no match when the hand edit
   // goes on with an autograph word the shorter one dropped.
-  const wholes = [...(box ? [box] : []), ...titleDescriptionForms(preNeo864Inputs(sourceInputs))];
+  // NEO-1099: the text as it was said before that ticket's title rules is one of
+  // those earlier builds, beside the pre-NEO-864 one.
+  const production = preNeo1099Inputs(sourceInputs);
+  const wholes = [
+    ...(box ? [box] : []),
+    ...titleDescriptionForms(production),
+    ...titleDescriptionForms(preNeo864Inputs(sourceInputs)),
+  ];
   const candidates = [
     ...new Set([
       // NEO-904: the box text as a title says it (its first autograph word only),
       // and whole as an earlier build wrote it.
-      ...(box ? [box, titleBoxText(box, sourceInputs)] : []),
+      ...(box ? [box, titleBoxText(box, sourceInputs), titleBoxText(box, production)] : []),
       ...titleDescriptionForms(sourceInputs),
       ...wholes,
     ]),
@@ -192,7 +203,8 @@ export function carriedTitleRest({
     const surname = surnameOf(name);
     if (surname && !present.has(surname)) return undefined;
   }
-  return rest.join(" ");
+  // NEO-1075: a title never says "NNO", a carried one included.
+  return rest.filter((word) => !saysNoNumber(word)).join(" ");
 }
 
 /** `rest` with its `/N` swapped for `printRun`: in place, dropped when unnumbered, appended when missing. */
@@ -211,6 +223,8 @@ function withPrintRun(rest: string, printRun: number | undefined): string {
 /**
  * NEO-714 — `rest` with its "PR N" swapped for `run`, as `withPrintRun` does
  * `/N`: in place, dropped when the copy has none, appended when missing.
+ * NEO-1099: a copy whose "PR N" equals its `/N` says none
+ * (`titleUnnumberedPrintRun`).
  */
 function withUnnumberedPrintRun(rest: string, run: number | undefined): string {
   const words = tokensOf(rest);
@@ -260,7 +274,7 @@ export function assessParallelCopyTitle(
     const withRun = withPrintRun(carriedRest, inputs.printRun);
     const rest =
       sourceUnnumberedPrintRun !== undefined || inputs.unnumberedPrintRun !== undefined
-        ? withUnnumberedPrintRun(withRun, inputs.unnumberedPrintRun)
+        ? withUnnumberedPrintRun(withRun, titleUnnumberedPrintRun(inputs))
         : withRun;
     // NEO-904: the heading says its autograph word once, and the words carried
     // behind it add no second one (the first in reading order stays).
@@ -271,7 +285,13 @@ export function assessParallelCopyTitle(
       ]
         .filter(Boolean)
         .join(" ");
-    let title = headed(titleDescription(inputs));
+    let description = titleDescription(inputs);
+    // NEO-1099 (ruling 7): "-27" is dropped when it does not fit, so words that
+    // only fit behind the plain year are kept.
+    if (headed(description).length > LISTING_TITLE_MAX) {
+      description = titleDescription({ ...inputs, splitSeason: undefined });
+    }
+    let title = headed(description);
     const box = inputs.setShortName?.trim();
     if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title, { codes: false }).length > 0)) {
       title = headed(titleBoxText(box, inputs));

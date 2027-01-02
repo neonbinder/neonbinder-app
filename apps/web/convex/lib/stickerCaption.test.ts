@@ -418,14 +418,14 @@ describe("the pieces are the title's", () => {
     expect(stickerCaptionFor({ cardNumber: "4", printRun: 99, unnumberedPrintRun: 25812 })).toBe("#4 /99 PR 25812");
   });
 
-  test("an NNO number is skipped, however it is written; the title keeps it", () => {
+  test("an NNO number is skipped, however it is written; the title skips it too", () => {
     for (const cardNumber of ["NNO", "nno", "#NNO", "NNO."]) {
       expect(stickerCaptionFor({ cardNumber, playerNames: ["Mike Trout"] })).toBe("Trout");
     }
     const card: ListingCardInputs = { cardNumber: "NNO", playerNames: ["Mike Trout"], year: "2011" };
     expect(stickerCaptionFor(card)).toBe("2011 Trout");
     expect(stickerCaptionFor({ ...card, printRun: 10 })).toBe("2011 Trout /10");
-    expect(generateListingTitle(card)).toContain("#NNO");
+    expect(generateListingTitle(card)).not.toContain("NNO");
   });
 
   test("an NNO card over 20 still falls back, without the number", () => {

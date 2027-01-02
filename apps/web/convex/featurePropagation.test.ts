@@ -1668,10 +1668,11 @@ describe("commitCardChecklist generates listingTitle/listingDescription (NEO-24/
         .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", variantTypeId))
         .collect(),
     );
-    // NEO-693 (Jason, 2026-11-29): a variation says "Variation: <name>" and is
-    // never built with the Base word.
+    // NEO-693 (Jason, 2026-11-29): a variation is never built with the Base
+    // word. NEO-1099 (NEO-1015): a name that says "Variation" has no
+    // "Variation:" label in the title.
     expect(card.listingTitle).toBe(
-      "2024 Topps Chrome Julio Rodriguez #300b Variation: Image Variation Baseball",
+      "2024 Topps Chrome Julio Rodriguez #300b Image Variation Baseball",
     );
     // Once, not twice: `deriveCardObservedFeatures` also copies cardVariation
     // into `features.parallelName`; a parallel that IS the variation is stated
