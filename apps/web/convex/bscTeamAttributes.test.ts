@@ -113,6 +113,18 @@ describe("fetchBscCardTeamNames reads the team value's attribute tokens", () => 
     });
   });
 
+  test.each(["No Team", "No NFL Team", "N/A", "No NFL Team PR5493"])(
+    "NEO-1109: a placeholder (%j) names no team",
+    async (teamName) => {
+      const answer = await lookup({ teamName });
+      expect(answer).toMatchObject({ success: true, rawTeamName: "", teamNames: [] });
+    },
+  );
+
+  test.each(["All Star Team", "Gatorade", "No. 1 Team"])("NEO-1109: %j is not a placeholder", async (teamName) => {
+    expect(await lookup({ teamName })).toMatchObject({ rawTeamName: teamName, teamNames: [teamName] });
+  });
+
   test("a value that is only a PR token is no team (and 'PR 5493' with a space too)", async () => {
     for (const teamName of ["PR5493", "PR 5493", "[PR: 5,493]"]) {
       expect(await lookup({ teamName })).toMatchObject({

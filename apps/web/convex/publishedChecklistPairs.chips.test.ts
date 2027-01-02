@@ -100,6 +100,6 @@ describe("applyPublishedChecklistPairs: card-type chip rows", () => {
   });
 
   test("a token that is not a tag NeonBinder can read refuses the link, as the upload does", async () => {
-    await expect(answerFor({ chips: ["SSP"] })).rejects.toThrow(/claims a tag NeonBinder cannot read/);
+    await expect(answerFor({ chips: ["NUM"] })).rejects.toThrow(/claims a tag NeonBinder cannot read/);
   });
 });

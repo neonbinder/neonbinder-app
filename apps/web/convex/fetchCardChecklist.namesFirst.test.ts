@@ -676,6 +676,24 @@ describe("a publisher checklist: names first (Onyx)", () => {
     expect(row.sourceNumbers).toEqual({ bsc: "12", checklist: "BCP-12" });
   });
 
+  test("NEO-1109: a number that differs from the row's only by capitals takes the row's spelling and needs nobody", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedTree(t);
+    mockState.bscCards = [bsc("12a", "Mike Trout")];
+    mockState.slCards = [sl("12a", "Mike Trout")];
+
+    const result = await fetchSet(t, leafId, [{ number: "12A", players: ["Mike Trout"], teams: [] }]);
+
+    expect(result.checklistMatch).toMatchObject({ needsOperator: false });
+    const [row] = await stored(t);
+    expect(row.cardNumber).toBe("12A");
+    expect(row.numberMinted).toBeUndefined();
+    expect(row.sourceNumbers).toBeUndefined();
+    expect(row.checklistLink?.checklistNumber).toBeUndefined();
+    // Unlink drops the row, and its spelling with it.
+    expect(row.checklistLink?.revert?.cardNumber).toBe("12a");
+  });
+
   test("a marketplace's lettered number is kept against the row's digits", async () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedTree(t);

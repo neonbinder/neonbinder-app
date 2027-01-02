@@ -206,9 +206,9 @@ async function fetchAndCommit(page: Page, env: FlowEnv, section: Locator): Promi
   // GUIDE "Checklist first": every row names its team or says No Team, so BSC is asked for no card one by one.
   const facts = await usePublishersChecklist(page, CHECKLISTS.leafPeteRoseLegacy2011);
   // NEO-591: every row pairs its card, all 75. BSC names #27b and #38b "Old Teammates SP" and
-  // "One Heck of a Try SP" where the checklist's parser reads the trailing SP as a print marker;
-  // the pairing key drops it on both sides, so the SP cards pair their own rows instead of the
-  // rows becoming variations of #27a / #38a. `facts` is the product matcher's own answer.
+  // "One Heck of a Try SP", as the checklist does; both readers take the SP off the name and keep it
+  // as the card's chip (NEO-1109), so the SP cards pair their own rows instead of the rows becoming
+  // variations of #27a / #38a. `facts` is the product matcher's own answer.
   expect(facts.matched, "every Leaf row pairs its card (a trailing SP is no part of a name)").toBe(facts.rows);
   await syncChecklistButton(page).click();
   // NEO-640 / NEO-645 C5: settled on the file's own Match Cards fact, never a race: Confirm (keeping

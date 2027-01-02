@@ -66,7 +66,13 @@ import {
   takeUnnumberedPrintRun,
 } from "../../lib/cards/unnumbered-print-run";
 import { inChipOrder, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
-import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
+import {
+  isOnlyNameTags,
+  tagWordsIn,
+  takeNameTags,
+  type NameTagSet,
+} from "../../lib/cards/staff-code-tokens";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
@@ -1373,6 +1379,31 @@ export function parseVariationDescription(
  */
 const TEAM_CARD_SUFFIXES = ["TC", "TL"];
 
+/**
+ * A team-card suffix with more text after it: the card text up to the last
+ * suffix that something follows, and that something. Linear: one greedy run,
+ * backed off once.
+ */
+const TEXT_AFTER_TEAM_SUFFIX = new RegExp(
+  `^(.*\\s(?:${TEAM_CARD_SUFFIXES.join("|")}))([\\s,/|;()[\\]{}].*)$`,
+);
+
+/**
+ * NEO-1109: the tags that follow a team card's suffix ("Kansas City Royals TC,
+ * SP, VAR"), taken off so the team-card branch sees "Kansas City Royals TC".
+ * Only what stands AFTER the suffix is read, so a team's own name never loses a
+ * word ("AS Roma TC"). Anything that is not all tags is left as it came.
+ */
+function takeTagsAfterTeamSuffix(text: string, nameTags: NameTagSet): { text: string; codes: string[] } {
+  const asItCame = { text, codes: [] };
+  if (TEAM_CARD_SUFFIXES.some((suffix) => text.endsWith(` ${suffix}`))) return asItCame;
+  const match = text.match(TEXT_AFTER_TEAM_SUFFIX);
+  if (!match || !isOnlyNameTags(match[2], nameTags)) return asItCame;
+  // All tags, so no codes means more than a name holds: left as it came.
+  const codes = tagWordsIn(match[2], nameTags);
+  return codes.length === 0 ? asItCame : { text: match[1], codes };
+}
+
 // NEO-246/NEO-251 `boundParsedNames` (the emit bound: over-length names
 // dropped, an over-cap list refused) and the NEO-333 splitter that applies it
 // live in `./marketplaceNames`, shared with the SportLots adapter.
@@ -1395,6 +1426,11 @@ function takeChipsFrom(
     return taken.name;
   });
   return { names: out, chips: inChipOrder(found) };
+}
+
+/** NEO-1109: team text that names no team, by the checklist's own two readings. */
+function isPlaceholderTeam(text: string): boolean {
+  return isNoTeamText(text) || isNoClaimTeamText(text);
 }
 
 /**
@@ -1434,9 +1470,8 @@ function withChips(chips: readonly string[], codes: readonly string[] = []): { c
 }
 
 /**
- * NEO-915 — the tags the name carried, on their own (`nameTags`), each once
- * (the run off the name's end in the order printed, then any chip read after
- * it); only when there are some. `chips` above holds them
+ * NEO-915 — the tags the name carried, on their own (`nameTags`), each once,
+ * in the order printed; only when there are some. `chips` above holds them
  * mixed with the row's other claims, so a caller that must tell the name's tags
  * from the rest (a card born in a parallel build) reads this.
  */
@@ -1452,9 +1487,9 @@ function withNameTags(codes: readonly string[]): { nameTags?: string[] } {
  * League Leaders, or other duo/trio insert types) — the surrounding
  * descriptive text for use in `cardName`.
  *
- * `nameTags` is the tags a name's end may hold (NEO-915, the Tags list, read
- * once per action by the caller): the trailing run of them comes off the name
- * and is stored with the card's chips (`chips`).
+ * `nameTags` is the tags a name may hold (NEO-915, the Tags list, read once per
+ * action by the caller): each one standing as its own word comes off the name
+ * (NEO-1109, `takeNameTags`) and is stored with the card's chips (`chips`).
  *
  * Replaces a naive comma/slash split on the whole string, which breaks
  * on two real BSC conventions (confirmed live against a real 708-card base
@@ -1475,19 +1510,17 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
    */
   unnumberedPrintRun?: number;
   /**
-   * NEO-743 - the card-type chips ("LL", "CL", ...) taken off the card's name
-   * text (the players and the description around a parenthetical list), the way
-   * the published-checklist parser takes them off its own; the card's claim.
-   * NEO-915: then the codes taken off the name's end ("PC", "HC", "TA"), which
-   * are stored with them. Present only when there is one. Never read from a
-   * team card's suffix.
+   * NEO-743 - the tags taken off the card's name text (the players and the
+   * description around a parenthetical list): the card-type chips ("LL", "CL",
+   * ...), the staff codes and the code-table letters ("RC", "SP", "VAR"), the
+   * card's claim. Present only when there is one. Never read from a team
+   * card's suffix (a team card claims only the tags after it, NEO-1109).
    */
   chips?: string[];
   /**
    * NEO-915 - only the tags the name text carried ("HC", "TA", "MGR", "CO", and
    * the card-type letters "LL", "CL" ... which are tags like any other), each
-   * once: the run taken off the name's end in the order printed, then any chip
-   * the chip reader took after it. They are also in `chips`. Present only when
+   * once, in the order printed. They are also in `chips`. Present only when
    * there is one.
    */
   nameTags?: string[];
@@ -1516,10 +1549,13 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
   // existing teamOnCardIds field, and a matching players row is created
   // too so the card can also link via playerIds (explicit product choice —
   // see the plan this implements).
+  // NEO-1109: other tags after the suffix come off first and are the card's
+  // chips; the suffix itself claims none.
+  const teamCard = takeTagsAfterTeamSuffix(trimmed, nameTags);
   for (const suffix of TEAM_CARD_SUFFIXES) {
     const suffixPattern = new RegExp(`\\s+${suffix}$`);
-    if (suffixPattern.test(trimmed)) {
-      const teamName = trimmed.replace(suffixPattern, "").trim();
+    if (suffixPattern.test(teamCard.text)) {
+      const teamName = teamCard.text.replace(suffixPattern, "").trim();
       if (teamName) {
         // One name on both sides, so the count caps cannot bite here — the
         // LENGTH one can, and an over-long team name drops off both, leaving
@@ -1531,6 +1567,8 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
         return {
           players: players.names,
           teams: teams.names,
+          ...withChips([], teamCard.codes),
+          ...withNameTags(teamCard.codes),
           ...withRun,
           ...(unrepresentable ? { unrepresentable: true as const } : {}),
         };
@@ -1538,11 +1576,11 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
     }
   }
 
-  // NEO-871: a trailing run of staff codes ("Brett Kennedy PC", "Jacoby Dale HC /
-  // TA") comes off before the name is split into people. NEO-915: the codes are
-  // stored with the card's chips. After the team-card branch, so a team name is
-  // left alone.
-  const run = takeTrailingStaffCodes(trimmed, nameTags);
+  // NEO-1109: every tag standing as its own word ("Manny Machado WC, SP, VAR",
+  // "Jacoby Dale HC / TA", "(RC)") comes off before the name is split into
+  // people, and is stored with the card's chips. After the team-card branch, so
+  // a team name is left alone.
+  const run = takeNameTags(trimmed, nameTags);
   const working = run.name;
 
   // 2. Parenthetical player list — e.g. "<description> (<players>) <tag>".
@@ -1555,12 +1593,9 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
   const parenMatch = working.match(/^(.*)\(([^)]*)\)(.*)$/);
   if (parenMatch) {
     const [, before, rawInside, after] = parenMatch;
-    // NEO-871: the same run, on the text inside the parens, before it is split.
-    const insideRun = takeTrailingStaffCodes(rawInside, nameTags);
-    const inside = insideRun.name;
     // NEO-333: the shared player splitter (`,`, `/`, `|`, suffix re-attach,
     // case-insensitive dedupe, bounded).
-    const players = splitMarketplacePlayerNames(inside);
+    const players = splitMarketplacePlayerNames(rawInside);
     // The surrounding description is NB card-name text, not a roster, so a
     // refused player list does not take it with it.
     const described = `${before.trim()} ${after.trim()}`
@@ -1573,8 +1608,8 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
       players: taken.names.slice(0, -1).filter(Boolean),
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
-      ...withChips(taken.chips, [...insideRun.codes, ...run.codes]),
-      ...withNameTags([...insideRun.codes, ...run.codes, ...taken.chips]),
+      ...withChips(taken.chips, run.codes),
+      ...withNameTags([...run.codes, ...taken.chips]),
       ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
@@ -3117,9 +3152,16 @@ async function fetchBscCardTeamNameAttempt(
       : takeBscTeamAttributeTokens(teamNameValue, access.nameTags);
     attributeTokens = [...attributeTokens, ...fromTeam.tokens];
     const { printRun } = normalizeBscAttributeTokens(attributeTokens);
-    const upstreamTeamName = fromTeam.team;
-    const { names: teamNames, unrepresentable: splitUnrepresentable } =
-      splitMarketplaceTeamNames(upstreamTeamName);
+    // NEO-1109: a placeholder ("No Team", "No NFL Team", "N/A") is not a team,
+    // read as a checklist's team cell is. It is dropped, so it is never offered
+    // as a team name.
+    const split = splitMarketplaceTeamNames(fromTeam.team);
+    const teamNames = split.names.filter((name) => !isPlaceholderTeam(name));
+    const splitUnrepresentable = split.unrepresentable;
+    const upstreamTeamName =
+      isPlaceholderTeam(fromTeam.team) || (split.names.length > 0 && teamNames.length === 0)
+        ? ""
+        : fromTeam.team;
     // NEO-333 (security review N1): the raw string is bounded HERE, at the
     // adapter, by the same cap a stored name has. It travels whole through
     // `fetchBscCardTeamNames` into `resolveCandidateTeams`' args for a

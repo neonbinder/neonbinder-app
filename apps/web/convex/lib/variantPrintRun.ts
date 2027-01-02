@@ -30,6 +30,7 @@ import {
 import {
   cardNumbersDifferByEnding,
   cardNumbersDifferOnlyByPrefix,
+  inChecklistCapitals,
 } from "../../lib/cards/card-number";
 import { isUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
 import { MAX_BSC_PRINT_RUN } from "./bscAttributeTokens";
@@ -85,7 +86,8 @@ export type ChecklistRowFacts = {
    * NEO-616 — the row's own number, only when it differs from the card's in
    * the prefix alone (Jason, 2026-11-24: "if just the prefix varies then it is
    * still a prallel and should keep its proper number not reuse the base"), or
-   * by extra letters at the end (NEO-917, `cardNumbersDifferByEnding`).
+   * by extra letters at the end (NEO-917, `cardNumbersDifferByEnding`), or by
+   * capitals alone (NEO-1109, Jason: "yes checklist").
    * A row whose remainder differs, or whose player differs, never sets it.
    */
   cardNumber?: string;
@@ -130,7 +132,8 @@ export function checklistRowFactsForCards<Id extends string>(
     // same card under its own printed number, as a different prefix is.
     const cardNumber =
       cardNumbersDifferOnlyByPrefix(card.cardNumber, row.number) ||
-      cardNumbersDifferByEnding(card.cardNumber, row.number)
+      cardNumbersDifferByEnding(card.cardNumber, row.number) ||
+      inChecklistCapitals(card.cardNumber, row.number) !== card.cardNumber
       ? row.number.trim()
       : undefined;
     if (printRun === undefined && unnumberedPrintRun === undefined && cardNumber === undefined) {

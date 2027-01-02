@@ -1,7 +1,8 @@
 /**
  * NEO-871 - a minor-league staff card prints a role code after the name ("Brett
- * Kennedy PC", "Jacoby Dale HC / TA", "Caitlin Haworth MP / N"). The trailing
- * run comes off the name before it is split into people, in every place the
+ * Kennedy PC", "Jacoby Dale HC / TA", "Caitlin Haworth MP / N"). The codes
+ * (NEO-1109: wherever they stand) come off the name before it is split into
+ * people, in every place the
  * parser reads a player: a free-text line, a delimited Player cell, the Last /
  * First Name columns and a bare name under a section heading; team cells are
  * never touched. NEO-915 (Jason, 2026-12-19: "we should store them all"): the
@@ -9,7 +10,7 @@
  * are `chips`, after the card-type chips.
  */
 import { describe, expect, it } from "vitest";
-import { STARTING_TAGS, nameTagSetOf, takeTrailingStaffCodes } from "@/lib/cards/staff-code-tokens";
+import { STARTING_TAGS, nameTagSetOf, takeNameTags } from "@/lib/cards/staff-code-tokens";
 import { MAX_CLAIMED_CHIPS } from "@/convex/lib/cardAttributes";
 import { parsePublishedChecklist, parsePublishedChecklistCells } from "@/lib/testing/checklist-parse-starting-tags";
 
@@ -64,7 +65,7 @@ describe("a staff card's trailing role codes in a delimited Player cell", () => 
   });
 
   it("keeps a lone trailing N, a code in the middle and lower or title case", () => {
-    for (const cell of ["Pat Smith N", "Pat HC Smith", "HC Smith", "Pat Smith Mas", "Pat Smith Ga"]) {
+    for (const cell of ["Pat Smith N", "HC Smith", "Pat Smith Mas", "Pat Smith Ga"]) {
       expect(csv(cell).players).toEqual([cell]);
     }
   });
@@ -99,7 +100,7 @@ describe("a staff card's trailing role codes in a delimited Player cell", () => 
     expect(huge.rows).toEqual([]);
     expect(huge.skipped.map((s) => s.reason)).toEqual(["Longer than 2,000 characters"]);
     // ...so the take itself is asked directly: the same run, read to its name.
-    const taken = takeTrailingStaffCodes(`Smith${" HC /".repeat(50_000)}`, nameTagSetOf(STARTING_TAGS));
+    const taken = takeNameTags(`Smith${" HC /".repeat(50_000)}`, nameTagSetOf(STARTING_TAGS));
     expect(taken).toEqual({ name: "Smith", codes: ["HC"] });
     // And a long cell under the guard comes through as the name and its one code.
     expect(csv(`Smith${" HC /".repeat(300)}`)).toMatchObject({ players: ["Smith"], chips: ["HC"] });
@@ -240,8 +241,8 @@ describe("NEO-915: the tags come from the list passed in, in every place a playe
     // A bare "Pat N" keeps its N.
     expect(row("Pat N", starting)).toMatchObject({ players: ["Pat N"] });
     expect(row("Pat N", starting).chips).toBeUndefined();
-    // With N off the list the run is left where it was.
-    expect(row("Caitlin Haworth MP / N", without("N")).players).toEqual(["Caitlin Haworth MP", "N"]);
+    // With N off the list it stays; MP is a tag of its own (NEO-1109).
+    expect(row("Caitlin Haworth MP / N", without("N")).players).toEqual(["Caitlin Haworth", "N"]);
   });
 
   it("a mixed run of card-type chips and other tags comes off whole, each stored once, the chips first (NEO-915)", () => {
@@ -329,5 +330,123 @@ describe("NEO-915: the tags come from the list passed in, in every place a playe
     expect(codes("Y").length + codes("Z").length).toBeGreaterThan(MAX_CLAIMED_CHIPS);
     expect(out.rows.map((r) => r.players)).toEqual([["Mike Trout"]]);
     expect(out.skipped.map((s) => s.reason)).toEqual([`More than ${MAX_CLAIMED_CHIPS} tags on one card`]);
+  });
+});
+
+describe("NEO-1109: every standalone tag is read, wherever it stands", () => {
+  const line = (text: string) => parsePublishedChecklist(text).rows[0];
+  const cell = (name: string) =>
+    parsePublishedChecklist(`Number,Player,Team\n1,${name},Dodgers`).rows[0];
+
+  it("keeps the words that are not on the Tags list, and stores the tags", () => {
+    const row = cell("Fernando Tatis Jr. / Manny Machado WC SP VAR");
+    expect(row.players).toEqual(["Fernando Tatis Jr.", "Manny Machado WC"]);
+    expect(row.chips).toEqual(["SP", "VAR"]);
+  });
+
+  it.each(["CM Punk", "AS Roma", "CM Punk Jr."])("a tag word that starts a name stays: %j", (name) => {
+    for (const row of [cell(name), line(`1 ${name} - Dodgers`)]) {
+      expect(row.players).toEqual([name]);
+      expect(row.chips).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["AS Aaron Judge", "Aaron Judge", "AS"],
+    ["LL Batting Leaders", "Batting Leaders", "LL"],
+  ])("a leading tag the name does not need comes off: %j", (raw, name, chip) => {
+    for (const row of [cell(raw), line(`1 ${raw} - Dodgers`)]) {
+      expect(row.players).toEqual([name]);
+      expect(row.chips).toEqual([chip]);
+    }
+  });
+
+  it.each(["CM Punk PR847", "CM Punk PR 25,812", "CM Punk (PR847)", "CM Punk HOF", "CM Punk SP"])(
+    "a print run or a marker after it does not make the name's first word a tag: %j",
+    (raw) => {
+      for (const row of [cell(`"${raw}"`), line(`1 ${raw} - Dodgers`)]) {
+        expect(row.players).toEqual(["CM Punk"]);
+        expect(row.chips ?? []).not.toContain("CM");
+      }
+    },
+  );
+
+  it("and in Last / First columns", () => {
+    const row = parsePublishedChecklist("Number,First Name,Last Name,Team\n1,CM,Punk PR847,Dodgers").rows[0];
+    expect(row.players).toEqual(["CM Punk"]);
+    expect(row.chips).toBeUndefined();
+  });
+
+  it("and after a delimiter", () => {
+    expect(cell("John Cena / CM Punk").players).toEqual(["John Cena", "CM Punk"]);
+    expect(line("1 John Cena / CM Punk").players).toEqual(["John Cena", "CM Punk"]);
+  });
+
+  it("an RC is the rookie claim and an MGR the manager one, never chips", () => {
+    const row = cell("Pete Rose RC MGR ERR");
+    expect(row).toMatchObject({ players: ["Pete Rose"], rookie: true, manager: true, chips: ["ERR"] });
+  });
+
+  it("reads a print run beside a code", () => {
+    expect(cell('"Mike Trout PR847, ERR"')).toMatchObject({
+      players: ["Mike Trout"],
+      unnumberedPrintRun: 847,
+      chips: ["ERR"],
+    });
+  });
+
+  it("a piece that is only tags is never a player or a team", () => {
+    expect(line("1 Mike Trout - Angels - ERR")).toMatchObject({
+      players: ["Mike Trout"],
+      teams: ["Angels"],
+      chips: ["ERR"],
+    });
+  });
+});
+
+describe("NEO-1109: a staff code standing where a team does is the team", () => {
+  it.each(["BC", "SC", "GA", "AT"])("\"10 John Doe - %s\" and after a comma", (team) => {
+    for (const text of [`10 John Doe - ${team}`, `10 John Doe, ${team}`]) {
+      const row = parsePublishedChecklist(text).rows[0];
+      expect(row, text).toMatchObject({ players: ["John Doe"], teams: [team] });
+      expect(row.chips, text).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["10 John Doe, ERR", ["ERR"]],
+    ["10 John Doe, SP, VAR", ["SP", "VAR"]],
+    ["10 John Doe - LL", ["LL"]],
+  ])("%j still sets the piece aside", (text, chips) => {
+    const row = parsePublishedChecklist(text).rows[0];
+    expect(row).toMatchObject({ players: ["John Doe"], teams: [], chips });
+  });
+});
+
+describe("NEO-1109: \"1st\", all capitals and the cap", () => {
+  const cellRow = (name: string) => parsePublishedChecklist(`Number,Player\n1,"${name}"`).rows[0];
+
+  it("still claims and drops \"1st\" in a name, as a checklist always has", () => {
+    for (const row of [cellRow("Aaron Judge 1st"), parsePublishedChecklist("1 Aaron Judge 1st - Yankees").rows[0]]) {
+      expect(row.players).toEqual(["Aaron Judge"]);
+      expect(row.chips).toEqual(["1ST"]);
+    }
+  });
+
+  it.each(["AARON JUDGE AS CAPTAIN", "AARON JUDGE AS CAPTAIN (Photo Variation)", "AARON JUDGE AS CAPTAIN 1st"])(
+    "%j keeps its word and claims no AS",
+    (name) => {
+      const row = cellRow(name);
+      expect(row.players).toEqual(["AARON JUDGE AS CAPTAIN"]);
+      expect(row.chips ?? []).not.toContain("AS");
+    },
+  );
+
+  it("a name with more tags than a name holds claims none", () => {
+    const tags = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("").map((c) => `${c}Z`);
+    const row = parsePublishedChecklist(`1 Pat Smith ${tags.join(" ")}`, { nameTags: nameTagSetOf(tags) }).rows[0];
+    expect(tags).toHaveLength(25);
+    expect(row.players).toEqual([`Pat Smith ${tags.join(" ")}`]);
+    expect(row.chips).toBeUndefined();
   });
 });

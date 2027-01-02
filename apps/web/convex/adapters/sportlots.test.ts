@@ -717,7 +717,8 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
 
   test("a lone trailing N, a mid-name code and lower or title case are as before", () => {
     expect(parseSlSubjects("Pat Smith N")).toEqual({ players: ["Pat Smith N"] });
-    expect(parseSlSubjects("Pat HC Smith")).toEqual({ players: ["Pat HC Smith"] });
+    // NEO-1109: a tag standing as its own word comes off wherever it is.
+    expect(parseSlSubjects("Pat HC Smith")).toEqual({ players: ["Pat Smith"] });
     expect(parseSlSubjects("Pat Smith Mas")).toEqual({ players: ["Pat Smith Mas"] });
     expect(parseSlSubjects("Pat Smith Ga")).toEqual({ players: ["Pat Smith Ga"] });
   });
@@ -737,9 +738,10 @@ describe("parseSlSubjects takes a trailing staff-code run off first (NEO-871)", 
     // LL is a tag on the list like CO and HC (Jason: "work the same"), so the whole run comes
     // off and SportLots names this card as BSC does. It used to leave "Brian Pozos CO".
     expect(parseSlSubjects("Brian Pozos CO LL HC")).toEqual({ players: ["Brian Pozos"] });
-    // A forgotten chip stays on the name: SportLots' team-abbreviation rule then reads it, as before.
+    // A forgotten chip stays on the name (the other tags still come off, NEO-1109):
+    // SportLots' team-abbreviation rule then reads it, as before.
     const noLl = new Set([...STARTING_NAME_TAGS].filter((token) => token !== "LL"));
-    expect(parseSlSubjects("Brian Pozos CO LL HC", noLl)).toEqual({ players: ["Brian Pozos CO"] });
+    expect(parseSlSubjects("Brian Pozos CO LL HC", noLl)).toEqual({ players: ["Brian Pozos"] });
   });
 
   test("the codes in force are the ones passed in (NEO-915)", () => {
@@ -799,6 +801,12 @@ describe("parseSlTeamCard (NEO-343)", () => {
 
   const refused = (residual: string) =>
     expect(parseSlTeamCard(residual)).toEqual({});
+
+  test("a no-claim cell followed by \"Team\" names no team (NEO-1109)", () => {
+    for (const cell of ["N/A", "None", "TBD", "Unknown", "No Team Listed"]) {
+      refused(`${cell} Team`);
+    }
+  });
 
   test("every real 2013 Topps team card reads as its bare team name", () => {
     expect(REAL_2013_TEAM_ROWS).toHaveLength(31);

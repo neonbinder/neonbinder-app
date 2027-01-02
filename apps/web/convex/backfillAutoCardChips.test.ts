@@ -258,11 +258,29 @@ describe("what an armed run adds", () => {
       }),
     );
     await t.action(internal.backfillAutoCardChips.run, ARMED);
-    expect((await get(t, id)).attributes).toBeUndefined();
+    // MAS is a tag of its own wherever it stands (NEO-1109); OFH is not yet.
+    expect((await get(t, id)).attributes).toEqual(["MAS"]);
     await t.run((ctx) => ctx.db.insert("attributeTags", { token: "OFH", meaning: { kind: "dropped" }, lastUpdated: 1 }));
     await t.action(internal.backfillAutoCardChips.run, ARMED);
     expect((await get(t, id)).attributes).toEqual(["MAS", "OFH"]);
     expect((await get(t, id)).cardName).toBe("Tremor / Aftershock MAS / OFH");
+  });
+
+  test("a stadium whose name opens with a tag's letters gets STAD and no BC chip", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const id = await t.run((ctx) =>
+      insertTestCard(ctx, {
+        selectorOptionId: fx.leafId,
+        cardNumber: "91",
+        cardName: "BC Place Stadium",
+        platformData: {},
+        sortOrder: 91,
+        lastUpdated: 1,
+      }),
+    );
+    await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect((await get(t, id)).attributes).toEqual(["STAD"]);
   });
 
   test("pages resume from the cursor and sum to the whole run", async () => {

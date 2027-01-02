@@ -343,3 +343,30 @@ export function cardNumbersDifferByEnding(a: string, b: string): boolean {
 export function preferCardNumber(own: string, other: string): string {
   return CLASS_RANK[cardNumberClass(other)] > CLASS_RANK[cardNumberClass(own)] ? other : own;
 }
+
+/**
+ * NEO-1109 (Jason: "yes checklist") — `value` spelled the checklist's way when
+ * the two differ only by capitals ("12a" beside the checklist's "12A"); any
+ * other `value` as it came. For a number that is weighed against the
+ * checklist's; BSC against SportLots has no checklist and does not use it.
+ */
+export function inChecklistCapitals(value: string, checklist: string | undefined): string {
+  const printed = checklist?.trim();
+  return printed && value.trim().toLowerCase() === printed.toLowerCase() ? printed : value;
+}
+
+/**
+ * Are the two the same number but for capitals (and spacing at either end)?
+ * Taking the other spelling then is no renumbering.
+ */
+export function sameNumberButForCapitals(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * `preferCardNumber` where the other number is the operator's checklist's: the
+ * checklist's also wins when the two differ only by capitals.
+ */
+export function preferOverChecklistNumber(own: string, checklist: string): string {
+  return inChecklistCapitals(preferCardNumber(own, checklist), checklist);
+}

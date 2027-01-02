@@ -1,4 +1,4 @@
-import { splitMarketplacePlayerNames } from "../../convex/lib/splitPlayerNames";
+import { splitSavedPlayerNames } from "../../convex/lib/splitPlayerNames";
 import { foldNameForCompare } from "../entities/normalize-name";
 
 /**
@@ -7,7 +7,7 @@ import { foldNameForCompare } from "../entities/normalize-name";
  * each linked player's `nameOnCard` in stored order, then the names still
  * waiting (`pendingPlayerNames`), a name once under the shared name matcher's
  * fold (case, accents, dashes), joined with
- * " / " (the separator `splitMarketplacePlayerNames` splits on). A card with no
+ * " / " (the separator `splitSavedPlayerNames` splits on). A card with no
  * players reads "". Never the card's own `cardName`, which is a title text.
  *
  * Pure: the browser and tests import it.
@@ -51,8 +51,9 @@ function wordSpans(text: string): Array<{ word: string; start: number; end: numb
  * nothing to swap.
  *
  * `before` and `after` are the players' names text as it stood before the edit
- * and as it was saved. Both are split with the split the server uses
- * (`splitMarketplacePlayerNames`) and paired by position, and only when the two
+ * and as it was saved. Both are split as they were saved
+ * (`splitSavedPlayerNames`, NEO-1109: a repair on either side would make a
+ * player nobody edited look changed) and paired by position, and only when the two
  * lists are the same length. For each pair whose old and new differ, the part of
  * the card name that holds the old name as whole words (case and accents
  * folded, as the shared name matcher folds) is replaced by the new name; every
@@ -67,8 +68,8 @@ export function cardNameWithSpellingSwapped(
   before: string,
   after: string,
 ): string | null {
-  const olds = splitMarketplacePlayerNames(before).names;
-  const news = splitMarketplacePlayerNames(after).names;
+  const olds = splitSavedPlayerNames(before).names;
+  const news = splitSavedPlayerNames(after).names;
   if (olds.length === 0 || olds.length !== news.length) return null;
 
   const said = wordSpans(cardName);

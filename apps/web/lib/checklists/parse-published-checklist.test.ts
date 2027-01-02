@@ -603,7 +603,8 @@ describe("parsePublishedChecklist — collector review S1: hobby markers", () =>
       ].join("\n"),
     );
     expect(out.rows).toEqual([
-      { number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"] },
+      // NEO-1109: the note is still never the team; its tag is the card's chip.
+      { number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"], chips: ["SP"] },
       { number: "2", players: ["Jackson Holliday"], teams: [], rookie: true },
       { number: "3", players: ["Paul Skenes"], teams: ["Pittsburgh Pirates"] },
     ]);
@@ -616,7 +617,7 @@ describe("parsePublishedChecklist — collector review S1: hobby markers", () =>
 
   it("drops markers in CSV cells too", () => {
     const out = parsePublishedChecklist("#,Player,Team\n1,Mike Trout SP /99,Los Angeles Angels");
-    expect(out.rows[0]).toEqual({ number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"] });
+    expect(out.rows[0]).toEqual({ number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"], chips: ["SP"] });
   });
 
   it("drops EXCH, Exchange, UER, FBC and a lone 1/1 as whole tokens", () => {
@@ -652,7 +653,8 @@ describe("parsePublishedChecklist — collector review S1: hobby markers", () =>
 
   it("drops the new markers in a CSV's team cell too", () => {
     const out = parsePublishedChecklist("#,Player,Team\n1,Mike Trout UER,Los Angeles Angels EXCH");
-    expect(out.rows[0]).toEqual({ number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"] });
+    // NEO-1109: the name's tag is stored; a team cell is not read for tags.
+    expect(out.rows[0]).toEqual({ number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"], chips: ["UER"] });
   });
 });
 

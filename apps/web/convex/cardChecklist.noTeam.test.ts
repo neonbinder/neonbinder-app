@@ -21,7 +21,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import { normalizeTeamName } from "./teams";
-import { deriveLegacyCardAttention, MAX_CARD_TEAMS } from "./features/cardAttention";
+import { deriveCardAttention, deriveLegacyCardAttention, MAX_CARD_TEAMS } from "./features/cardAttention";
 import schema from "./schema";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
@@ -246,6 +246,82 @@ describe("confirmCardNoTeam", () => {
     // invalidate the `baseVersion` of a sync review open in another tab and
     // turn an unrelated accepted diff stale.
     expect((await getCard(t, cardId))!.lastUpdated).toBe(before);
+  });
+
+  // NEO-1109 — team text that matched no team goes with the answer.
+  describe("a card holding team text that matched no team", () => {
+    const attentionKinds = async (t: ReturnType<typeof convexTest>, cardId: Id<"cardChecklist">) =>
+      deriveCardAttention((await getCard(t, cardId))!).items.map((item) => item.kind);
+    const withText = async (extra: Record<string, unknown> = {}) => {
+      const t = convexTest(schema, modules);
+      const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+      const { sportId, leafId } = await seedTree(t);
+      const cardId = await insertCard(t, leafId);
+      await t.run((ctx) =>
+        ctx.db.patch(cardId, { pendingTeamNames: ["Mystery Team"], lastUpdated: 1, ...extra }),
+      );
+      return { t, asAdmin, sportId, cardId };
+    };
+
+    test("clears the text and the question, stamps, and bumps lastUpdated", async () => {
+      const { t, asAdmin, cardId } = await withText();
+      expect(await attentionKinds(t, cardId)).toContain("teamName");
+
+      const result = await asAdmin.mutation(api.cardChecklist.confirmCardNoTeam, { cardId });
+
+      expect(result).toEqual({ confirmed: true, stamped: true });
+      const row = (await getCard(t, cardId))!;
+      expect(row.pendingTeamNames).toBeUndefined();
+      expect(row.teamNoneConfirmedByUserId).toBe(ADMIN_IDENTITY.subject);
+      expect(row.lastUpdated).toBeGreaterThan(1);
+      const kinds = await attentionKinds(t, cardId);
+      expect(kinds).not.toContain("teamName");
+      expect(kinds).not.toContain("noTeam");
+    });
+
+    test("on a card already stamped, clears the text and keeps the first stamp", async () => {
+      const { t, asAdmin, cardId } = await withText({
+        teamNoneConfirmedAt: 1_700_000_000_000,
+        teamNoneConfirmedByUserId: "admin_someone_else",
+      });
+
+      const result = await asAdmin.mutation(api.cardChecklist.confirmCardNoTeam, { cardId });
+
+      expect(result).toEqual({ confirmed: true, stamped: false });
+      const row = (await getCard(t, cardId))!;
+      expect(row.pendingTeamNames).toBeUndefined();
+      expect(row.teamNoneConfirmedAt).toBe(1_700_000_000_000);
+      expect(row.teamNoneConfirmedByUserId).toBe("admin_someone_else");
+      expect(await attentionKinds(t, cardId)).not.toContain("teamName");
+    });
+
+    test("is still refused, and keeps the text, on a card with a linked team", async () => {
+      const { t, asAdmin, sportId, cardId } = await withText();
+      const teamId = await insertTeam(t, sportId, "New York Yankees");
+      await t.run((ctx) => ctx.db.patch(cardId, { teamOnCardIds: [teamId] }));
+      const before = await getCard(t, cardId);
+
+      const result = await asAdmin.mutation(api.cardChecklist.confirmCardNoTeam, { cardId });
+
+      expect(result).toEqual({ confirmed: false, stamped: false });
+      expect(await getCard(t, cardId)).toEqual(before);
+    });
+
+    test.each([
+      ["not yet stamped", {}],
+      ["already stamped", { teamNoneConfirmedAt: 1_700_000_000_000 }],
+    ])("rebuilds the title without the text when asked (%s)", async (_label, extra) => {
+      const { t, asAdmin, cardId } = await withText({
+        ...extra,
+        listingTitle: "Stale title Mystery Team",
+      });
+
+      await asAdmin.mutation(api.cardChecklist.confirmCardNoTeam, { cardId, regenerateListing: true });
+
+      const row = (await getCard(t, cardId))!;
+      expect(row.listingTitle).not.toBe("Stale title Mystery Team");
+      expect(row.listingTitle).not.toContain("Mystery Team");
+    });
   });
 
   test("is admin-gated", async () => {

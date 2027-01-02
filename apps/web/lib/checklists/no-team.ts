@@ -28,10 +28,27 @@
 /** Skip reason for a row whose team cell(s) say "No Team" and name a team. */
 export const NO_TEAM_AND_A_TEAM = 'Says "No Team" and names a team. Fix one in the file.';
 
-/** True when `text` is exactly "No Team", ignoring case and spacing. */
+/**
+ * The league and sport words a placeholder may name ("No NFL Team", NEO-1109).
+ * A closed list: "All Star Team", "No Fear Team" and "No. 1 Team" are not
+ * placeholders.
+ */
+const LEAGUE_OR_SPORT = [
+  "baseball", "basketball", "football", "hockey", "soccer", "softball", "lacrosse",
+  "volleyball", "golf", "tennis", "racing", "wrestling", "boxing", "mma",
+  "mlb", "milb", "al", "nl", "npb", "kbo", "nfl", "afl", "cfl", "xfl", "usfl", "ufl",
+  "nba", "wnba", "nhl", "ahl", "echl", "chl", "mls", "nwsl", "ncaa", "nascar", "ufc", "wwe", "aew",
+];
+
+const NO_TEAM = new RegExp(`^no (?:(?:${LEAGUE_OR_SPORT.join("|")}) )?team$`, "i");
+
+/**
+ * True when `text` is "No Team", or "No <league or sport> Team", ignoring case
+ * and spacing.
+ */
 export function isNoTeamText(text: string): boolean {
   const folded = text.normalize("NFKC").replace(/\s+/g, " ").trim();
-  return /^no team$/i.test(folded);
+  return NO_TEAM.test(folded);
 }
 
 /**

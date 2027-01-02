@@ -266,3 +266,16 @@ describe("takeUnnumberedPrintRun (NEO-790)", () => {
     expect(takeUnnumberedPrintRun("A PR1 B PR2")).toEqual({ text: "A PR1 B", run: 2 });
   });
 });
+
+describe("a PR token before a delimiter (NEO-1109)", () => {
+  test.each([
+    ["Mike Trout PR847, ERR", "Mike Trout, ERR", 847],
+    ["Mike Trout PR847/ERR", "Mike Trout/ERR", 847],
+    ["Mike Trout PR847;", "Mike Trout", 847],
+    ["PR847, ERR", "ERR", 847],
+    ["Mike Trout PR25,812", "Mike Trout", 25812],
+    ["Mike Trout PR25,812, ERR", "Mike Trout, ERR", 25812],
+  ])("%j -> %j, run %d", (input, name, run) => {
+    expect(splitUnnumberedPrintRun(input)).toEqual({ name, unnumberedPrintRun: run });
+  });
+});

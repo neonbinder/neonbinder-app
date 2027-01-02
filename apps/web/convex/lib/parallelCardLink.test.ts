@@ -964,3 +964,25 @@ describe("linkCardsToSide — the codes in force are the ones passed in (NEO-915
     expect(linkCardsToSide([saved], [clean]).outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
   });
 });
+
+describe("linkCardsToSide — NEO-1109: a tag written after a comma on the fetched name", () => {
+  test("a card known by its card name links the fetched \"Mike Trout, ERR\"", () => {
+    const fetchedCards = [fetched({ ref: "p1", cardName: "Mike Trout, ERR", players: [] })];
+    const result = linkCardsToSide(
+      [nb({ id: "n1", cardName: "Mike Trout", namesOnCard: [] })],
+      fetchedCards,
+    );
+    expect(result.outcomes.get("n1")).toEqual({ kind: "linked", card: fetchedCards[0], via: "key" });
+  });
+
+  test("a card known by its player links the fetched player \"Mike Trout, ERR\"", () => {
+    const fetchedCards = [
+      fetched({ ref: "p1", cardName: "Mike Trout, ERR", players: ["Mike Trout, ERR"] }),
+    ];
+    const result = linkCardsToSide(
+      [nb({ id: "n1", cardName: "Mike Trout", namesOnCard: ["Mike Trout"] })],
+      fetchedCards,
+    );
+    expect(result.outcomes.get("n1")).toEqual({ kind: "linked", card: fetchedCards[0], via: "key" });
+  });
+});
