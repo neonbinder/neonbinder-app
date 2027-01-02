@@ -9,20 +9,23 @@
  *                                 NEO-1104), each with the values the grid's cells show and the Total
  *                                 Cards the Attributes step would offer (`offeredTotalOf`, which
  *                                 `fillOfferedTotals` writes). At most 100 rows a call; `nextCursor`
- *                                 says where the next page starts.
+ *                                 says where the next page starts. The whole-set row also returns its
+ *                                 leagues (NEO-1057, `readSelectorOptionLeagues`).
  *   save({ setId, changes })      at most 100 changes, one existing mutation each, in the order given:
  *                                 `setSelectorOptionListingShortName`,
  *                                 `setSelectorOptionParallelsNameThemselves`, `setAutographFormat`
  *                                 (an insert's choice carries down to its parallels, as the grid does),
- *                                 `setSelectorOptionFeature`, and `setSelectorOptionTeams` for the
- *                                 whole set. Each change is applied or refused on its own.
+ *                                 `setSelectorOptionFeature`, and for the whole set
+ *                                 `setSelectorOptionTeams` and `setSelectorOptionLeagues` (the League
+ *                                 control's mutation: the whole list, `[]` to clear). Each change is
+ *                                 applied or refused on its own.
  *
  * The plan rules, each where it lands:
  *  - D5: the rows, the offered totals and which cell applies to which row are the grid's own.
  *  - S5 "Every rowId / placement / target must sit under `setId` (walk the parent chain); field enum
  *    per tool; values capped (short name 80, totals 0-99999, team ids exist); `fillOfferedTotals`
  *    computes the counts server-side and takes no numbers from the caller": a row must be one of the
- *    set's own grid rows, a field is one of five, a feature is one the panel lists, and the caps are
+ *    set's own grid rows, a field is one of six, a feature is one the panel lists, and the caps are
  *    `lib/attributeFields`. Total Cards is only ever set to a number the caller types here, and the
  *    fill (`setUpTotals.fillOfferedTotals`) is untouched: it takes no numbers.
  *
@@ -47,6 +50,7 @@ import {
 import { AUTOGRAPH_FORMATS } from "./features/deriveCardFeatures";
 import { MAX_CARD_TEAMS } from "./features/cardAttention";
 import { teamDefaultOf } from "./lib/selectorTeams";
+import { readSelectorOptionLeagues } from "./cardLeague";
 import { teamFullName } from "../lib/teams/team-name";
 import { userFacingMessage } from "../lib/errors/user-facing-message";
 
@@ -59,6 +63,7 @@ export const DOES_NOT_APPLY_MESSAGE = "That attribute doesn't apply to that row.
 export const TOO_MANY_CHANGES_MESSAGE = `That's more than ${MAX_ATTRIBUTE_CHANGES} changes in one save. Save in smaller batches.`;
 export const NO_CHANGES_MESSAGE = "There's nothing to save. Send at least one change.";
 export const WHOLE_SET_ONLY_MESSAGE = "A team is set on the whole set here. Use the whole set's row.";
+export const LEAGUES_WHOLE_SET_ONLY_MESSAGE = "A league is set on the whole set here. Use the whole set's row.";
 export const TOO_MANY_TEAMS_MESSAGE = `A set can carry at most ${MAX_CARD_TEAMS} teams.`;
 export const SAVE_FAILED_MESSAGE = "Couldn't save that change.";
 
@@ -92,6 +97,8 @@ const rowValidator = v.object({
   fieldsOff: v.array(v.string()),
   /** The whole-set row: its team default. */
   teams: v.optional(v.object({ teams: v.array(v.object({ teamId: v.id("teams"), name: v.string() })), noTeam: v.boolean() })),
+  /** The whole-set row: its leagues (NEO-1057), empty when it has none. */
+  leagues: v.optional(v.array(v.object({ leagueId: v.id("leagues"), name: v.string() }))),
 });
 
 const catalogValidator = v.array(
@@ -167,7 +174,10 @@ export const grid = query({
           if (allowed.has(key)) features[key] = value;
         }
         let teams;
+        let leagues;
         if (row.isSet) {
+          const read = await readSelectorOptionLeagues(ctx, o._id);
+          leagues = read.effective.map((l) => ({ leagueId: l._id, name: l.name }));
           const def = teamDefaultOf(o);
           const rowsOfTeams = def.kind === "teams" ? await Promise.all(def.teamIds.map((id) => ctx.db.get(id))) : [];
           teams = {
@@ -188,6 +198,7 @@ export const grid = query({
           features,
           fieldsOff: fieldsOff(fieldRow),
           ...(teams ? { teams } : {}),
+          ...(leagues ? { leagues } : {}),
         };
       }),
     );
@@ -246,6 +257,8 @@ const changeValidator = v.union(
     teamIds: v.array(v.id("teams")),
     noTeam: v.optional(v.boolean()),
   }),
+  /** The set's whole league list; `[]` clears it. */
+  v.object({ rowId: rowIdValidator, field: v.literal("leagues"), leagueIds: v.array(v.id("leagues")) }),
 );
 
 const saveResultValidator = v.union(
@@ -331,6 +344,14 @@ export const save = action({
             selectorOptionId: change.rowId,
             teamIds: change.teamIds,
             ...(change.noTeam ? { noTeam: true } : {}),
+          });
+          return null;
+        }
+        case "leagues": {
+          if (!row.isSet) return LEAGUES_WHOLE_SET_ONLY_MESSAGE;
+          await ctx.runMutation(api.selectorOptions.setSelectorOptionLeagues, {
+            selectorOptionId: change.rowId,
+            leagueIds: change.leagueIds,
           });
           return null;
         }

@@ -37,6 +37,7 @@ import type { Id } from "./_generated/dataModel";
 import { markBscTeamCheckGivenUpImpl } from "./bscTeamCheck";
 import { assertResetArmed } from "./resetArming";
 import { queuedByForLane } from "./lib/bscGateKey";
+import { wakeSetUpRunAfterTeamLookup } from "./setUpWake";
 
 /** One BSC call at a time, deployment wide. */
 export const BSC_TEAM_POOL_MAX_PARALLELISM = 1;
@@ -316,7 +317,11 @@ export const onBscTeamCheckComplete = bscTeamPool.defineOnComplete({
     // operator (no lookup was attempted).
     if (!read) return;
     const step = nextBscTeamCheckStep(read, context, Date.now());
-    if (step.kind === "done") return;
+    if (step.kind === "done") {
+      // NEO-1122: the card has its answer, which may free a queued parallel.
+      await wakeSetUpRunAfterTeamLookup(ctx, context.cardChecklistId);
+      return;
+    }
     if (step.kind === "retry") {
       await enqueueItem(ctx, { ...context, pass: step.pass }, step.runAt);
       console.warn(
@@ -336,6 +341,8 @@ export const onBscTeamCheckComplete = bscTeamPool.defineOnComplete({
       return;
     }
     const flagged = await markBscTeamCheckGivenUpImpl(ctx, context.cardChecklistId);
+    // NEO-1122: giving up ends the wait too.
+    await wakeSetUpRunAfterTeamLookup(ctx, context.cardChecklistId);
     console.warn(
       JSON.stringify({
         msg: "bsc_team_check_gave_up",

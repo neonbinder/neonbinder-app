@@ -85,8 +85,8 @@ const STALE_MESSAGE =
   "This Base mapping changed somewhere else while you were picking. Nothing was written — the choices below have been refreshed, so pick again.";
 /** `BaseMappingForm` WRITE_FAILED_MESSAGE. */
 const WRITE_FAILED_MESSAGE = "Couldn't link that set. Nothing changed — try again.";
-/** `BaseStep` (no Base row). */
-export const NO_BASE_MESSAGE = "This set has no Base yet.";
+/** `BaseStep`'s sentence (no Base row), and how the agent goes on (NEO-997). */
+export const NO_BASE_MESSAGE = "This set has no Base yet. Add one with set_variant_type_add, then try again.";
 /** `BaseStep`'s footer reason when nothing is picked. */
 export const PICK_A_SET_MESSAGE = "Pick a set to go on.";
 
