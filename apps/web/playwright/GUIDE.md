@@ -622,7 +622,9 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `setUpFooter`, `setUpNext`, `buildResults`, `tidyUpRowButton`) and `buildTwoTidyRowsInSetUp`, the
   fixture for a Build-ledger spec: a hand-made set walked through every step to Build, ending with
   two built rows (the Base and an insert made in Reconcile inserts from the pasted checklist's
-  second section) whose cards are all pink.
+  second section) whose cards are all pink. `expectKeptLists(scope, lists)`: a Reconcile step whose
+  only source is the checklist opens with its lists kept (NEO-1108); it asserts the `Ready (N)`
+  count, unfolds it and reads each name.
 - `support/published-checklist.ts`: the publisher's-checklist upload
   (`usePublishersChecklist`, `expectTeamsFromChecklist`, `checklistFacts`,
   `CHECKLISTS`) and the captured CSVs in `fixtures/checklists/`. A spec that

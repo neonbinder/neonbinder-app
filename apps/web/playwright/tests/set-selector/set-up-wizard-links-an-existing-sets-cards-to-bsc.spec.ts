@@ -7,8 +7,10 @@
 // renumbered, and the door is gone because nothing is left to link.
 //
 // R2, in order:
-// - The first build (the fixture's own run, below) makes the 19 cards from the checklist alone: BSC
-//   is skipped for the Base (no BSC variant yet), so the checklist is the only source that returned
+// - The first build (the fixture's own run, below) goes through while BSC is down: Fetch says "The
+//   marketplaces didn't answer." with Retry all for its only way on, and the admin steps past it by
+//   the rail (Map Base). It makes the 19 cards from the checklist alone: BSC is skipped for the Base
+//   (Fetch could not give it a BSC variant), so the checklist is the only source that returned
 //   cards: Match Cards never opens and all 19 are kept (Jason, 2026-12-10: "We shouldn't need to run
 //   match when there is only one input, all should be auto accepted as a 'keep'"). The row builds,
 //   the Set Builder's Base lists the 19 cards, and the step says "Some cards still need linking."
@@ -37,8 +39,8 @@
 // A CHECKLIST-ONLY INSERT never brings the door back (NEO-828, Jason 2026-12-14, "Skip unlinkable
 // parts"; production's case: 2026 Topps Gilded Collection, a 4-card insert BSC has no id for). The
 // pasted checklist also carries `PLAQUE AUTOGRAPHS` (#PA-1..3), a section BSC does not list: Fetch
-// adds the `Inserts` type from the checklist (NEO-718), Reconcile inserts makes the section its own
-// insert, renamed `tosins<token>`, and the first build builds it from the checklist alone. Before
+// adds the `Inserts` type from the checklist (NEO-718), Reconcile inserts keeps the section as its own
+// insert (NEO-1108), renamed `tosins<token>`, and the first build builds it from the checklist alone. Before
 // the link run the Set Builder lists the insert under Inserts with its 3 cards. BSC never gives it
 // an id of its own, so Fetch can never link its cards; once the Base's cards are linked, the run
 // and the set must read finished: Build says nothing about linking and its footer reads Done (held
@@ -48,22 +50,28 @@
 // (`asked = undecided`: every part asked on every side again) reds after Match Cards is confirmed,
 // at the Build footer's held Done: the footer reads "Link remaining cards" beside "Some cards still
 // need linking.".
+// Planted break (NEO-1108, every Fetch asks BSC for all of the set's variant types): in
+// `convex/setUpFetch.ts`, `fetchOptions` without its `syncVariantTypesKeepingNotice` call reds in the
+// first run at the "The marketplaces didn't answer." alert: nothing is asked, so nothing fails.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Hockey → 1995 → Unknown (via the All Brands view) → Tulsa Oilers
 // CHL"): a REAL set, because link mode needs a set that carries BuySportsCards' set id (a hand-made
-// set never does). This spec is its SOLE WRITER and is FRESH-ONLY: a rerun on the same seed fails by
-// name at the Variant Types precondition below (rerun with --fresh). Jason approved (2026-12-10) the
-// one "+ Custom" Base under this real set, for this spec only (production's own recovery after a
-// failed sync). The Variant Types column syncs from BSC on its first visit and would link the Base
-// it stores, so the spec refuses that one sync with `bscFake` (`answersUnavailable` on the
-// catalogue's filters read, this worker's own account and call gate; cleared at once after), asserts
-// the column's failed-sync alert, and adds "Base" through "+ Custom". The column is no longer empty,
-// so it never syncs again. The set is then built as a brand-new set from a pasted checklist: BSC's 18
-// players (the fake's recording, numbered 1-18) with #1 Colin Baustad printed "NNO" instead, plus one
-// card BSC does not list, `tos<token>` as #19, every row "No Team", then the `PLAQUE AUTOGRAPHS`
-// section (#PA-1..3, three of BSC's own Base players, so no new name reaches a lookup, "No Team"; two
-// of the three are names no Hockey catalogue player carries, so the insert's row stays pink like the
-// Base's and both rows need you after the link run).
+// set never does). This spec is its SOLE WRITER and is FRESH-ONLY: a rerun on the same seed fails
+// by name at the Variant Types precondition below (rerun with --fresh). Jason approved (2026-12-10)
+// the one "+ Custom" Base under this real set, for this spec only (production's own recovery after
+// a failed sync). The Variant Types column syncs from BSC on its first visit and would link the
+// Base it stores, and since NEO-1108 every ask the wizard's Fetch makes syncs all of the set's
+// variant types, which would link a hand-made Base too. So the spec has BSC down for the whole first set up, with one `bscFake` rule
+// (`answersUnavailable` on the catalogue's filters read, this worker's own account and call gate):
+// the column's sync fails (its alert asserted), "Base" is added through "+ Custom", and every ask
+// the wizard makes (on open, at Fetch, after Map Base) fails too, so nothing links the Base before
+// its cards are built. BSC is back (`clear`) just before "Link remaining cards" is pressed. The set
+// is built as a brand-new set from a pasted checklist: BSC's 18 players (the fake's recording,
+// numbered 1-18) with #1 Colin Baustad printed "NNO" instead, plus one card BSC does not list,
+// `tos<token>` as #19, every row "No Team", then the `PLAQUE AUTOGRAPHS` section (#PA-1..3, three
+// of BSC's own Base players, so no new name reaches a lookup, "No Team"; two of the three are names
+// no Hockey catalogue player carries, so the insert's row stays pink like the Base's and both rows
+// need you after the link run).
 // The fake records BSC's Tulsa set with a Base only (no Insert or Parallel), so the BSC sync adds no
 // type and gives the checklist's insert no id; Reconcile parallels stays "Not in this set".
 //
@@ -80,7 +88,7 @@ import {
   drillToColdManufacturer,
   setBuilderReady,
 } from "../../support/set-builder";
-import { buildResults, expandReady, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { buildResults, expectKeptLists, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 import { matchCardsDialog, openMatchedCards, setChecklistPanel } from "../../support/published-checklist";
 import type { Page } from "@playwright/test";
 
@@ -103,6 +111,8 @@ const CARDS = BSC_PLAYERS.length + 1;
  * look up).
  */
 const INSERT_SECTION = "PLAQUE AUTOGRAPHS";
+/** The name it opens kept under (NEO-1108): the product's Title Case of the section. */
+const INSERT_TITLE = "Plaque Autographs";
 const INSERT_CARDS = [
   { number: "PA-1", player: "Mike Berger" },
   { number: "PA-2", player: "Mike Chase" },
@@ -134,7 +144,7 @@ test(
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ══ FIXTURE: the real set, its Variant Types sync refused once, a hand-made Base ══
+    // ══ FIXTURE: the real set, BSC down from here to the end of the first build, a hand-made Base ══
     await drillToColdManufacturer(page, env, ANCESTORS);
     await expectAfterMarketplace(page, page.getByRole("listbox", { name: "Sets" }), {
       platform: "BuySportsCards",
@@ -142,7 +152,8 @@ test(
     });
     await columnSearch(page, "Sets").fill(SET);
     await expect(columnOption(page, "Sets", SET)).toBeVisible();
-    await bscFake.setFaults([bscFault.answersUnavailable(BSC_PATH.filters, { ttlS: 300 })]);
+    // The rule outlives the whole first set up; the spec clears it itself before the linking run.
+    await bscFake.setFaults([bscFault.answersUnavailable(BSC_PATH.filters, { ttlS: 1800 })]);
     await columnOption(page, "Sets", SET).click();
     // Fresh-only precondition: on its first visit the column syncs and the refused read fails it.
     // A rerun on the same seed finds the Base already there and no sync runs (rerun with --fresh).
@@ -150,7 +161,6 @@ test(
       platform: "BuySportsCards",
       what: "the Variant Types sync refused (fresh-only: rerun with --fresh if Base is already listed)",
     });
-    await bscFake.clear();
     await addCustomEntry(page, "Variant Types", "Base", { confirm: "required" });
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
 
@@ -176,27 +186,36 @@ test(
     await expect(preview).toBeHidden();
     await setUpNext(page).click();
     await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
-    await expectAfterMarketplace(page, setUpFooter(page).getByRole("button", { name: "Next", exact: true, disabled: false }), {
-      platform: "BuySportsCards",
-      what: "the first run's Fetch step's Next",
-    });
-    await setUpNext(page).click();
-    // Map Base saves its lone pre-picks itself (NEO-724: no card is at stake) and moves on, to
-    // Reconcile inserts: Fetch added the `Inserts` type the checklist's second section calls for
-    // (NEO-718), and BSC lists no insert here.
+    // BSC is still down, so Fetch can't link the Base (NEO-1108: a healthy one would). The footer only
+    // offers to ask again; the rail's steps stay open, and the admin goes on to Map Base from there.
+    await expectAfterMarketplace(
+      page,
+      page.getByRole("alert").filter({ hasText: "The marketplaces didn't answer. Press Retry all to ask again." }),
+      { platform: "BuySportsCards", what: "the first run's Fetch, BSC not answering" },
+    );
+    await expect(setUpNext(page, "Retry all")).toBeVisible();
+    await expect(setUpNext(page)).toHaveCount(0);
+    await expectAccessible(page, { label: "Set Up wizard, Fetch: the marketplaces didn't answer" });
+    await openRail();
+    await rail.getByRole("link", { name: "Map Base, not done", exact: true }).click();
+    // Reached by the rail, Map Base saves nothing by itself (NEO-724): its lone pre-picks wait for Next.
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await setUpFooter(page).getByRole("button", { name: "Next", exact: true, disabled: false }).click();
+    // On to Reconcile inserts: Fetch added the `Inserts` type the checklist's second section calls for
+    // (NEO-718), BSC or no BSC.
     await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-    const ownSet = page.getByRole("button", {
-      name: `Make its own set from checklist section: ${INSERT_SECTION}`,
-      exact: true,
+    // That type has no BSC link, so the checklist is the only source with lists: its section opens
+    // kept (NEO-1108).
+    await expectAfterMarketplace(page, page.getByRole("heading", { name: "Ready (1)", exact: true, level: 3 }), {
+      platform: "BuySportsCards",
+      what: "Reconcile inserts opens with the checklist's insert section kept",
     });
-    await expectAfterMarketplace(page, ownSet, { platform: "BuySportsCards", what: "Reconcile inserts offers the checklist's insert section" });
-    await ownSet.click();
-    await expandReady(page);
+    await expectKeptLists(page, [{ section: INSERT_SECTION, name: INSERT_TITLE }]);
     const insertNameBox = page.getByRole("textbox", { name: /^NeonBinder set name for / });
     await expect(insertNameBox).toHaveCount(1);
     await insertNameBox.fill(INSERT);
     await expect(insertNameBox).toHaveValue(INSERT);
-    await expectAccessible(page, { label: "Set Up wizard, Reconcile inserts: a checklist-only section made its own set" });
+    await expectAccessible(page, { label: "Set Up wizard, Reconcile inserts: a checklist-only section kept as its own set" });
     await setUpNext(page, "Save 1 set").click();
     await expect(page.getByRole("heading", { name: "Group Parallels" }).first()).toBeVisible();
     await setUpNext(page).click();
@@ -204,8 +223,8 @@ test(
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
     await setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false }).click();
     await expect(setUpStepHeading(page, "Build")).toBeVisible();
-    // BSC is skipped for a Base with no BSC variant, so the checklist is the only source that returned
-    // cards: the row builds with every card kept and no Match Cards (NEO-779, one source). The unknown
+    // BSC is skipped for a Base with no BSC variant (Fetch never got one), so the checklist is the only
+    // source that returned cards: the row builds with every card kept and no Match Cards (NEO-779, one source). The unknown
     // players leave cards to tidy, which this spec does not walk.
     const firstBuilt = buildResults(page).getByRole("listitem").filter({ hasText: /^Base: Built\b/ });
     await expectAfterMarketplace(page, firstBuilt, {
@@ -226,6 +245,8 @@ test(
     await expect(relink).toBeVisible();
     await expect(setUpFooter(page).getByRole("button", { name: /^(Build it|Done)$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard, finished run: Build offers Link remaining cards" });
+    // BSC is back: the linking run asks it, and Fetch can now give the Base its BSC variant.
+    await bscFake.clear();
     // The relink is pressed here, on the mount that saw the run finish. A fresh mount of a finished run
     // (browser Back, a reload, the door) asks the marketplaces on open and reads "Build it" once that
     // ask settles, so "Link remaining cards" is only a transient there and is not asserted.

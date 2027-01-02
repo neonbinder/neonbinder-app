@@ -1032,6 +1032,7 @@ function ReadySetRow({
           </button>
         )}
         <button
+          data-remove-set=""
           onClick={onDisband}
           className="hit-area-24 inline-flex items-center justify-center text-xs text-neon-pink-text px-2 py-1 rounded hover:bg-neon-pink/10 shrink-0 sm:order-2 max-sm:min-h-11 max-sm:min-w-11"
           title="Remove this set (its mappings return to Pending)"
@@ -2307,6 +2308,44 @@ function ReconciliationDialog({
   }, [pickedItems, picksPlace, say, itemsLabel, refocusColumn]);
 
   /**
+   * NEO-1108 (a11y, 2.4.3 and 4.1.3) — "Remove set" takes its own button with it,
+   * and in the popup a focus on <body> also loses Escape. Focus goes to the next
+   * listed set's button, else the previous one's, else the Ready toggle (wizard)
+   * or the dialog (popup), and the removal is spoken.
+   */
+  const handleDisband = useCallback(
+    (set: ReadySet) => {
+      // Its place among the listed sets: the next set's button takes this index.
+      const index = Math.max(0, filteredReady.findIndex((s) => s.key === set.key));
+      const pressed = document.activeElement?.hasAttribute("data-remove-set") === true;
+      dispatch({ type: "DISBAND", key: set.key });
+      const links = SOURCE_KEYS.reduce((n, source) => n + set.links[source].length, 0);
+      // A saved set stays saved; it is its mappings that come back.
+      const back =
+        links === 0
+          ? ""
+          : links > 1
+            ? " Its mappings are back in Pending."
+            : set.existingId === undefined
+              ? " It is back in Pending."
+              : " Its mapping is back in Pending.";
+      say(`Removed ${readyLabelOf(set)}.${back}`);
+      requestAnimationFrame(() => {
+        // A press that never had focus moves it only if it was dropped.
+        const active = document.activeElement;
+        if (!pressed && active && active !== document.body && active.isConnected) return;
+        const buttons = dialogRef.current?.querySelectorAll<HTMLElement>("button[data-remove-set]");
+        const next =
+          buttons && buttons.length > 0
+            ? buttons[Math.min(index, buttons.length - 1)]
+            : (readyToggleRef.current ?? dialogRef.current);
+        next?.focus({ preventScroll: true });
+      });
+    },
+    [filteredReady, readyLabelOf, say],
+  );
+
+  /**
    * NEO-325 (a11y, WCAG 2.4.3) — a verdict that sets a row aside takes the
    * row out of its column under the operator. If focus was on it (its handle
    * or its "Make its own set"), the browser drops it to <body>, outside this
@@ -2523,6 +2562,8 @@ function ReconciliationDialog({
   // (Jason: "ready should be collapsed by default as I expect that it is rare to want to see whats in it").
   // NEO-724: unless the host asks for it open. Local state only.
   const [readyOpen, setReadyOpen] = useState(readyInitiallyOpen);
+  // NEO-1108: where focus lands when the last listed set is removed.
+  const readyToggleRef = useRef<HTMLButtonElement | null>(null);
   const readyBodyId = useId();
   const readyHintId = useId();
   // NEO-724: inline in the wizard, a Pending with nothing in it folds to its header so Ready takes the
@@ -3372,6 +3413,7 @@ function ReconciliationDialog({
                   /* NEO-716: inline, the header folds the section away, so Pending
                      gets the room. The heading stays an h3; its text is the button's name. */
                   <button
+                    ref={readyToggleRef}
                     type="button"
                     aria-expanded={readyOpen}
                     aria-controls={readyBodyId}
@@ -3472,7 +3514,7 @@ function ReconciliationDialog({
                     onDetach={(source, platformValue) =>
                       dispatch({ type: "DETACH", key: set.key, source, platformValue })
                     }
-                    onDisband={() => dispatch({ type: "DISBAND", key: set.key })}
+                    onDisband={() => handleDisband(set)}
                     onUpdateMetadata={(metadata) =>
                       dispatch({ type: "UPDATE_METADATA", key: set.key, metadata })
                     }

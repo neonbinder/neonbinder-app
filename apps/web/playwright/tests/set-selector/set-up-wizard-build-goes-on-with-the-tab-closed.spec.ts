@@ -34,7 +34,7 @@
 // pasted in the wizard and KEPT: `BASE CARDS` (#1 Gunnar Henderson, #2 Colt Keith) and `STARS`
 // (#SC-1 Gunnar Henderson, #SC-2 Colt Keith), each `No Team` (a claim, so no card is asked anything
 // and both rows build clean; the seed holds each name once, read only). Map Base links BASE CARDS;
-// Reconcile inserts makes STARS its own insert, `Stars`; Build it COMMITS the four cards, which are
+// Reconcile inserts opens with STARS kept as its own insert, `Stars`, and saves it; Build it COMMITS the four cards, which are
 // DELETED at the end so no catalogue player keeps a card here. The set, its rows, its checklist and
 // its finished run stand (per attempt, read by no other spec). Re-runnable without a re-seed.
 //
@@ -53,7 +53,7 @@ import {
 } from "../../support/set-builder";
 import { setChecklistPanel } from "../../support/published-checklist";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
-import { buildResults, expandReady, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { buildResults, expectKeptLists, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 
 const BASE = [
   { number: "1", player: "Gunnar Henderson" },
@@ -111,13 +111,9 @@ test(
     await setUpNext(page).click();
 
     // Map Base saves its lone pre-pick, BASE CARDS, and goes on (NEO-724) to Reconcile inserts,
-    // where the second section becomes its own insert.
+    // where the second section opens kept as its own insert (NEO-1108).
     await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-    await page
-      .getByRole("button", { name: `Make its own set from checklist section: ${INSERT.section}`, exact: true })
-      .click();
-    await expandReady(page);
-    await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${INSERT.name}`, exact: true })).toBeVisible();
+    await expectKeptLists(page, [INSERT]);
     await expect(setUpNext(page, "Save 1 set")).not.toHaveAttribute("aria-disabled", "true");
     await setUpNext(page, "Save 1 set").click();
 

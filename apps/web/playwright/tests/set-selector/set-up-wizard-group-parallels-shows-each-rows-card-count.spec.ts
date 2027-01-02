@@ -41,9 +41,9 @@
 // - On the way, Reconcile inserts is checked only with nothing pending (NEO-724, Jason 2026-12-03:
 //   "Checked only when 0 pending"). Positive: Map Base, reached by Next, links its lone pre-pick and
 //   Next STOPS on Reconcile inserts although the type already has rows (the hand-made inserts),
-//   because the checklist's insert sections are still pending there; the shell's sr-only
+//   because the checklist's insert sections are not saved yet; the shell's sr-only
 //   status says "Base set linked. Moved on to Reconcile inserts." (it passed nothing). Then, with
-//   every one of them made its own set (0 pending), the same Next from Map Base goes PAST Reconcile
+//   every one of them saved as its own set (they open kept, NEO-1108; 0 pending), the same Next from Map Base goes PAST Reconcile
 //   inserts to Group Parallels and says "Skipped Reconcile inserts, already done."
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sgc`): ONE hand-made set per attempt, `sgc<token>`, under
@@ -51,8 +51,8 @@
 // hand-made inserts, `sgchand<token>` and `sgchand<token> Gold`; then a `Base` type. No marketplace id
 // anywhere beneath it, so nothing is fetched and every wait is the 7 s budget (R5). The checklist is
 // pasted in the wizard and KEPT: `BASE CARDS` (#1) and the seven insert sections of SECTIONS below,
-// players minted from the attempt token in a sport with no lookup, no team. Reconcile inserts makes
-// each insert section its own set; the second tab links NEON NIGHTS to Black Foil and unlinks it again.
+// players minted from the attempt token in a sport with no lookup, no team. Reconcile inserts keeps
+// each insert section as its own set; the second tab links NEON NIGHTS to Black Foil and unlinks it again.
 // At the end Black Foil is saved as a parallel of Stadium Credentials Autographs. Nothing is built or
 // deleted: the set, its rows, its checklist and its run are this attempt's alone, read by no other spec.
 // Re-runnable without a re-seed.
@@ -70,7 +70,7 @@ import {
   setBuilderReady,
 } from "../../support/set-builder";
 import { setChecklistPanel } from "../../support/published-checklist";
-import { expandReady, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { expandReady, expectKeptLists, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 
 /** Any card count a row can show ("1 card", "24 cards", "1,200 cards"), as its own text. */
 const ANY_COUNT = /^\d[\d,]* cards?$/;
@@ -143,7 +143,7 @@ test(
     await setUpNext(page).click();
 
     // ══ MAP BASE saves its lone pre-pick, and Next STOPS on Reconcile inserts: the type has rows
-    // (the hand-made inserts) but seven checklist sections are pending there, so it is not checked
+    // (the hand-made inserts) but seven checklist sections are not saved there yet, so it is not checked
     // (NEO-724, Jason 2026-12-03: "Checked only when 0 pending"). Next reads the pending count before
     // it moves (one query round trip), so the destination is awaited by auto-waiting locators. ══
     const reconcile = page.getByRole("group", { name: "Reconcile Inserts", exact: true });
@@ -152,17 +152,10 @@ test(
     const skipNote = page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ });
     await expect(skipNote).toHaveText("Base set linked. Moved on to Reconcile inserts.");
 
-    // ══ RECONCILE INSERTS: the pending insert sections become their own sets ══
-    for (const s of SECTIONS) {
-      await reconcile
-        .getByRole("button", { name: `Make its own set from checklist section: ${s.section}`, exact: true })
-        .click();
-    }
-    await expandReady(reconcile);
-    for (const s of SECTIONS) {
-      await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${s.name}`, exact: true })).toBeVisible();
-    }
-    const save = setUpFooter(page).getByRole("button", { name: /^Save \d+ sets$/ });
+    // ══ RECONCILE INSERTS: the seven insert sections open kept as their own sets (NEO-1108: the
+    // checklist is the only source; the hand-made inserts hold no checklist link) ══
+    await expectKeptLists(reconcile, SECTIONS);
+    const save = setUpNext(page, `Save ${SECTIONS.length} sets`);
     await expect(save).not.toHaveAttribute("aria-disabled", "true");
     await save.click();
 

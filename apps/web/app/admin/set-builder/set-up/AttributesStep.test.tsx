@@ -69,7 +69,8 @@ vi.mock("@/components/SetUp/footer-host", () => ({
 
 const go = { next: vi.fn(), back: vi.fn(), to: vi.fn() };
 const id = (s: string) => s as Id<"selectorOptions">;
-const facts = { base: { _id: id("base") }, insertType: { _id: id("ins") }, parallelType: undefined } as never;
+const otherTypes = [{ _id: id("mail") }];
+const facts = { base: { _id: id("base") }, insertType: { _id: id("ins") }, parallelType: undefined, otherTypes } as never;
 
 function renderStep() {
   return render(<AttributesStep setId={id("set1")} facts={facts} go={go} />);
@@ -88,7 +89,7 @@ beforeEach(() => {
 describe("Attributes step", () => {
   it("gives the grid the set's variant types", () => {
     renderStep();
-    expect(hoisted.gridProps.at(-1)).toMatchObject({ setId: "set1", baseId: "base", insertTypeId: "ins", parallelTypeId: undefined });
+    expect(hoisted.gridProps.at(-1)).toMatchObject({ setId: "set1", baseId: "base", insertTypeId: "ins", parallelTypeId: undefined, otherTypes });
   });
 
   it("Build it opens the Build step at once", () => {

@@ -17,7 +17,11 @@ import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 
 const server = vi.hoisted(() => ({
   photos: [] as unknown[],
+  /** Photos of other checklists, by id; any other reads `photos`. */
+  others: new Map<string, unknown[]>(),
   status: "Exhausted" as string,
+  /** A checklist's own read status, by id; any other reads `status`. */
+  statuses: new Map<string, string>(),
   listeners: new Set<() => void>(),
   loadMore: vi.fn(),
   reads: [] as unknown[],
@@ -45,14 +49,15 @@ vi.mock("convex/react", async () => {
       return { rows: [], more: false };
     },
     useMutation: (ref: never) => server.mutations.get(getFunctionName(ref))!,
-    usePaginatedQuery: () => {
+    usePaginatedQuery: (_ref: never, { checklistId }: { checklistId: string }) => {
       const [, tick] = useState(0);
       useEffect(() => {
         const listener = () => tick((n) => n + 1);
         server.listeners.add(listener);
         return () => void server.listeners.delete(listener);
       }, []);
-      return { results: server.photos, status: server.status, loadMore: server.loadMore };
+      const results = server.others.get(checklistId) ?? server.photos;
+      return { results, status: server.statuses.get(checklistId) ?? server.status, loadMore: server.loadMore };
     },
   };
 });
@@ -131,6 +136,8 @@ beforeEach(() => {
     reads: [],
     queue: [],
   });
+  server.others.clear();
+  server.statuses.clear();
   server.loadMore.mockReset();
   server.read.mockReset().mockResolvedValue({ checklists: [ROW], next: null });
   server.one.mockReset().mockResolvedValue({ ...ROW, liveCount: 0, waitingCount: 0 });
@@ -157,7 +164,7 @@ function Probe() {
   );
 }
 
-const show = async (entry = "/admin/card-requests?kind=photos&open=v1") => {
+const show = async (entry = "/admin/card-requests?kind=photos&open=v1", reactStrictMode = false) => {
   const view = render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
@@ -172,6 +179,7 @@ const show = async (entry = "/admin/card-requests?kind=photos&open=v1") => {
         />
       </Routes>
     </MemoryRouter>,
+    { reactStrictMode },
   );
   await act(async () => {});
   return view;
@@ -418,7 +426,7 @@ describe("a checklist's photos", () => {
     expect(button("Approve front of #13 Player 13")).toBeTruthy();
   });
 
-  it("says when nothing is left, keeping the checklist's name, and leads back to the list", async () => {
+  it("says when nothing is left and no other is listed, keeping the checklist's name, and leads back to the list", async () => {
     await show("/admin/card-requests?kind=photos&open=v1");
     server.read.mockResolvedValue({ checklists: [], next: null });
     await change([]);
@@ -576,32 +584,345 @@ describe("a checklist's photos", () => {
       }
     },
   );
+});
 
-  it("leads on to the next checklist once one is finished, waiting ones listed first", async () => {
-    const second = { ...ROW, checklistId: "v2", waitingCount: 0 };
-    const third = { ...ROW, checklistId: "v3" };
-    server.read.mockResolvedValue({ checklists: [second, ROW, third], next: null });
-    await show("/admin/card-requests?kind=photos&open=v1");
-    const counts = () => within(list()).getAllByRole("button").map((b) => b.textContent);
-    expect(counts()[2]).toContain("2 live, 0 waiting");
+describe("a finished checklist", () => {
+  const bowman = { ...set, name: "Bowman" };
+  const NEXT = { ...ROW, checklistId: "v3", set: bowman };
+  const ABOVE = { ...ROW, checklistId: "v0", set: bowman };
+  const NEXT_NAME = "2024 Bowman Gold Refractor";
+  const DONE = "Nothing left to review here. Nice.";
 
-    server.read.mockResolvedValue({ checklists: [second, third], next: null });
+  /** `rows` listed until the open checklist, v1, is finished; `others` hold a photo each. */
+  const listed = (...rows: (typeof ROW)[]) => {
+    server.read.mockResolvedValue({ checklists: rows, next: null });
+    for (const row of rows) {
+      if (row.checklistId !== "v1") server.others.set(row.checklistId, [photo(`z-${row.checklistId}`, 5, "front")]);
+    }
+  };
+  const unlisted = (...rows: (typeof ROW)[]) => server.read.mockResolvedValue({ checklists: rows, next: null });
+  const heading = () => screen.getByRole("heading", { level: 3 });
+  /** What was said of a checklist opening by itself. */
+  const announced = () => screen.queryByText(/^Opened /);
+  const onNext = (id = "v3") => {
+    expect(url()).toBe(`/admin/card-requests?kind=photos&open=${id}`);
+    expect(heading().textContent).toBe(NEXT_NAME);
+    expect(screen.queryByText(DONE)).toBeNull();
+  };
+
+  it("opens the one below by itself, waiting ones listed first", async () => {
+    const live = { ...ROW, checklistId: "v2", waitingCount: 0 };
+    listed(live, ROW, NEXT);
+    await show();
+    unlisted(live, NEXT);
     await change([]);
     // v1 was first of the waiting ones: v3 is next, ahead of the live-only v2.
-    const next = await screen.findByRole("button", { name: "Next checklist" });
-    expect(next.compareDocumentPosition(button("Back to the list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await press("Next checklist");
-    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3 }));
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
   });
 
-  it("has no Next checklist after the last one", async () => {
-    const above = { ...ROW, checklistId: "v0" };
-    server.read.mockResolvedValue({ checklists: [above, ROW], next: null });
-    await show("/admin/card-requests?kind=photos&open=v1");
-    server.read.mockResolvedValue({ checklists: [above], next: null });
+  it("goes round to one above when none is below", async () => {
+    listed(ABOVE, ROW);
+    await show();
+    unlisted(ABOVE);
     await change([]);
-    expect(button("Back to the list")).toBeTruthy();
+    onNext("v0");
+  });
+
+  it("takes the finished one's place in history, so Back skips it and the list is still one step back", async () => {
+    listed(ROW, NEXT);
+    await show("/admin/card-requests?kind=cards");
+    await act(async () => void fireEvent.click(screen.getByRole("radio", { name: "Shared photos" })));
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    unlisted(NEXT);
+    await change([]);
+    onNext();
+    unlisted();
+    server.others.set("v3", []);
+    await change([]);
+    // The last one: the box, and the way back.
+    expect(screen.getByText(DONE)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Next checklist" })).toBeNull();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    await press("Back to the list");
+    expect(url()).toBe("/admin/card-requests?kind=photos");
+    await press("Browser Back");
+    expect(url()).toBe("/admin/card-requests?kind=cards");
+  });
+
+  it("stays put when it was already empty as it opened", async () => {
+    listed(ABOVE, ROW, NEXT);
+    server.photos = [];
+    await show();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    expect(screen.getByText(DONE)).toBeTruthy();
+    const next = button("Next checklist");
+    expect(next.compareDocumentPosition(button("Back to the list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await press("Next checklist");
+    onNext();
+  });
+
+  it("does not offer one finished here as the next while the list still holds it", async () => {
+    listed(ABOVE, ROW, NEXT);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    await change([]);
+    onNext();
+    // One above, already empty as it opens: the first below it in the stale list is the emptied one.
+    server.others.set("v0", []);
+    await act(async () => void fireEvent.click(within(list()).getAllByRole("button", { name: /Bowman/ })[0]));
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v0");
+    await press("Next checklist");
+    onNext();
+  });
+
+  it("opens another that a later reading lists while the finished box is showing", async () => {
+    listed(ROW);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    await change([]);
+    expect(screen.getByText(DONE)).toBeTruthy();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    server.others.set("v3", [photo("z", 5, "front")]);
+    unlisted(NEXT);
+    await press("Try again");
+    onNext();
+  });
+
+  it("moves once the list has answered, with no box in the meantime", async () => {
+    let answer!: (page: unknown) => void;
+    server.read.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    server.others.set("v3", [photo("z", 5, "front")]);
+    await show();
+    await change([]);
+    expect(screen.queryByText(DONE)).toBeNull();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    await act(async () => answer({ checklists: [NEXT], next: null }));
+    onNext();
+  });
+
+  it("keeps the notice and its Undo for the one just left, without going back to it", async () => {
+    listed(ROW, NEXT);
+    await show();
+    fireEvent.click(box("Select all shown"));
+    await press("Reject selected (3)");
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    await said("Rejected 3 photos.");
+    await press("Undo");
+    expect(mutation("undoRejectPhotos")).toHaveBeenCalledWith({ photoIds: ["a", "c", "b"] });
+    await said("Put back 1 photo.");
+    onNext();
+  });
+
+  // The photos leave with the live read, which can land before the mutation answers.
+  it.each([
+    ["approveChecklist", "Approve all (3)", null, "Approved 3 photos.", { approved: 3, dropped: 0, more: false }],
+    ["rejectChecklist", "Reject all (3)", "Yes, reject all", "Rejected 3 photos.", { rejected: 3, more: false, rejectedAt: 111 }],
+  ] as const)("puts the keyboard on the new heading after %s", async (name, press1, press2, words, answered) => {
+    for (const answersFirst of [true, false]) {
+      let answer = () => {};
+      set_(name, vi.fn(() => new Promise((resolve) => (answer = () => resolve(answered)))));
+      listed(ROW, NEXT);
+      server.photos = [photo("a", 13, "front"), photo("b", 27, "front"), photo("c", 13, "back")];
+      await show();
+      button(press1).focus();
+      await press(press1);
+      if (press2) {
+        button(press2).focus();
+        await press(press2);
+      }
+      const settle = () =>
+        act(async () => {
+          answer();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      if (answersFirst) await settle();
+      await change([]);
+      if (!answersFirst) await settle();
+      onNext();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(heading());
+      expect(announced()).toBeNull();
+      await said(words);
+      expect(button("Approve all (1)").getAttribute("aria-disabled")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("leaves the keyboard on a list row it had moved to", async () => {
+    listed(ROW, NEXT);
+    await show();
+    const row = within(list()).getByRole("button", { name: /Bowman/ });
+    row.focus();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(row);
+    expect(announced()?.textContent).toBe(`Opened ${NEXT_NAME}.`);
+  });
+
+  it("says which one opened when the keyboard stays where it was, and says it again next time", async () => {
+    // Reads the same as NEXT, so the second move says the same words.
+    const LAST = { ...NEXT, checklistId: "v4" };
+    listed(ROW, NEXT, LAST);
+    await show();
+    button("Browser Back").focus();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(button("Browser Back"));
+    const status = screen.getByText(`Opened ${NEXT_NAME}.`);
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.className).toContain("sr-only");
+
+    const added: (string | null)[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) record.addedNodes.forEach((node) => added.push(node.textContent));
+    });
+    watch.observe(status, { childList: true });
+    server.others.set("v3", []);
+    await change([]);
+    watch.disconnect();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v4");
+    expect(added).toEqual([`Opened ${NEXT_NAME}.`]);
+
+    // Another one picked by hand: what was said of the last is gone.
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    expect(announced()).toBeNull();
+    // The last one picked again by hand: it isn't said as opened by itself a second time.
+    await act(async () => void fireEvent.click(within(list()).getAllByRole("button", { name: /Bowman/ })[1]));
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v4");
+    expect(announced()).toBeNull();
+  });
+
+  // The app runs in StrictMode, which runs a new review's effects twice.
+  it("says nothing when the heading takes the keyboard, in StrictMode too", async () => {
+    listed(ROW, NEXT);
+    await show(undefined, true);
+    (document.activeElement as HTMLElement).blur();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
+  });
+
+  it("does not say an earlier move again when the heading takes the keyboard on a later one", async () => {
+    listed(ROW, NEXT);
+    await show();
+    button("Browser Back").focus();
+    await change([]);
+    expect(announced()?.textContent).toBe(`Opened ${NEXT_NAME}.`);
+
+    server.photos = [photo("a", 13, "front")];
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    (document.activeElement as HTMLElement).blur();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
+  });
+
+  it("treats one it had opened as picked by hand when it is picked again", async () => {
+    listed(ROW, NEXT);
+    await show();
+    await change([]);
+    onNext();
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    const row = within(list()).getByRole("button", { name: /Bowman/ });
+    row.focus();
+    await act(async () => void fireEvent.click(row));
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
+  });
+
+  it("holds Approve all and Reject all until the one it opened has its photos", async () => {
+    listed(ROW, NEXT);
+    await show();
+    server.others.set("v3", []);
+    server.statuses.set("v3", "LoadingFirstPage");
+    await change([]);
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    expect(screen.getByText("Loading photos…")).toBeTruthy();
+    for (const name of ["Approve all (3)", "Reject all (3)"]) {
+      expect(button(name).getAttribute("aria-disabled")).toBe("true");
+      await press(name);
+    }
+    expect(mutation("approveChecklist")).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    server.statuses.clear();
+    server.others.set("v3", [photo("z", 5, "front")]);
+    await change([]);
+    expect(button("Reject all (1)").getAttribute("aria-disabled")).toBeNull();
+    await press("Approve all (1)");
+    expect(mutation("approveChecklist")).toHaveBeenCalledWith({ checklistId: "v3" });
+  });
+
+  it("does not go round to one finished here while the list still holds it", async () => {
+    listed(ROW, NEXT);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    await change([]);
+    onNext();
+    server.others.set("v3", []);
+    await change([]);
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    expect(screen.getByText(DONE)).toBeTruthy();
+  });
+
+  it("goes round to one finished here once Undo has put its photos back and a later reading lists it", async () => {
+    listed(ROW, NEXT);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    fireEvent.click(box("Select all shown"));
+    await press("Reject selected (3)");
+    onNext();
+    unlisted(ROW, NEXT);
+    await press("Undo");
+    server.others.set("v3", []);
+    await change([photo("a", 13, "front")]);
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    expect(heading().textContent).toBe("2024 Topps Chrome Gold Refractor");
+  });
+
+  it.each([
+    ["one photo's Reject", ["Reject front of #13 Player 13"], false],
+    ["Reject selected", ["Reject selected (1)"], true],
+    ["Approve all", ["Approve all (1)"], false],
+    ["Reject all", ["Reject all (1)", "Yes, reject all"], false],
+  ])("never puts the keyboard back on the finished heading after %s", async (_, presses, selecting) => {
+    // The emptied list and the answer land together.
+    const clears = <T,>(answered: T) =>
+      vi.fn(async () => {
+        server.photos = [];
+        server.listeners.forEach((l) => l());
+        return answered;
+      });
+    set_("approveChecklist", clears({ approved: 1, dropped: 0, more: false }));
+    set_("rejectChecklist", clears({ rejected: 1, more: false, rejectedAt: 111 }));
+    listed(ROW, NEXT);
+    server.photos = [photo("a", 13, "front")];
+    await show();
+    const focus = vi.spyOn(heading(), "focus");
+    if (selecting) fireEvent.click(box("Select all shown"));
+    for (const name of presses) {
+      button(name).focus();
+      await press(name);
+    }
+    onNext();
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("keeps the keyboard in the list when the row it was on goes", async () => {
+    listed(ROW, NEXT);
+    await show();
+    within(list()).getByRole("button", { name: /Topps Chrome/ }).focus();
+    unlisted(NEXT);
+    await change([]);
+    await act(async () => {});
+    onNext();
+    expect(document.activeElement).toBe(list());
   });
 });

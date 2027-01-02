@@ -590,7 +590,7 @@ const setFetch = defineTool({
   name: "set_fetch",
   title: "Fetch a set's marketplace lists",
   description:
-    "Start the set's marketplace fetch, the Fetch step: it asks the marketplaces for the set's lists and then for each line, and goes on with no one watching. It returns at once; poll set_setup to see it settle. Safe to repeat. `retryFailed` asks again only the lines that failed (the Retry all button).",
+    "Start the set's marketplace fetch, the Fetch step: it asks the marketplaces for the set's lists and then for each line, and goes on with no one watching. It can store BuySportsCards' lists under the variant types other than Base, Insert and Parallel (Mail-In, Promo and so on), and its variant-type sync can take a BuySportsCards link off a type BuySportsCards no longer returns, leaving a notice. It returns at once; poll set_setup to see it settle. Safe to repeat. `retryFailed` asks again only the lines that failed (the Retry all button).",
   role: "admin",
   scope: "sets:build",
   writes: true,
@@ -1324,7 +1324,7 @@ const setAttributes = defineTool({
   name: "set_attributes",
   title: "Attributes: the grid",
   description:
-    "Read the Attributes grid for a set: its rows in the screen's order (the whole set, the Base, the Base's parallels, then each insert A to Z with its parallels), each with its stored values, the Total Cards the step would offer (`offeredTotal`), and `fieldsOff` (the fields that do not apply to that row). `catalog` lists the attributes a `feature` change may set and `autographFormats` the formats. At most 100 rows a call: when `nextCursor` is not null, call again with it. `ok` is false with a `message` for a row that is not a set.",
+    "Read the Attributes grid for a set: its rows in the screen's order (the whole set, the Base, the Base's parallels, then each insert A to Z with its parallels, then the lists under every other variant type, such as Mail-In and Promo, type by type in set order and A to Z), each with its stored values, the Total Cards the step would offer (`offeredTotal`), and `fieldsOff` (the fields that do not apply to that row). `catalog` lists the attributes a `feature` change may set and `autographFormats` the formats. At most 100 rows a call: when `nextCursor` is not null, call again with it. `ok` is false with a `message` for a row that is not a set.",
   role: "admin",
   scope: "sets:read",
   writes: false,

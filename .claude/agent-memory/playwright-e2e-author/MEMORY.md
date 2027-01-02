@@ -362,3 +362,5 @@
 - [Stuck listing specs](patterns_stuck_listing_specs.md) — NEO-982 refused take-downs and lowerings: DELETE names no card, end() hits the fault, keep the refusal for the next Sync, app-only plants
 - [Same-name teams, two leagues](patterns_same_name_teams_in_two_leagues_spec.md) — NEO-991: wait for "Saved League" before a goto; read-only catalogue player; Card league is the proof
 - [End a stubbed print, inert focus](patterns_end_a_stubbed_print_and_the_inert_focus_hand_off.md) — NEO-1102 stubClosablePrintDialog; rAF focus onto a still-inert page, invisible to jsdom
+- [Simulate Reconcile with tsx](patterns_simulate_reconcile_opening_state_with_tsx.md) — Ready/Pending for a fixture; no Base = nothing kept in Parallels
+- [Reset a real set via the UI](patterns_reset_a_real_set_through_the_ui.md) — fresh-only rerun with no re-seed; AU mark = pink; one-marketplace lists read the slug
