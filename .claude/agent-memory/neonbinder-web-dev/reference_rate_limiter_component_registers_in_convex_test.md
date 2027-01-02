@@ -12,3 +12,5 @@ A new `app.use(component)` needs the tracked `convex/_generated/api.d.ts` regene
 An MCP-style loopback fake: route by `getFunctionName(ref)` (from `convex/server`) on the mock client so one `query` mock can answer a probe query and the tool's function differently.
 
 A `fixed window` with no `start` opens at a random point (`now - Math.random() * period`), so a test that fills one window can roll over mid-run. `vi.spyOn(Math, "random").mockReturnValue(0)` opens it at the first consumption, which also makes `retryAfter` exact.
+
+A `token bucket` refills while a fill-to-refusal loop runs: once the rate is high enough (600 a minute is one token per 100 ms) the "N+1th is refused" call passes. Hold `Date.now` still around the loop and the refused take (NEO-1185).

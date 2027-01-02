@@ -7850,6 +7850,27 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_createdAt", ["createdAt"]),
 
+  /**
+   * NEO-1185: the ONE Clerk session the MCP opened for a user, reused by every request of theirs that
+   * echoes no usable `Mcp-Session-Id` (`mcpSessions.ts`, the only writer; `mcp/session.ts` checks with
+   * Clerk that it is still the user's and active before minting against it). A hosted MCP client may
+   * reconnect around nearly every tool call, and a session per reconnect runs into the sign-in caps.
+   * `userId` is the Clerk user id. Internal only: never in a public return, never in a scheduler arg.
+   * Small: one row per MCP user of the last day or so; the daily sweep ends rows unused for 24 h.
+   *
+   * `sessionId` is absent only while a creator holds the row's claim (`creatingUntil`).
+   * `lastUsedAt` is refreshed at most once an hour, so parallel calls don't conflict on the row.
+   */
+  mcpSessions: defineTable({
+    userId: v.string(),
+    sessionId: v.optional(v.string()),
+    createdAt: v.number(),
+    lastUsedAt: v.number(),
+    creatingUntil: v.optional(v.number()),
+  })
+    .index("by_user", ["userId"])
+    .index("by_lastUsedAt", ["lastUsedAt"]),
+
   setUpJobs: defineTable({
     runId: v.id("setUpRuns"),
     setId: v.id("selectorOptions"),

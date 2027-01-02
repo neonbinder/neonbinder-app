@@ -1,7 +1,7 @@
 /**
  * NEO-940 — the pure side of a Set Up run's executor state (`lib/setUpRunState.ts`) and the three
  * source pins the security sign-off names: the actor is unset in exactly one place (B1), no
- * function takes an actor, a session or a token as an argument except the two allow-listed internal
+ * function takes an actor, a session or a token as an argument except the allow-listed internal
  * session mutations, and the scheduler is only ever handed `{jobId, attempt}` or `{runId}`.
  */
 
@@ -132,6 +132,8 @@ describe("B1: no argument names an actor, a session or a token", () => {
     // The actor's session table's own internal mutations (never public, never scheduled): claim, store,
     // release, detach, restore, retire, retired, dropIfEmpty and markSwept, each against the run's effective actor or the stored id.
     "executorSessions.ts": "claim, store, release, detach, restore, retire, retired, dropIfEmpty, markSwept and the sweep's read",
+    // NEO-1185: the MCP's session table's own internal mutations (never public, never scheduled).
+    "mcpSessions.ts": "store and forget, internal only",
     // The settle outcome shape (`observedActor`).
     "setUpExecutor.ts": "the settle outcome shape",
   };

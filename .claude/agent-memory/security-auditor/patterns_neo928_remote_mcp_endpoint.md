@@ -113,7 +113,7 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   (key / opaque-token verify) cannot be metered by subject; that stays the
   JWT-networkless + length-cap story above. Limiter throw = 503, fail closed.
 - Clerk's sign-in rate limit is per INSTANCE, so a per-user request budget
-  (120/min) is far above what session creation can spend safely: a client that
+  (600/min since NEO-1185, was 120) is far above what session creation can spend safely: a client that
   never echoes `Mcp-Session-Id` opens a session per call. A separate, much
   smaller per-user session-creation budget is the design fix.
 - Stripping invisibles BEFORE `normalizeEntityName` changes tokenisation: the
@@ -134,7 +134,7 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   `convex()` calls in the request throw without retrying. Re-check any new
   caller of `openSession` passes the taker (absent = unlimited).
 - Not metered by the session bucket: the owner lookup GET and the JWT mint on
-  reuse (2 BAPI calls per request, bounded only by the 120/min calls bucket).
+  reuse (2 BAPI calls per request, bounded only by the 600/min calls bucket).
 - A writing tool takes its `writes` token before `convex()`, so a session
   refusal also burns a write token (harmless, but order matters if caps shrink).
 - Limiter throw inside openSession = `{ok:false}` with no retry-after: initialize

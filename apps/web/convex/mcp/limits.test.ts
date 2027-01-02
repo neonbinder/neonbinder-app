@@ -1,6 +1,6 @@
 /**
  * The MCP call limits (NEO-928, D7) against the REAL rate-limiter component
- * registered in convex-test: 120 calls a minute and 30 writes a minute, counted
+ * registered in convex-test: 600 calls a minute and 30 writes a minute, counted
  * per Clerk user AND per credential.
  */
 import { convexTest } from "convex-test";
@@ -49,17 +49,20 @@ const takeSession = (t: ReturnType<typeof newT>, subject: string) =>
 const ME = { subject: "user_a", credentialId: "ak_a" };
 
 describe("takeMcpCall", () => {
-  test("the limits are 120 calls and 30 writes a minute", () => {
-    expect(MCP_CALLS_PER_MINUTE).toBe(120);
+  test("the limits are 600 calls and 30 writes a minute", () => {
+    expect(MCP_CALLS_PER_MINUTE).toBe(600);
     expect(MCP_WRITES_PER_MINUTE).toBe(30);
   });
 
-  test("reads: the 121st call in a minute is refused", async () => {
+  test("reads: the 601st call in a minute is refused", async () => {
     const t = newT();
-    for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) {
-      expect(await take(t, ME, "calls")).toBe(true);
-    }
-    expect(await take(t, ME, "calls")).toBe(false);
+    // The clock is held still: at 600 a minute the bucket refills while the loop runs.
+    await later(0, async () => {
+      for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) {
+        expect(await take(t, ME, "calls")).toBe(true);
+      }
+      expect(await take(t, ME, "calls")).toBe(false);
+    });
   });
 
   test("writes: the 31st write in a minute is refused, while reads still pass", async () => {
@@ -91,8 +94,10 @@ describe("takeMcpCall", () => {
 describe("takeMcpCall refusals", () => {
   test("a refusal carries the limiter's own wait, in whole seconds, at least 1", async () => {
     const t = newT();
-    for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) await take(t, ME, "calls");
-    const refused = await takeFull(t, ME, "calls");
+    const refused = await later(0, async () => {
+      for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) await take(t, ME, "calls");
+      return takeFull(t, ME, "calls");
+    });
     expect(refused.ok).toBe(false);
     if (!refused.ok) {
       expect(Number.isInteger(refused.retryAfterSeconds)).toBe(true);

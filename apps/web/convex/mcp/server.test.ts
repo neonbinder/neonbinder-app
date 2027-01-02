@@ -252,7 +252,7 @@ function fakeDeps(
       sessionsTaken.push(subject);
       return opts.sessionBudget === undefined || sessionsTaken.length <= opts.sessionBudget
         ? { ok: true }
-        : { ok: false, retryAfterSeconds: 17 };
+        : { ok: false, retryAfterSeconds: 17, budget: "mcpSessions" };
     },
     recordUsage: async (subject, event) => {
       usage.push({ subject, event });
@@ -403,6 +403,7 @@ describe("JSON-RPC over POST /mcp", () => {
     }
     const lines = logs.lines.filter((l) => l.includes("mcp_tool_call")).map((l) => JSON.parse(l));
     expect(lines.map((l) => l.reusedSession)).toEqual([true, false]);
+    expect(lines.map((l) => l.from)).toEqual(["echoed", "created"]);
   });
 
   test("an echoed id that stopped being active or owned is re-checked on initialize too", async () => {
@@ -751,6 +752,7 @@ describe("the minted JWT never leaves the process", () => {
         subject: SUBJECT,
         credentialId: KEY_ID,
         reusedSession: false,
+        from: "created",
         ok: true,
       },
       {
@@ -1474,6 +1476,10 @@ describe("a caller who is not an admin", () => {
   });
 });
 
+/** What a refused call is told: the wait, in words. */
+const slowDownText = (wait: string) =>
+  `NeonBinder is receiving calls too quickly from this account. Slow down: wait ${wait}, then carry on with fewer calls.`;
+
 describe("call limits", () => {
   test("an over-limit request is refused before any Clerk session call, whatever the method", async () => {
     for (const body of [
@@ -1488,9 +1494,8 @@ describe("call limits", () => {
       expect(res.status).toBe(429);
       // The limiter's own wait, not a fixed minute.
       expect(res.headers.get("retry-after")).toBe("42");
-      expect(json?.error.message).toMatch(/slow down/i);
-      // No counts, no limiter text, nothing upstream.
-      expect(json?.error.message).not.toMatch(/\d/);
+      // Our words with the same wait; no counts, no limiter text, nothing upstream.
+      expect(json?.error.message).toBe(slowDownText("42 seconds"));
       expect(deps.ran).toEqual([]);
       expect(deps.clients).toHaveLength(0);
       expect(deps.usage).toEqual([]);
@@ -1521,8 +1526,7 @@ describe("call limits", () => {
       );
       expect(res.status).toBe(200);
       expect(json?.result.isError).toBe(true);
-      expect(json?.result.content[0].text).toMatch(/slow down/i);
-      expect(json?.result.content[0].text).not.toMatch(/\d/);
+      expect(json?.result.content[0].text).toBe(slowDownText("42 seconds"));
       expect(deps.ran).toEqual([]);
       expect(deps.usage).toEqual([]);
       expect(logs.lines.some((l) => l.includes("rate_limited"))).toBe(true);
@@ -1564,8 +1568,7 @@ describe("call limits", () => {
     const { res, json } = await callTool("sets_to_build", {}, deps);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("17");
-    expect(json?.error.message).toMatch(/slow down/i);
-    expect(json?.error.message).not.toMatch(/\d/);
+    expect(json?.error.message).toBe(slowDownText("17 seconds"));
     expect(res.headers.get("mcp-session-id")).toBeNull();
     // Only the key was verified: no ticket, no sign-in, no session, no JWT.
     expect(calls).toEqual(["POST https://api.clerk.com/v1/api_keys/verify"]);
@@ -1586,7 +1589,7 @@ describe("call limits", () => {
     const { res, json } = await callTool("sets_to_build", {}, deps);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("8");
-    expect(json?.error.message).toMatch(/slow down/i);
+    expect(json?.error.message).toBe(slowDownText("8 seconds"));
     expect(res.headers.get("mcp-session-id")).toBeNull();
     expect(deps.clients).toHaveLength(0);
     // One sign-in call (the dev-browser token came first), no mint.

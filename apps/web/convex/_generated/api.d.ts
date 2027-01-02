@@ -503,6 +503,7 @@ import type * as mcp_server from "../mcp/server.js";
 import type * as mcp_session from "../mcp/session.js";
 import type * as mcpAccess from "../mcpAccess.js";
 import type * as mcpReport from "../mcpReport.js";
+import type * as mcpSessions from "../mcpSessions.js";
 import type * as mlbHistory from "../mlbHistory.js";
 import type * as mlbPlayerSplit from "../mlbPlayerSplit.js";
 import type * as mlbSync from "../mlbSync.js";
@@ -1130,6 +1131,7 @@ declare const fullApi: ApiFromModules<{
   "mcp/session": typeof mcp_session;
   mcpAccess: typeof mcpAccess;
   mcpReport: typeof mcpReport;
+  mcpSessions: typeof mcpSessions;
   mlbHistory: typeof mlbHistory;
   mlbPlayerSplit: typeof mlbPlayerSplit;
   mlbSync: typeof mlbSync;

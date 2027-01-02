@@ -649,7 +649,8 @@ export async function readClerkUserRole(
 }
 
 /**
- * The strict owner read both `revokeSession` and the Set Up executor's reuse check go through.
+ * The strict owner read `revokeSession`, the Set Up executor's reuse check and the MCP's
+ * `openSession` (NEO-1185) go through.
  * Unlike `lookupOwnedSession` (which folds every non-200 into "none" so a mint caller just creates a
  * session), a Clerk that did not give a plain answer is `"upstream"` here: a 429, 408, 401, 403, a
  * 5xx, an unreachable host or an unparseable body all read as "try again", never as "gone, forget it".

@@ -6864,6 +6864,10 @@ describe("NEO-972: mcpAccess.connectorAddress and setBuilderSkill are admin only
  * `leagues.list` are signed-in reads (empty when signed out); the three actions
  * are `requireAdmin` (pinned in the NEO-906 and NEO-924 blocks above). Nothing in
  * `convex/mcp/` may call a `*As` internal function.
+ *
+ * NEO-1185 adds `session.ts`'s four writes to its own session table
+ * (`mcpSessions`): plumbing for the session a tool runs under, not a tool's read
+ * or write, and the user id they take is the verified caller's.
  */
 describe("NEO-928: the MCP layer calls only public functions", () => {
   test("no file under convex/mcp/ reaches an internal or *As function", () => {
@@ -6878,7 +6882,11 @@ describe("NEO-928: the MCP layer calls only public functions", () => {
       const src = readFileSync(join(__dirname, "mcp", file), "utf8");
       // The two internal hand-offs the MCP schedules: usage (PostHog) and the
       // activity reports to Clerk (no caller data, no secret in their arguments).
-      expect(src, file).not.toMatch(/internal\.(?!(?:posthog\.captureEvent|mcpReport\.send)\b)/);
+      // And session.ts alone may keep the caller's session (NEO-1185).
+      const sessionStore = file === "session.ts" ? "|mcpSessions\\.(?:claim|store|release|forget)" : "";
+      expect(src, file).not.toMatch(
+        new RegExp(`internal\\.(?!(?:posthog\\.captureEvent|mcpReport\\.send${sessionStore})\\b)`),
+      );
       expect(src, file).not.toMatch(/\b\w+As\b\s*[,)]/);
     }
   });
