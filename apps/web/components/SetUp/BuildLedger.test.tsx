@@ -10,6 +10,7 @@ import BuildLedger, {
   CONFIRMING_ROW_BROWSER_OTHER_TEXT,
   CONFIRMING_ROW_BROWSER_TEXT,
   CONFIRMING_ROW_TEXT,
+  RETRY_ALL_KEY,
   deriveBuildRows,
   reasonId,
   skipKey,
@@ -399,5 +400,64 @@ describe("BuildLedger", () => {
       rerender(<BuildLedger rows={rows} tidyAll={tidyAll} actionRefs={actionRefs} />);
       expect(actionRefs.current.get(TIDY_ALL_KEY) ?? null).toBeNull();
     });
+  });
+});
+
+describe("Retry all (NEO-1115)", () => {
+  const press = vi.fn();
+  const retryAll = { label: "Retry all", ariaLabel: "Retry all", onPress: press };
+  const line = (key: string, name: string, state: BuildLedgerRow["state"]): BuildLedgerRow => ({
+    key,
+    name,
+    indented: false,
+    state,
+    text: "Didn't finish",
+  });
+  const oneFailed = [line("1", "Gold", "failed"), line("2", "Red", "queued")];
+  const twoFailed = [line("1", "Gold", "failed"), line("2", "Red", "failed")];
+
+  it("is drawn only once two rows have failed, and presses", () => {
+    press.mockClear();
+    const view = render(<BuildLedger rows={oneFailed} retryAll={retryAll} />);
+    expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
+    view.rerender(<BuildLedger rows={twoFailed} retryAll={retryAll} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    fireEvent.click(button);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  it("sits in the headline beside Tidy Up All, and in actionRefs under its own key", () => {
+    const actionRefs = { current: new Map<string, HTMLButtonElement | null>() };
+    const rows = [...twoFailed, line("3", "Blue", "tidy")];
+    const tidyAll = { label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: vi.fn() };
+    render(<BuildLedger rows={rows} retryAll={retryAll} tidyAll={tidyAll} actionRefs={actionRefs} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.parentElement).toBe(screen.getByRole("button", { name: "Tidy Up All" }).parentElement);
+    expect(actionRefs.current.get(RETRY_ALL_KEY)).toBe(button);
+  });
+
+  it("held, it stays focusable, says why, and presses nothing", () => {
+    press.mockClear();
+    render(<BuildLedger rows={twoFailed} retryAll={{ ...retryAll, disabledReason: "Pick a parallel to copy from first." }} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Pick a parallel to copy from first.",
+    );
+    fireEvent.click(button);
+    expect(press).not.toHaveBeenCalled();
+  });
+
+  it("busy, it says so and presses nothing", () => {
+    press.mockClear();
+    render(<BuildLedger rows={twoFailed} retryAll={{ ...retryAll, busy: true }} />);
+    const button = screen.getByRole("button", { name: "Retry all" });
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(press).not.toHaveBeenCalled();
   });
 });

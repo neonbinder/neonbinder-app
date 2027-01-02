@@ -105,3 +105,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Shrinking a cap fixture can make it vacuous](reference_shrinking_a_cap_fixture_can_make_it_vacuous.md) — re-break the code after; bounds may count per card, not per listed row
 - [Silent zero tests and stub arg traps](reference_silent_zero_test_and_stub_arg_traps.md) — describe.each without its table runs nothing; adapter stubs need waitKey/cacheSetId for link mode
 - [Two-world oracle through the action](pattern_two_world_oracle_through_the_action.md) — seeded scenarios, two stored shapes, diff; mutate to prove it fails; batch ~1000 or OOM
+- [Public surface also pinned in auth guards](reference_public_surface_is_also_pinned_in_auth_guards.md) — publicFunctionAuthGuards.test.ts asserts some modules exact export list; a new mutation reds there

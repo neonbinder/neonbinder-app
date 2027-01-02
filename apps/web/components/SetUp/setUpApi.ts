@@ -197,3 +197,9 @@ export function useRetryJob(): (jobId: Id<"setUpJobs">) => Promise<void> {
     [retry],
   );
 }
+
+/** NEO-1115: Retry all (`setUp.retryAll`): every row that did not finish goes back in the queue. */
+export function useRetryAllJobs(setId: Id<"selectorOptions">): () => Promise<{ retried: number; hasMore: boolean }> {
+  const retryAll = useMutation(api.setUp.retryAll);
+  return useCallback(() => retryAll({ setId }), [retryAll, setId]);
+}

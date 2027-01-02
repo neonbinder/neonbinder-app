@@ -31,6 +31,7 @@ const hoisted = vi.hoisted(() => ({
   attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
   walkCounts: {} as Record<string, number>,
   retry: vi.fn(async () => undefined),
+  retryAll: vi.fn(async (): Promise<{ retried: number; hasMore: boolean }> => ({ retried: 2, hasMore: false })),
   skip: vi.fn(async () => true),
   start: vi.fn(async () => undefined),
   eligibility: { eligible: false, hasRun: true, linking: false } as { eligible: boolean; hasRun: boolean; linking: boolean },
@@ -70,6 +71,7 @@ vi.mock("@/components/SetUp/setUpApi", () => ({
   useSetUpEligibility: () => hoisted.eligibility,
   useSetUpJobStatuses: () => hoisted.jobs,
   useRetryJob: () => hoisted.retry,
+  useRetryAllJobs: () => hoisted.retryAll,
   useSkipJob: () => hoisted.skip,
   useStartBuild: () => hoisted.start,
 }));
@@ -230,6 +232,8 @@ beforeEach(() => {
   hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
   hoisted.walkCounts = {};
   hoisted.retry.mockClear();
+  hoisted.retryAll.mockReset();
+  hoisted.retryAll.mockResolvedValue({ retried: 2, hasMore: false });
   hoisted.skip.mockClear();
   hoisted.start.mockClear();
   hoisted.onRelink.mockClear();
@@ -1140,6 +1144,33 @@ describe("a set with no Base (NEO-791)", () => {
     expect(empty[0].textContent).toBe("Copying from Silver Wave");
   });
 
+  it("holds Retry all while the pick is owed, with Build it's reason", () => {
+    hoisted.plan = PICKABLE;
+    hoisted.jobs = [
+      { ...ROOKIES, status: "failed" },
+      { ...PARALLEL, status: "failed" },
+    ];
+    const ui = () => (
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} facts={props.facts} fetchSettled={hoisted.fetchSettled} />
+      </MemoryRouter>
+    );
+    const view = render(ui());
+    const button = () => screen.getByRole("button", { name: "Retry all" });
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(button().getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Pick a parallel to copy from first.",
+    );
+    fireEvent.click(button());
+    expect(hoisted.retryAll).not.toHaveBeenCalled();
+    // Each row keeps its own Try again.
+    expect(screen.getByRole("button", { name: "Try again for Rookies" }).getAttribute("aria-disabled")).toBeNull();
+    hoisted.plan = PICKED;
+    view.rerender(ui());
+    expect(button().getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText("Pick a parallel to copy from first.")).toBeNull();
+  });
+
   it("shows no pick for a no-Base set with no Parallel type rows to choose from", () => {
     hoisted.plan = { parallels: [], truncated: false, sourcePickable: false };
     renderNoBase();
@@ -1210,5 +1241,105 @@ describe("a set with no Base (NEO-791)", () => {
     const indented = (li: Element) => li.querySelector(".pl-3") !== null;
     expect(items.map(indented)).toEqual([false, true]);
     finish();
+  });
+});
+
+describe("Retry all (NEO-1115)", () => {
+  const failedRows = () => [
+    { ...ROOKIES, status: "failed" as const },
+    { ...PARALLEL, status: "failed" as const },
+  ];
+  const queuedRows = () => failedRows().map((row) => ({ ...row, status: "queued" as const }));
+  const ui = () => (
+    <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+      <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
+    </MemoryRouter>
+  );
+  const button = () => screen.getByRole("button", { name: "Retry all" });
+  const said = () => screen.queryAllByRole("status").map((el) => el.textContent);
+  /** A press whose answer the test hands back when it likes. */
+  const held = () => {
+    let answer: (value: { retried: number; hasMore: boolean }) => void = () => {};
+    hoisted.retryAll.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    return (value: { retried: number; hasMore: boolean }) => act(async () => answer(value));
+  };
+
+  it("is not offered for one failed row", () => {
+    hoisted.jobs = [{ ...ROOKIES, status: "failed" }];
+    render(ui());
+    expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again for Rookies" })).toBeTruthy();
+  });
+
+  it("asks once however often it is pressed, and is busy while it runs", async () => {
+    hoisted.jobs = failedRows();
+    const answer = held();
+    render(ui());
+    fireEvent.click(button());
+    fireEvent.click(button());
+    expect(hoisted.retryAll).toHaveBeenCalledTimes(1);
+    expect(button().getAttribute("aria-busy")).toBe("true");
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+    await answer({ retried: 2, hasMore: false });
+    expect(button().getAttribute("aria-busy")).toBeNull();
+    expect(hoisted.retry).not.toHaveBeenCalled();
+  });
+
+  it("announces the result, and puts focus on the headline when the button goes", async () => {
+    hoisted.jobs = failedRows();
+    const answer = held();
+    const view = render(ui());
+    // The region is there, empty, before the words arrive.
+    expect(said()).toContain("");
+    button().focus();
+    fireEvent.click(button());
+    hoisted.jobs = queuedRows();
+    view.rerender(ui());
+    expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
+    expect(document.activeElement?.textContent).toBe("Building 0 of 2");
+    await answer({ retried: 2, hasMore: false });
+    expect(said()).toContain("Trying 2 rows again.");
+  });
+
+  it("leaves focus alone when the admin has moved it somewhere else", () => {
+    hoisted.jobs = failedRows();
+    held();
+    const view = render(ui());
+    fireEvent.click(button());
+    const done = screen.getByRole("button", { name: "Done" });
+    done.focus();
+    hoisted.jobs = queuedRows();
+    view.rerender(ui());
+    expect(document.activeElement).toBe(done);
+  });
+
+  it.each([
+    [{ retried: 1, hasMore: false }, "Trying 1 row again."],
+    [{ retried: 0, hasMore: false }, "No rows left to try again."],
+    [{ retried: 300, hasMore: true }, "Trying every failed row again."],
+  ])("says %o as %s", async (result, words) => {
+    hoisted.jobs = failedRows();
+    hoisted.retryAll.mockResolvedValue(result);
+    render(ui());
+    await act(async () => {
+      fireEvent.click(button());
+    });
+    expect(said()).toContain(words);
+  });
+
+  it("shows a press that failed, keeps the button, and clears the words on the next press", async () => {
+    hoisted.jobs = failedRows();
+    hoisted.retryAll.mockRejectedValueOnce(new Error("nope"));
+    render(ui());
+    await act(async () => {
+      fireEvent.click(button());
+    });
+    expect(screen.getByRole("alert").textContent).toBe("Retry all didn't go through. Press Retry all to try again.");
+    expect(button().getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button());
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(hoisted.retryAll).toHaveBeenCalledTimes(2);
   });
 });

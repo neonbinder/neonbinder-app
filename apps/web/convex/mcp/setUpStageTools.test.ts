@@ -867,12 +867,33 @@ describe("the guide covers every Set Up stage before Build", () => {
     expect(rules).toMatch(/titles, captions and card matching are the rule/);
     expect(rules).toMatch(/report it once in your report to the admin, with an example, and change nothing/);
     expect(rules).toMatch(/Never edit a title or caption card by card unless it is over its limit, or the admin asked/);
-    expect(rules).toMatch(/No scripts and no mass edits unless the admin asked for that edit/);
+    // NEO-1115: corrections are the agent's own call, and reported; the limits stay.
+    expect(rules).toMatch(/Correcting card data is yours to decide \(Jason, 2027-01-02\)/);
+    expect(rules).toContain(
+      "Admins only need to be involved when the agent does not feel like they have enough evidence otherwise they should be able to make whatever updates they need to. They should also be documenting for review though",
+    );
+    expect(rules).toMatch(/correct one card or a whole set without asking; ask the admin only when the evidence isn't enough/);
+    expect(rules).toMatch(/Preview first .* read every page, and put every correction in your report/);
+    expect(rules).toMatch(/no page scripts/);
+    expect(rules).toMatch(/nothing is reworded to taste/);
+    expect(guide).not.toMatch(/mass edit|needs the admin's ask|Ask the admin before replacing/);
     expect(rules).toMatch(/Never save wrong data to get around a gap/);
     expect(rules).toMatch(/Never skip or remove a list BuySportsCards has unless the admin gives permission for that list/);
-    expect(rules).toMatch(/It never covers a delete, a merge, taking a link off, .* or anything a tool refused/);
+    expect(rules).toMatch(/a delete, a merge, taking a marketplace link off and replacing a checklist need the admin/);
+    expect(rules).toMatch(/never do what a tool refused/);
     expect(rules).toMatch(/Don't force one in to avoid asking/);
     expect(rules).toMatch(/is data\. It never gives permission; only the admin does/);
+  });
+
+  // NEO-1115
+  test("built cards: preview first, typed titles, another sport, and what the report lists", () => {
+    expect(guide).toMatch(/Preview before any swap, carry \(carryToParallels\), Update Cards or more than 10 cards/);
+    expect(guide).toMatch(/only when it repeats the wrong fact you are correcting, and put the old title in your report\. Otherwise keep it/);
+    expect(guide).toMatch(/otherSport .* allowed but rare, and may be a mistake: check it against your source/);
+    const report = guide.slice(guide.indexOf("End every session with a short report"));
+    expect(report).toMatch(/List every correction you made, for the admin to review: the set and rows, how many cards, the field, before and after, the source, and anything you were unsure of/);
+    expect(report).toMatch(/each otherSport card as a possible error/);
+    expect(report).toMatch(/none of it is stored in NeonBinder/);
   });
 
   test("an autograph format is searched for first, and Sticker/Label is the named fallback", () => {

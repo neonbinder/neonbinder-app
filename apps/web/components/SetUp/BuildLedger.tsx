@@ -19,6 +19,9 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  *   Skip          sets a failed row aside (beside Try again): it is not built,
  *                 and counts as finished so the admin can close out.
  *
+ * The headline holds the actions for the whole ledger: Retry all (two or more failed rows,
+ * NEO-1115) and Tidy Up All.
+ *
  * A parallel waits on its parent and starts on its own once the parent is
  * built and tidied. The same look as the Fetch ledger (modules/RunLedger).
  *
@@ -67,6 +70,9 @@ export interface BuildLedgerRow {
   /** NEO-681 (Jason, 2026-11-28): Skip, drawn after `action` on a failed row. Its button sits in `actionRefs` under `skipKey(row.key)`. */
   secondaryAction?: BuildLedgerAction;
 }
+
+/** The `actionRefs` key of the headline's Retry all button. */
+export const RETRY_ALL_KEY = "retry-all";
 
 /** The `actionRefs` key of a row's secondary (Skip) button. */
 export const skipKey = (rowKey: string): string => `${rowKey}:skip`;
@@ -200,6 +206,7 @@ export default function BuildLedger({
   actionRefs,
   headingRef,
   tidyAll,
+  retryAll,
 }: {
   rows: readonly BuildLedgerRow[];
   /** Each row's action button by row key, so the page can focus the first one and hand focus back. */
@@ -212,10 +219,18 @@ export default function BuildLedger({
    * `actionRefs` under `TIDY_ALL_KEY`.
    */
   tidyAll?: BuildLedgerAction;
+  /**
+   * NEO-1115: "Retry all", beside Tidy Up All. Shown only while two or more rows have failed; each
+   * row keeps its own Try again and Skip. `busy` while its press is in flight. Its button sits in
+   * `actionRefs` under `RETRY_ALL_KEY`.
+   */
+  retryAll?: BuildLedgerAction & { busy?: boolean };
 }) {
   const headingId = useId();
   const { total, done, needYou, skipped, finished, heading } = summarizeBuild(rows);
   const skippedText = skipped > 0 ? ` · ${skipped} skipped` : "";
+  const offersTidyAll = tidyAll !== undefined && rows.some((row) => row.state === "tidy");
+  const offersRetryAll = retryAll !== undefined && rows.filter((row) => row.state === "failed").length >= 2;
 
   const focusFirstAction = () => {
     // The first row that needs you and can be acted on now; a row whose button is held (a confirm is saving it) is
@@ -249,21 +264,52 @@ export default function BuildLedger({
           )}
           {!finished && skippedText}
         </p>
-        {tidyAll && rows.some((row) => row.state === "tidy") && (
-          <NeonButton
-            ref={(el: HTMLButtonElement | null) => {
-              actionRefs?.current.set(TIDY_ALL_KEY, el);
-            }}
-            variant="negative"
-            outline
-            size="1"
-            aria-label={tidyAll.ariaLabel}
-            onClick={tidyAll.onPress}
-          >
-            {tidyAll.label}
-          </NeonButton>
+        {(offersRetryAll || offersTidyAll) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {offersRetryAll && (
+              <NeonButton
+                ref={(el: HTMLButtonElement | null) => {
+                  actionRefs?.current.set(RETRY_ALL_KEY, el);
+                }}
+                variant="secondary"
+                outline
+                size="1"
+                aria-label={retryAll.ariaLabel}
+                aria-disabled={retryAll.disabledReason !== undefined || retryAll.busy ? true : undefined}
+                aria-busy={retryAll.busy ? true : undefined}
+                aria-describedby={
+                  retryAll.disabledReason !== undefined ? reasonId(RETRY_ALL_KEY) : retryAll.describedBy
+                }
+                onClick={() => {
+                  if (retryAll.disabledReason !== undefined || retryAll.busy) return;
+                  retryAll.onPress();
+                }}
+              >
+                {retryAll.label}
+              </NeonButton>
+            )}
+            {offersTidyAll && (
+              <NeonButton
+                ref={(el: HTMLButtonElement | null) => {
+                  actionRefs?.current.set(TIDY_ALL_KEY, el);
+                }}
+                variant="negative"
+                outline
+                size="1"
+                aria-label={tidyAll.ariaLabel}
+                onClick={tidyAll.onPress}
+              >
+                {tidyAll.label}
+              </NeonButton>
+            )}
+          </div>
         )}
       </div>
+      {offersRetryAll && retryAll.disabledReason !== undefined && (
+        <p id={reasonId(RETRY_ALL_KEY)} className="mt-1 text-xs text-ink-2 sm:text-right">
+          {retryAll.disabledReason}
+        </p>
+      )}
       <SleeveStrip
         items={rows.map((row) => ({ key: row.key, kind: KIND[row.state], title: `${row.name}: ${row.text}` }))}
       />

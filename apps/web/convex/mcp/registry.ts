@@ -366,7 +366,9 @@ const cardEdit = z.object({
   replaceTypedTitle: z
     .boolean()
     .optional()
-    .describe("Rebuild a title somebody typed, instead of keeping it. Only when the admin said to."),
+    .describe(
+      "Rebuild a title somebody typed, instead of keeping it. Without asking only when it repeats the wrong fact you are correcting (put the old title in your report), or when the admin said to.",
+    ),
   carryToParallels: z
     .boolean()
     .optional()
@@ -409,7 +411,9 @@ export const cardEditInput = {
   replaceTypedTitles: z
     .boolean()
     .optional()
-    .describe("For a swap: rebuild titles somebody typed, instead of keeping them. Only when the admin said to."),
+    .describe(
+      "For a swap: rebuild every title somebody typed, instead of keeping them. Without asking only when each repeats the wrong fact you are correcting (put the old titles in your report), or when the admin said to.",
+    ),
   cursor: LONG_CURSOR,
 };
 
@@ -1188,7 +1192,7 @@ const cardEditPreview = defineTool({
   name: "card_edit_preview",
   title: "Preview corrections to built cards",
   description:
-    "Say what card_edit would do with the same input, writing nothing: each card that would change with its fields, title and caption before and after, every refusal, the typed titles it would keep and the parallels a carry found no single match in. Send exactly one of `edits` (named cards) or `swap` (one team or player for another). Preview before any swap, carry, or more than 10 cards. A call stops after about 20 seconds: when `complete` is false, call again with `continueCursor` and the same input until it is true, and read every page. At most 100 changed cards are listed a call; the rest are counted in `cardsMore`. The preview's cursor is its own: card_edit starts with none.",
+    "Say what card_edit would do with the same input, writing nothing: each card that would change with its fields, title and caption before and after, every refusal, the typed titles it would keep and the parallels a carry found no single match in. Send exactly one of `edits` (named cards) or `swap` (one team or player for another). `otherSport` on a card's `players` or `teams` change means one it puts on the card is of another sport than the set: allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error. Preview before any swap, carry, or more than 10 cards. A call stops after about 20 seconds: when `complete` is false, call again with `continueCursor` and the same input until it is true, and read every page. At most 100 changed cards are listed a call; the rest are counted in `cardsMore`. The preview's cursor is its own: card_edit starts with none.",
   role: "admin",
   scope: "sets:read",
   writes: false,
@@ -1206,7 +1210,7 @@ const cardEditApply = defineTool({
   name: "card_edit",
   title: "Correct built cards",
   description:
-    "Correct the data on built cards from a source: number, teams, a player, print run, RC, relic, case hit, SP, SSP and autograph. It rebuilds titles and captions from the new data and keeps a title or description somebody typed; it never sets a title, so don't use it to reword one. A field that already holds a different value is refused unless that edit says `overwrite`. Sources that disagree don't make the stored value wrong: follow 'When sources disagree'. Never replace a lettered number with digits or NNO because another list numbers it that way. A player swap keeps the card's teams, RC and printed name. Check them for the new player. Send exactly one of `edits` or `swap`, and preview any swap, carry, or more than 10 cards with card_edit_preview first. Correcting the few cards a source shows wrong is normal work; a swap or an edit over many cards needs the admin's ask, with the scope and number of cards stated first. Start with no cursor (never a preview's). When `complete` is false, call again with this tool's `continueCursor` and the same input until it is true; each card is applied or refused on its own.",
+    "Correct the data on built cards from a source: number, teams, a player, print run, RC, relic, case hit, SP, SSP and autograph. It rebuilds titles and captions from the new data and keeps a title or description somebody typed; it never sets a title, so don't use it to reword one. A field that already holds a different value is refused unless that edit says `overwrite`. Sources that disagree don't make the stored value wrong: follow 'When sources disagree'. Never replace a lettered number with digits or NNO because another list numbers it that way. A player swap keeps the card's teams, RC and printed name. Check them for the new player. Send exactly one of `edits` or `swap`, and preview any swap, carry, or more than 10 cards with card_edit_preview first. With enough evidence, correct one card or a whole set without asking; ask the admin only when the evidence isn't enough. Put every correction in your report. `otherSport` on a card's `players` or `teams` change means one it puts on the card is of another sport than the set: allowed but rare, and possibly a mistake. Check it against your source and list each one in your report as a possible error. Start with no cursor (never a preview's). When `complete` is false, call again with this tool's `continueCursor` and the same input until it is true; each card is applied or refused on its own.",
   role: "admin",
   scope: "sets:build",
   writes: true,
@@ -1226,7 +1230,7 @@ const setUpdateCards = defineTool({
   name: "set_update_cards",
   title: "Update Cards: push rows' attributes to their cards",
   description:
-    "Run Update Cards on 1 to 20 parts of a set (rowIds from set_attributes): re-check every card under each against the row's saved attributes and rebuild the titles of the cards that change, keeping any title somebody typed. It previews unless `apply` is true. Over many cards it needs the admin's ask: preview, state the scope and the counts, and ask before you apply. A value a row holds replaces the card's own, so run it before card_edit writes exceptions. A preview returns `toChange` per row and sample `titles` (up to 20, from the first page of each row); an apply returns `updated`. When `complete` is false, call again with `continueCursor` and the same `rowIds` and `apply`. `ok` is false with a `message` for a refusal or a stop; with a `continueCursor` beside it, call again to carry on.",
+    "Run Update Cards on 1 to 20 parts of a set (rowIds from set_attributes): re-check every card under each against the row's saved attributes and rebuild the titles of the cards that change, keeping any title somebody typed. It previews unless `apply` is true: always preview first and read every page. Apply without asking when your evidence is enough, and ask the admin, with the counts, when it isn't. Put every correction in your report. A value a row holds replaces the card's own, so run it before card_edit writes exceptions. A preview returns `toChange` per row and sample `titles` (up to 20, from the first page of each row); an apply returns `updated`. When `complete` is false, call again with `continueCursor` and the same `rowIds` and `apply`. `ok` is false with a `message` for a refusal or a stop; with a `continueCursor` beside it, call again to carry on.",
   role: "admin",
   scope: "sets:build",
   writes: true,

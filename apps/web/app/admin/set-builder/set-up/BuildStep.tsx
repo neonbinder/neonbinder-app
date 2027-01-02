@@ -27,7 +27,7 @@ import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
-import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useRetryAllJobs, useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { setsToBuildReturnPath } from "@/components/SetUp/steps";
 import type { SetUpStepProps } from "./step-types";
 
@@ -41,6 +41,8 @@ import type { SetUpStepProps } from "./step-types";
  *   Tidy Up       the real Tidy Up walk for that row's cards (`?tidy=` and
  *                 `row=` in the URL, so Back and a refresh work).
  *   Try again     builds the row once more.
+ *   Retry all     above the rows, once two or more have failed: Try again for each of them
+ *                 (`setUp.retryAll`, NEO-1115). Held while a parallel pick is owed.
  *   Skip          beside Try again: sets the row aside (its parallels with it).
  *                 It is not built here (the single variant builder can still
  *                 build it later) and counts as finished, so Done unlocks.
@@ -63,6 +65,15 @@ const LINK_REMAINING_LABEL = "Link remaining cards";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
 /** Beside the held Build it while a set with no Base has not said which parallel the others copy from. */
 const PICK_PARALLEL_FIRST_TEXT = "Pick a parallel to copy from first.";
+const RETRY_ALL_LABEL = "Retry all";
+const RETRY_ALL_FAILED_TEXT = "Retry all didn't go through. Press Retry all to try again.";
+
+/** What Retry all says it did. With more pages still to come, the server's count isn't the whole. */
+function retriedText(retried: number, hasMore: boolean): string {
+  if (hasMore) return "Trying every failed row again.";
+  if (retried === 0) return "No rows left to try again.";
+  return `Trying ${retried} ${retried === 1 ? "row" : "rows"} again.`;
+}
 
 /**
  * The ledger as it will be the moment the run exists: one Waiting line for each
@@ -216,6 +227,7 @@ export default function BuildStep({
   const retry = useRetryJob();
   const skip = useSkipJob();
   const start = useStartBuild(setId);
+  const retryAllJobs = useRetryAllJobs(setId);
 
   const [matchingJobId, setMatchingJobId] = useState<Id<"setUpJobs"> | null>(null);
   const closeMatch = useCallback(() => setMatchingJobId(null), []);
@@ -320,6 +332,31 @@ export default function BuildStep({
     },
     [skip],
   );
+  // NEO-1115: Retry all. The ref stops a second press before the busy state has rendered.
+  const retryAllInFlight = useRef(false);
+  // Pressed, and its button not yet seen to go away.
+  const retryAllPressed = useRef(false);
+  const [retryingAll, setRetryingAll] = useState(false);
+  const [retryAllSaid, setRetryAllSaid] = useState("");
+  const [retryAllFailed, setRetryAllFailed] = useState(false);
+  const retryAll = useCallback(async () => {
+    if (retryAllInFlight.current) return;
+    retryAllInFlight.current = true;
+    retryAllPressed.current = true;
+    setRetryingAll(true);
+    setRetryAllSaid("");
+    setRetryAllFailed(false);
+    try {
+      const { retried, hasMore } = await retryAllJobs();
+      setRetryAllSaid(retriedText(retried, hasMore));
+    } catch {
+      retryAllPressed.current = false;
+      setRetryAllFailed(true);
+    } finally {
+      retryAllInFlight.current = false;
+      setRetryingAll(false);
+    }
+  }, [retryAllJobs]);
   const rows = useMemo<BuildLedgerRow[]>(
     () =>
       derived.map(({ job, state, text }) => {
@@ -380,6 +417,16 @@ export default function BuildStep({
     [derived, openTidy, retry, skipRow],
   );
   const summary = summarizeBuild(rows);
+  const failedCount = rows.filter((row) => row.state === "failed").length;
+
+  // Retry all goes once fewer than two rows have failed: if its press is what took the rows away,
+  // focus lands on the ledger's headline rather than nowhere. Focus moved elsewhere is left alone.
+  useEffect(() => {
+    if (!retryAllPressed.current || failedCount >= 2) return;
+    retryAllPressed.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || !at.isConnected) headingRef.current?.focus();
+  }, [failedCount]);
 
   // The skipped row has no button now: focus goes to the next row that needs you
   // (after it, then from the top), else the ledger's headline.
@@ -482,7 +529,26 @@ export default function BuildStep({
           actionRefs={actionRefs}
           headingRef={headingRef}
           tidyAll={{ label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: openTidyAll }}
+          retryAll={{
+            label: RETRY_ALL_LABEL,
+            ariaLabel: RETRY_ALL_LABEL,
+            onPress: () => void retryAll(),
+            busy: retryingAll,
+            ...(pickOwed ? { disabledReason: PICK_PARALLEL_FIRST_TEXT } : {}),
+          }}
         />
+      )}
+
+      {/* NEO-1115: mounted while Retry all is offered, so its words are announced when they arrive. */}
+      {(failedCount >= 2 || retryAllSaid !== "") && (
+        <p role="status" className="sr-only">
+          {retryAllSaid}
+        </p>
+      )}
+      {retryAllFailed && failedCount >= 2 && (
+        <p role="alert" className="text-sm text-neon-pink-text">
+          {RETRY_ALL_FAILED_TEXT}
+        </p>
       )}
 
       {matchRefusal && (

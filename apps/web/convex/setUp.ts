@@ -1499,6 +1499,34 @@ export const report = mutation({
 // retry
 // ---------------------------------------------------------------------------
 
+/** `retry`'s write to one failed job (shared with `retryAll`): back in the queue, its failure gone. */
+async function requeueFailedJob(ctx: MutationCtx, jobId: Id<"setUpJobs">, now: number): Promise<void> {
+  await ctx.db.patch(jobId, {
+    status: "queued",
+    failure: undefined,
+    note: undefined,
+    strandedLaps: undefined,
+    clerkWait: undefined,
+    updatedAt: now,
+  });
+}
+
+/** What follows an admin's retry, once: the run's activity, the actor, the run moved, one pump. */
+async function markRunRetried(
+  ctx: MutationCtx,
+  runId: Id<"setUpRuns">,
+  userId: string,
+  now: number,
+): Promise<void> {
+  const run = await ctx.db.get(runId);
+  if (!run) return;
+  await touchRunActivity(ctx, run, now);
+  // NEO-940 (B1): Retry makes the caller the run's actor (from `requireAdmin`), and the run moved.
+  await stampActor(ctx, run, userId);
+  await ctx.db.patch(run._id, { lastMovedAt: now });
+  await schedulePump(ctx, run._id);
+}
+
 export const retry = mutation({
   args: { jobId: v.id("setUpJobs") },
   returns: v.union(
@@ -1511,23 +1539,74 @@ export const retry = mutation({
     if (!job) return { ok: false as const, reason: "gone" as const };
     if (job.status !== "failed") return { ok: false as const, reason: "notFailed" as const };
     const now = Date.now();
-    await ctx.db.patch(job._id, {
-      status: "queued",
-      failure: undefined,
-      note: undefined,
-      strandedLaps: undefined,
-      clerkWait: undefined,
-      updatedAt: now,
-    });
-    const run = await ctx.db.get(job.runId);
-    if (run) {
-      await touchRunActivity(ctx, run, now);
-      // NEO-940 (B1): Retry makes the caller the run's actor (from `requireAdmin`), and the run moved.
-      await stampActor(ctx, run, userId);
-      await ctx.db.patch(run._id, { lastMovedAt: now });
-      await schedulePump(ctx, run._id);
-    }
+    await requeueFailedJob(ctx, job._id, now);
+    await markRunRetried(ctx, job.runId, userId, now);
     return { ok: true as const };
+  },
+});
+
+/**
+ * One page of `retryAll`: at most `GO_JOBS_PER_PAGE` failed jobs back in the queue. A job written
+ * after `askedAt` failed since the press and is left alone, so a later page never retries it twice
+ * (`requeueFinishedJobs`' own guard).
+ */
+async function requeueFailedPage(
+  ctx: MutationCtx,
+  runId: Id<"setUpRuns">,
+  now: number,
+  askedAt: number,
+): Promise<{ retried: number; hasMore: boolean }> {
+  const rows = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", runId).eq("status", "failed"))
+    .take(GO_JOBS_PER_PAGE + 1);
+  let retried = 0;
+  for (const job of rows.slice(0, GO_JOBS_PER_PAGE)) {
+    if (job.updatedAt > askedAt) continue;
+    await requeueFailedJob(ctx, job._id, now);
+    retried++;
+  }
+  return { retried, hasMore: rows.length > GO_JOBS_PER_PAGE && retried > 0 };
+}
+
+/**
+ * NEO-1115 — the Build step's "Retry all": every failed job of the set's run, each as `retry` puts
+ * it back. No other job is touched. With nothing failed it writes nothing.
+ */
+export const retryAll = mutation({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.object({
+    /** Jobs put back by this call. */
+    retried: v.number(),
+    /** More failed jobs wait; a scheduled page is already putting them back. */
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    const run = await runOfSet(ctx, args.setId);
+    if (!run) return { retried: 0, hasMore: false };
+    const now = Date.now();
+    const page = await requeueFailedPage(ctx, run._id, now, now);
+    if (page.retried === 0) return page;
+    await markRunRetried(ctx, run._id, userId, now);
+    if (page.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.setUp.continueRetryAll, { runId: run._id, askedAt: now });
+    }
+    return page;
+  },
+});
+
+/** The next page of `retryAll`. No identity needed: the first page made the caller the actor. */
+export const continueRetryAll = internalMutation({
+  args: { runId: v.id("setUpRuns"), askedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) return null;
+    const page = await requeueFailedPage(ctx, run._id, Date.now(), args.askedAt);
+    if (page.hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueRetryAll, args);
+    if (page.retried > 0) await schedulePump(ctx, run._id);
+    return null;
   },
 });
 
