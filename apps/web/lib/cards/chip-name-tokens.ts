@@ -6,8 +6,10 @@
  *
  * Jason: the chip letters come out of the card's name the way RC does, and the
  * card keeps the chip. A published checklist and a marketplace both print them
- * in the name, so both strip them (`dropChipTokens`) and claim them
- * (`chipClaimsOf`); otherwise the two names would differ by "LL" alone.
+ * in the name, so both strip them (`takeNameTags`, `./staff-code-tokens`, the
+ * one reader of a name's tags) and claim them; otherwise the two names would
+ * differ by "LL" alone. What is here reads the text beside a name (a note, a
+ * tag column, a team cell) and the chip order.
  *
  * NEO-915 (Jason: "the 13 fixed card-type chips become starting tags"): the
  * chips are tags on the Tags list now. Every reader here takes the tags in force
@@ -21,7 +23,7 @@
  * this list is its client-side copy, as the parser's always was.
  */
 
-import type { NameTagSet } from "./staff-code-tokens";
+import { isOnlyNameTags, takeNameTags, type NameTagSet } from "./staff-code-tokens";
 
 /**
  * The card-type chip tokens, in the order a row carries them. "1ST" is the
@@ -46,12 +48,12 @@ const BOUND_AFTER = "(?=$|[\\s,/;()[\\]{}])";
 type ChipReader = {
   /** Capitals tokens a claim reads (global), or null when no letter chip is on the list. */
   claim: RegExp | null;
-  /** The same tokens without FBC, as a name drops them (global; "1st" and FBC are the marker list's). */
-  drop: RegExp | null;
   /** "1st" in any case, when 1ST is on the list. */
   first: RegExp | null;
   /** The tokens a name may END in, each as the chip it claims. */
   trailing: ReadonlyMap<string, ChipToken>;
+  /** The letter chips on the list, as the set `dropChipTokens` reads a name with. */
+  letters: ReadonlySet<string>;
 };
 
 const readers = new WeakMap<ReadonlySet<string>, ChipReader>();
@@ -61,27 +63,28 @@ function readerOf(tags: NameTagSet): ChipReader {
   if (known) return known;
   const onList = LETTER_CHIPS.filter((token) => tags.has(token));
   const trailing = new Map<string, ChipToken>(onList.map((token) => [token, token as ChipToken]));
-  const dropTokens = [...onList];
+  const claimTokens = [...onList];
   if (tags.has("AS")) {
     trailing.set("ASR", "AS");
-    dropTokens.push("ASR");
+    claimTokens.push("ASR");
   }
-  const claimTokens = [...dropTokens];
   if (tags.has("1ST")) claimTokens.push("FBC");
   const reader: ChipReader = {
     claim:
       claimTokens.length > 0
         ? new RegExp(`${BOUND_BEFORE}(${claimTokens.join("|")})${BOUND_AFTER}`, "g")
         : null,
-    drop:
-      dropTokens.length > 0
-        ? new RegExp(`(^|[\\s,/;()[\\]{}])(?:${dropTokens.join("|")})${BOUND_AFTER}`, "g")
-        : null,
     first: tags.has("1ST") ? new RegExp(`${BOUND_BEFORE}1st${BOUND_AFTER}`, "i") : null,
     trailing,
+    letters: new Set(onList),
   };
   readers.set(tags, reader);
   return reader;
+}
+
+/** The letter chips on the list (every chip but "1ST" that `tags` holds). */
+export function letterChipsOf(tags: NameTagSet): ReadonlySet<string> {
+  return readerOf(tags).letters;
 }
 
 /**
@@ -105,16 +108,6 @@ export function chipClaimsOf(text: string, tags: NameTagSet): string[] {
   return CHIP_ORDER.filter((token) => found.has(token));
 }
 
-/**
- * The tokens `chipClaimsOf` claims (but "1st" and FBC, which the parser's marker
- * list already takes), bounded the same way, as a global pattern whose first
- * group is the boundary; null when no letter chip is on the list. Fresh state
- * per call is not needed: `replace` and `matchAll` reset a global pattern.
- */
-export function chipNameTokensOf(tags: NameTagSet): RegExp | null {
-  return readerOf(tags).drop;
-}
-
 /** One character that `[\s,]` matches. */
 const SPACE_OR_COMMA = /^[\s,]$/;
 
@@ -130,16 +123,17 @@ export function trimEndSpacesAndCommas(text: string): string {
 }
 
 /**
- * NEO-743: a name without the chip tokens printed beside it, the way the
- * parser's marker list takes RC and SP out ("Steve Bartkowski LL" → "Steve
- * Bartkowski", "Checklist 1-132 CL" → "Checklist 1-132"). The chip is still
- * claimed (`chipClaimsOf` reads the raw text). Called on a card's name only,
- * never a team, which claims nothing. A name that is only a chip comes out
- * empty, as a bare "RC" does. NEO-915: only chips on the list come off.
+ * NEO-743: a name without the chip tokens printed beside it ("Steve Bartkowski
+ * LL" → "Steve Bartkowski", "Checklist 1-132 CL" → "Checklist 1-132"). The chip
+ * is still claimed (the claim reads the raw text). Called on a card's name
+ * only, never a team, which claims nothing. A name that is only a chip comes
+ * out empty, as a bare "RC" does. NEO-915: only chips on the list come off.
+ * NEO-1109: read by the one tag reader, so a chip that is the first word of a
+ * name stays ("AS Roma").
  */
 export function dropChipTokens(name: string, tags: NameTagSet): string {
-  const drop = readerOf(tags).drop;
-  const cleaned = drop ? name.replace(drop, "$1") : name;
+  const letters = readerOf(tags).letters;
+  const cleaned = isOnlyNameTags(name, letters) ? "" : takeNameTags(name, letters).name;
   return trimEndSpacesAndCommas(cleaned.replace(/\s+/g, " ").replace(/^[\s,]+/, ""));
 }
 
@@ -183,22 +177,17 @@ export function takeTrailingChipTokens(
 }
 
 /** The tags minus the eleven card-type letters a staff-code run never held (CO was a staff code and stays). */
-const staffOnlySets = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>();
 
 /**
- * NEO-915 — the tag set as the name rule read it BEFORE the card-type letters
- * joined the list: every tag but TC CL LL AS HL RB PS AW DP IR PB. Used for ONE
- * thing, so a team card is judged exactly as origin/main judged it: "Mets TC"
- * and "Royals Team LL" are decided on the text with those letters still on it
- * (`takeTrailingStaffCodes` reads the whole run, the judgement does not).
+ * NEO-915 — the card-type letters that joined the tag list (every chip but CO
+ * and 1ST). Used for ONE thing, so a team card is judged exactly as it was
+ * before: "Mets TC" and "Royals Team LL" are decided on the text with those
+ * letters still on it (`takeNameTags`' `leave`: it reads every tag, the
+ * judgement does not).
  */
-export function withoutCardTypeLetters(tags: NameTagSet): NameTagSet {
-  const known = staffOnlySets.get(tags);
-  if (known) return known;
-  const staffOnly = new Set([...tags].filter((token) => token === "CO" || !LETTER_CHIPS.includes(token)));
-  staffOnlySets.set(tags, staffOnly);
-  return staffOnly;
-}
+export const CARD_TYPE_LETTERS: ReadonlySet<string> = new Set(
+  LETTER_CHIPS.filter((token) => token !== "CO"),
+);
 
 /**
  * NEO-915 — tags as a card stores them: each once, the card-type chips first in

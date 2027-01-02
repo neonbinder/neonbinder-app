@@ -44,6 +44,21 @@ describe("cardPlayerNamesText", () => {
 });
 
 describe("cardNameWithSpellingSwapped (NEO-742)", () => {
+  it("swaps a saved doubled apostrophe for the single one typed over it (NEO-1109)", () => {
+    expect(
+      cardNameWithSpellingSwapped("Ta''Niya Latson MVP", "Ta''Niya Latson", "Ta'Niya Latson"),
+    ).toBe("Ta'Niya Latson MVP");
+  });
+
+  it("leaves a player nobody edited as saved, quotes and all (NEO-1109)", () => {
+    expect(
+      cardNameWithSpellingSwapped('Jackson"Bo" & Bob Smth', 'Jackson"Bo" / Bob Smth', 'Jackson"Bo" / Bob Smith'),
+    ).toBe('Jackson"Bo" & Bob Smith');
+    expect(
+      cardNameWithSpellingSwapped("Riley O''Brien MVP", "Riley O''Brien", "Riley O''Brien"),
+    ).toBeNull();
+  });
+
   it("swaps the fixed spelling and keeps the rest of the name", () => {
     expect(cardNameWithSpellingSwapped("Pete Rsoe MGR", "Pete Rsoe", "Pete Rose")).toBe(
       "Pete Rose MGR",

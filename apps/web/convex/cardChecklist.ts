@@ -1246,6 +1246,12 @@ export const enqueueBscTeamBackfill = internalMutation({
  * answer, not an error: the card already has the thing the operator was being
  * asked about.
  *
+ * ## The team text goes with the answer (NEO-1109)
+ *
+ * A card can hold team text that matched no team (`pendingTeamNames`). "No
+ * team" clears it, as the card editor's No Team does (`updateCard` with
+ * `teamNone`), on a card already stamped too.
+ *
  * ## Idempotent, and does not re-stamp
  *
  * A second call on an already-confirmed card writes nothing and reports
@@ -1254,10 +1260,11 @@ export const enqueueBscTeamBackfill = internalMutation({
  * the checklist (see `valuesDeepEqual`'s note in selectorOptions.ts). It also
  * keeps the audit stamp pointing at whoever actually made the call.
  *
- * `lastUpdated` is deliberately NOT touched. This is suppression bookkeeping,
+ * A stamp alone does NOT touch `lastUpdated`. It is suppression bookkeeping,
  * not card content — the same treatment `teamCheckDoneAt` gets — and bumping
  * it would invalidate the `baseVersion` of a sync review the operator may have
- * open in another tab, turning an unrelated accepted diff stale.
+ * open in another tab, turning an unrelated accepted diff stale. Clearing team
+ * text is card content, so that write does bump it.
  */
 const confirmCardNoTeamArgs = {
   cardId: v.id("cardChecklist"),
@@ -1287,15 +1294,19 @@ export async function confirmCardNoTeamImpl(
   if (row.teamOnCardIds && row.teamOnCardIds.length > 0) {
     return { confirmed: false, stamped: false };
   }
-  if (row.teamNoneConfirmedAt) {
-    if (args.regenerateListing) await regenerateListingNow(ctx, row._id);
-    return { confirmed: true, stamped: false };
-  }
-
+  const stamped = !row.teamNoneConfirmedAt;
   // NEO-556 — the one stamp builder every writer shares.
-  await ctx.db.patch(row._id, stampNoTeam(userId, Date.now()));
+  const patch: Partial<Doc<"cardChecklist">> = stamped ? stampNoTeam(userId, Date.now()) : {};
+  if ((row.pendingTeamNames?.length ?? 0) > 0) {
+    patch.pendingTeamNames = undefined;
+    // NEO-923 — the chips the card now earns, in this same patch.
+    const chips = await autoChipsForPatch(ctx, row, patch, newTeamFormsCache());
+    if (chips) patch.attributes = chips;
+    patch.lastUpdated = Date.now();
+  }
+  if (Object.keys(patch).length > 0) await ctx.db.patch(row._id, patch);
   if (args.regenerateListing) await regenerateListingNow(ctx, row._id);
-  return { confirmed: true, stamped: true };
+  return { confirmed: true, stamped };
 }
 
 export const confirmCardNoTeam = mutation({

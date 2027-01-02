@@ -107,7 +107,7 @@ import {
   splitCardNumberPrefix,
 } from "../../lib/cards/card-number";
 import { nameKey, playersKey } from "../../lib/cards/card-name";
-import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { takeNameTags, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 
 /** One NB card of the insert, reduced to what the key reads. */
 export type LinkableNbCard = {
@@ -220,13 +220,13 @@ type Identity =
  */
 function namesToCompare(printed: readonly string[], nameTags: NameTagSet): string[] {
   const names = printed.map((n) => n.trim()).filter(Boolean);
-  const { name, codes } = takeTrailingStaffCodes(names.join(" / "), nameTags);
-  return codes.length > 0 ? name.split(" / ") : names;
+  const { name, codes } = takeNameTags(names.join(" / "), nameTags);
+  return codes.length > 0 ? name.split(" / ").filter(Boolean) : names;
 }
 
 /** A card's own name, for comparing only, read the same way. */
 function cardNameToCompare(cardName: string, nameTags: NameTagSet): string {
-  return takeTrailingStaffCodes(cardName, nameTags).name;
+  return takeNameTags(cardName, nameTags).name;
 }
 
 function identityOf(card: LinkableNbCard, nameTags: NameTagSet): Identity {

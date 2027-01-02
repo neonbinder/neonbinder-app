@@ -12,6 +12,7 @@
  * The format is meaningful only while the `AU` chip is on.
  */
 
+import { CODE_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
 import { isBareSerialToken, printRunFromToken } from "./bscAttributeTokens";
 
 /** A chip token and the text shown for it. */
@@ -164,14 +165,16 @@ const CLAIMED_TAG_SHAPE = /^(?:[A-Z]{2,}|N)$/;
 /**
  * NEO-915 — is `upper` (trimmed, upper-cased) a tag a source may claim beside
  * the card-type chips: shaped like a name tag (capitals, two or more, or "N")
- * and not one the code table owns (`isCodeAttributeToken`: MGR, RC, SP, ... have
- * their own doors)?
+ * and not one the code table owns (`isCodeAttributeToken`), or (NEO-1109) one of
+ * the code-table letters a name prints (`CODE_NAME_TAGS`: RC, SP, ERR ...),
+ * which comes off the name and has to stay on the card? MGR keeps its own door
+ * (the manager claim).
  */
 export function isClaimableTagToken(upper: string): boolean {
   return (
     upper.length <= CLAIMED_TAG_MAX_LENGTH &&
     CLAIMED_TAG_SHAPE.test(upper) &&
-    !isCodeAttributeToken(upper)
+    ((upper !== "MGR" && CODE_NAME_TAGS.includes(upper)) || !isCodeAttributeToken(upper))
   );
 }
 

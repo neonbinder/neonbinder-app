@@ -6,7 +6,7 @@ import {
   dropChipTokens,
   inChipOrder,
   takeTrailingChipTokens,
-  withoutCardTypeLetters,
+  CARD_TYPE_LETTERS,
 } from "./chip-name-tokens";
 import { STARTING_NAME_TAGS, nameTagSetOf } from "./staff-code-tokens";
 
@@ -106,9 +106,10 @@ describe("the readers take only the chips on the list (NEO-915)", () => {
     expect(takeTrailingChipTokens("Smith LL", none)).toEqual({ name: "Smith LL", chips: [] });
   });
 
-  test("withoutCardTypeLetters is the list as the name rule had it: CO stays, the eleven letters go", () => {
-    const staffOnly = withoutCardTypeLetters(nameTagSetOf(["HC", "TC", "LL", "CO", "ZZ", "MGR"]));
-    expect([...staffOnly].sort()).toEqual(["CO", "HC", "MGR", "ZZ"]);
+  test("CARD_TYPE_LETTERS is the letters a team-card judgement leaves on: every chip but CO and 1ST", () => {
+    expect([...CARD_TYPE_LETTERS].sort()).toEqual(
+      ["AS", "AW", "CL", "DP", "HL", "IR", "LL", "PB", "PS", "RB", "TC"],
+    );
   });
 
   test("inChipOrder: the chips in catalogue order, then the other tags as met, each once", () => {

@@ -356,11 +356,11 @@ describe("walkSlListcards card-type chips are tags (NEO-915)", () => {
     ]);
   });
 
-  test("a chip the admin has forgotten stays on the name, and the run stops at it", async () => {
+  test("a chip the admin has forgotten stays on the name; the other tags still come off (NEO-1109)", async () => {
     const noLl = new Set([...STARTING_NAME_TAGS].filter((token) => token !== "LL"));
     expect(await walk(noLl)).toEqual([
       ["Pat Smith LL", ["Pat Smith"], undefined, undefined],
-      ["Brian Pozos CO LL", ["Brian Pozos CO"], ["HC"], ["HC"]],
+      ["Brian Pozos LL", ["Brian Pozos"], ["CO", "HC"], ["CO", "HC"]],
       ["Mets", undefined, ["TC"], ["TC"]],
       ["Philadelphia Eagles", ["Philadelphia Eagles"], undefined, undefined],
     ]);

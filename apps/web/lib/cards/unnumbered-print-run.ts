@@ -25,26 +25,28 @@ import { MAX_BSC_PRINT_RUN } from "../../convex/lib/bscAttributeTokens";
 
 /**
  * "PR" as its own token (NEO-790: anywhere in the text, not only last), then
- * the number, with or without commas, then the end of the text or whitespace
- * that does not lead into another digit ("PR 25 812" is no run). Global, so
- * every token is found. Linear on a long whitespace run: the leading `\s` is
+ * the number, with or without commas, then the end of the text, whitespace
+ * that does not lead into another digit ("PR 25 812" is no run), or (NEO-1109)
+ * a semicolon, a slash, or a comma that is not part of the number ("PR847,
+ * ERR", "PR847/ERR"; "PR25,812" stays one number). Global, so every token is
+ * found. Linear on a long whitespace run: the leading `\s` is
  * one character, `\s*(?::\s*)?` cannot split the same spaces two ways, and a
  * failed token costs only the whitespace after it.
  */
 const UNNUMBERED_PRINT_RUN_TOKENS =
-  /(?:^|\s)PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?=$|\s+$|\s+[^\s\d])/gi;
+  /(?:^|\s)PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?=$|\s+$|\s+[^\s\d]|[;/]|,(?!\d))/gi;
 
 /**
  * NEO-790: a PR token wrapped in its own brackets ("(PR5493)", "[PR 5493]",
  * "(PR: 5,493)"), the brackets holding the token and nothing else, standing as
- * its own piece (start or whitespace before it; the end, whitespace, "," or
- * ";" after it). Jason: "Brackets around a lone PR token count; the brackets
+ * its own piece (start or whitespace before it; the end, whitespace, ",", ";"
+ * or "/" after it). Jason: "Brackets around a lone PR token count; the brackets
  * go with it." "(Gold PR500)" is a note with a word in it and is not this.
  * Round and square only, each closed by its own kind. Linear: `\s*` runs sit
  * between fixed characters, so the same spaces never split two ways.
  */
 const BRACKETED_PRINT_RUN_TOKENS =
-  /(?:^|\s)(?:\(\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\)|\[\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\])(?=$|[\s,;])/gi;
+  /(?:^|\s)(?:\(\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\)|\[\s*PR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)\s*\])(?=$|[\s,;/])/gi;
 
 /**
  * A whole token that is a print run ("PR5493", "PR 5493", "PR: 5,493", and
@@ -100,6 +102,26 @@ export function readBracketedUnnumberedPrintRun(text: string): {
   return readTokens(text, false);
 }
 
+/** What may follow a token and belongs to nothing once it is gone (NEO-1109). */
+const DANGLING = new Set([",", ";", "/", " ", "\t", "\n"]);
+
+/**
+ * `name` without `from`..`to`, trimmed. NEO-1109: a delimiter that only the
+ * token stood against goes with it ("Trout PR847;" is "Trout", not "Trout;").
+ * Index loops: linear on any run.
+ */
+function withoutSpan(name: string, from: number, to: number): string {
+  const before = name.slice(0, from).trim();
+  const after = name.slice(to);
+  let start = 0;
+  while (start < after.length && DANGLING.has(after[start])) start++;
+  const followedByDelimiter = /^\s*[,;/]/.test(after);
+  if (!followedByDelimiter) return (name.slice(0, from) + after).trim();
+  if (start === after.length) return before;
+  if (before === "") return after.slice(start).trim();
+  return (name.slice(0, from) + after).trim();
+}
+
 function readTokens(
   name: string,
   plain: boolean,
@@ -125,7 +147,7 @@ function readTokens(
   }
   if (found.length === 0) return { name };
   const chosen = found.reduce((a, b) => (b.from > a.from ? b : a));
-  const rest = (name.slice(0, chosen.from) + name.slice(chosen.to)).trim();
+  const rest = withoutSpan(name, chosen.from, chosen.to);
   if (!rest) return { name };
   return { name: rest, unnumberedPrintRun: chosen.run };
 }

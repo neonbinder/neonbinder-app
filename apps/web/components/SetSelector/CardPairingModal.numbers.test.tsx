@@ -22,6 +22,9 @@ import CardPairingModal, {
   type PairingCard,
 } from "./CardPairingModal";
 import type { ChecklistPairAnswer, ChecklistPairRequest } from "./checklist-match-apply";
+import { candidateKey, mergePair, reducer } from "@/convex/lib/matchCards/pairingReducer";
+import { buildPairingResult } from "@/convex/lib/matchCards/pairingConfirm";
+import { serverSeed } from "@/convex/lib/matchCards/serverSeed";
 
 const bscCard = (n: string, name: string): PairingCard => ({
   cardNumber: n,
@@ -281,12 +284,12 @@ describe("the number picker", () => {
     };
     mount({ sources: ["bsc", "checklist"], unmatchedBsc: [card] });
     expandMatched();
-    openPicker("#38A");
-    // 38A and 38a are one number, offered once, as BSC spelt it.
+    openPicker("#38a");
+    // 38A and 38a are one number, offered once, as the checklist spelt it (NEO-1109).
     const radios = Array.from(
-      screen.getByRole("radiogroup", { name: "Number for #38A" }).querySelectorAll('[role="radio"]'),
+      screen.getByRole("radiogroup", { name: "Number for #38a" }).querySelectorAll('[role="radio"]'),
     );
-    expect(radios.map((r) => r.textContent?.replace(/^✓ /, ""))).toEqual(["#38A", "#38"]);
+    expect(radios.map((r) => r.textContent?.replace(/^✓ /, ""))).toEqual(["#38a", "#38"]);
   });
 
   test("an untouched number pick closes at once", () => {
@@ -594,5 +597,96 @@ describe("a number swapped in by a hand link is minted", () => {
     await confirm();
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     expect(confirmedCards(onConfirm)[0]).toMatchObject({ cardNumber: "13b", numberMinted: true });
+  });
+});
+
+describe("NEO-1109 — a hand link whose number differs from the checklist's only by capitals", () => {
+  const half = (card: PairingCard, checklist: string): PairingCard => ({
+    ...card,
+    sourceNumbers: { checklist },
+  });
+
+  test("takes the checklist's spelling and is neither minted nor a number choice", () => {
+    const merged = mergePair(half(bscCard("12a", "Alpha Card"), "12A"), slCard("12a", "Alpha Card"));
+    expect(merged.cardNumber).toBe("12A");
+    expect(merged.numberMinted).toBeUndefined();
+    expect(merged.sourceNumbers).toBeUndefined();
+  });
+
+  test("a real difference is still minted", () => {
+    const merged = mergePair(bscCard("12", "Alpha Card"), slCard("12a", "Alpha Card"));
+    expect(merged).toMatchObject({ cardNumber: "12a", numberMinted: true });
+  });
+});
+
+describe("NEO-1109 — the checklist's capitals against a pair already numbered", () => {
+  /** A pair both marketplaces number "12a". */
+  const pair = (extra: Partial<PairingCard> = {}): PairingCard => ({
+    ...bscCard("12a", "Alpha Card"),
+    platformData: {
+      bsc: { ref: "bsc-12a", setId: "set-1" },
+      sportlots: { ref: "#12a Alpha Card", setId: "884412" },
+    },
+    unmatched: undefined,
+    ...extra,
+  });
+  const seed = (autoMatched: PairingCard, checklistOnly: PairingCard[] = []) =>
+    serverSeed(
+      {
+        autoMatched: [{ card: autoMatched, confidence: 1 }],
+        unmatchedBsc: [],
+        unmatchedSl: [],
+        checklistOnly,
+      },
+      { tags: undefined, checklistSource: true },
+    );
+
+  test("a hand-linked checklist row 12A gives the pair 12A, not minted", async () => {
+    const card = pair();
+    const state = reducer(
+      seed(card, [
+        { cardNumber: "12A", cardName: "Alpha Card", platformData: {}, checklistRowId: "row-0" },
+      ]),
+      { type: "LINK_CHECKLIST", rowIndex: 0, cardKey: candidateKey(card) },
+    );
+
+    const result = await buildPairingResult(state, {
+      resolveChecklistPairs: async (pairs) => pairs.map((p) => ({ cardKey: p.cardKey })),
+    });
+
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.result.cards).toHaveLength(1);
+    expect(result.result.cards[0].cardNumber).toBe("12A");
+    expect(result.result.cards[0].numberMinted).toBeUndefined();
+  });
+
+  test("unlinking a server-paired row leaves the BSC half, which keeps the row, numbered 12A", () => {
+    const card = pair({
+      cardNumber: "12A",
+      sourceNumbers: { bsc: "12a", sportlots: "13", checklist: "12A" },
+      checklistLink: { via: "playerName", confidence: 1, checklistNumber: "12A" },
+    });
+
+    const state = reducer(seed(card), { type: "UNLINK", index: 0 });
+
+    const kept = state.matched.find((m) => m.card.platformData.bsc)!.card;
+    expect(kept.cardNumber).toBe("12A");
+    expect(kept.numberMinted).toBeUndefined();
+  });
+
+  test("picking 12A over SportLots' 13 on a BSC 12a pair does not mint it", () => {
+    const card = pair({
+      cardNumber: "13",
+      sourceNumbers: { bsc: "12a", sportlots: "13", checklist: "12A" },
+    });
+
+    const state = reducer(seed(card), {
+      type: "CHOOSE_NUMBER",
+      cardKey: candidateKey(card),
+      number: "12A",
+    });
+
+    expect(state.matched[0].card.cardNumber).toBe("12A");
+    expect(state.matched[0].card.numberMinted).toBeUndefined();
   });
 });

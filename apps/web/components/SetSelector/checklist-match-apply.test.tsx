@@ -507,11 +507,33 @@ describe("NEO-496 — undoing the server's checklist pair", () => {
 });
 
 describe("NEO-591 — distinctNumbers", () => {
-  test("spellings that differ only in case are one number, the first spelling kept", () => {
+  test("spellings that differ only in case are one number: the checklist's, else the first", () => {
     expect(distinctNumbers({ bsc: "38A", sportlots: "38a", checklist: " 38 " })).toEqual(["38A", "38"]);
-    expect(distinctNumbers({ bsc: "nno", checklist: "NNO" })).toEqual(["nno"]);
+    expect(distinctNumbers({ bsc: "nno", checklist: "NNO" })).toEqual(["NNO"]);
+    expect(distinctNumbers({ bsc: "12a", sportlots: "12A" })).toEqual(["12a"]);
     expect(numbersDifferInText({ bsc: "38A", sportlots: "38a" })).toBe(false);
-    expect(pickedNumber({ bsc: "38A", checklist: "38a" })).toBe("38A");
+    expect(pickedNumber({ bsc: "38A", checklist: "38a" })).toBe("38a");
+  });
+});
+
+describe("NEO-1109 — a number that differs only by capitals", () => {
+  const apply = (own: string, row: string) => {
+    const cards = [card("a", { cardNumber: own, platformData: { bsc: { ref: "a" } } })];
+    return applyChecklistAnswers(cards, [{ cardKey: "a" }], keyOf, new Map([["a", row]]))[0] as Card & {
+      numberMinted?: true;
+      sourceNumbers?: unknown;
+    };
+  };
+
+  test("takes the checklist's spelling and is neither minted nor a number choice", () => {
+    const out = apply("12a", "12A");
+    expect(out.cardNumber).toBe("12A");
+    expect(out.numberMinted).toBeUndefined();
+    expect(out.sourceNumbers).toBeUndefined();
+  });
+
+  test("a real difference is still swapped in and minted", () => {
+    expect(apply("12", "12a")).toMatchObject({ cardNumber: "12a", numberMinted: true });
   });
 });
 
