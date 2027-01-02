@@ -39,7 +39,6 @@ import {
   setBuilderReady,
   syncChecklistButton,
 } from "../../support/set-builder";
-import { expectKeptLists } from "../../support/set-up-wizard";
 import { settleWalkAfterCommit } from "../../support/tidy-walk";
 
 /** Short names throughout: a title over 80 would open Card titles, which is another spec's. */
@@ -135,12 +134,16 @@ test(
     await preview.getByRole("button", { name: "Save checklist" }).click();
     await expect(preview).toBeHidden();
 
-    // The Inserts column's first visit opens with the section kept, the checklist being the only source
-    // (NEO-1108); saved, it is a row linked to it.
+    // The Inserts column's first visit opens with the checklist's sections kept, the checklist being the
+    // only source (NEO-1108). The plain one is taken out; the parallel's, saved, is a row linked to it.
     await selectOrCreate(page, "Variant Types", "Insert", { via: "list" });
     const reconcile = page.getByRole("dialog", { name: "Reconcile Inserts" });
     await expect(reconcile).toBeVisible();
-    await expectKeptLists(reconcile, [{ section: PARALLEL, name: PARALLEL }]);
+    const keptName = (name: string) => reconcile.getByRole("textbox", { name: `NeonBinder set name for ${name}`, exact: true });
+    await expect(keptName(SUBSET)).toHaveValue(SUBSET);
+    await expect(keptName(PARALLEL)).toHaveValue(PARALLEL);
+    await reconcile.getByRole("button", { name: `Remove set ${SUBSET}`, exact: true }).click();
+    await expect(keptName(SUBSET)).toHaveCount(0);
     await reconcile.getByRole("button", { name: /^Save 1 set/ }).click();
     await expect(reconcile).toBeHidden();
     await expect(columnOption(page, "Inserts", PARALLEL)).toBeVisible();
