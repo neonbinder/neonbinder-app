@@ -1202,7 +1202,7 @@ const cardEditApply = defineTool({
   name: "card_edit",
   title: "Correct built cards",
   description:
-    "Correct the data on built cards from a source: number, teams, a player, print run, RC, relic, case hit, SP, SSP and autograph. It rebuilds titles and captions from the new data and keeps a title or description somebody typed; it never sets a title, so don't use it to reword one. A field that already holds a different value is refused unless that edit says `overwrite`. Send exactly one of `edits` or `swap`, and preview any swap, carry, or more than 10 cards with card_edit_preview first. Start with no cursor (never a preview's). When `complete` is false, call again with this tool's `continueCursor` and the same input until it is true; each card is applied or refused on its own.",
+    "Correct the data on built cards from a source: number, teams, a player, print run, RC, relic, case hit, SP, SSP and autograph. It rebuilds titles and captions from the new data and keeps a title or description somebody typed; it never sets a title, so don't use it to reword one. A field that already holds a different value is refused unless that edit says `overwrite`. Send exactly one of `edits` or `swap`, and preview any swap, carry, or more than 10 cards with card_edit_preview first. Correcting the few cards a source shows wrong is normal work; a swap or an edit over many cards needs the admin's ask, with the scope and number of cards stated first. Start with no cursor (never a preview's). When `complete` is false, call again with this tool's `continueCursor` and the same input until it is true; each card is applied or refused on its own.",
   role: "admin",
   scope: "sets:build",
   writes: true,
@@ -1222,7 +1222,7 @@ const setUpdateCards = defineTool({
   name: "set_update_cards",
   title: "Update Cards: push rows' attributes to their cards",
   description:
-    "Run Update Cards on 1 to 20 parts of a set (rowIds from set_attributes): re-check every card under each against the row's saved attributes and rebuild the titles of the cards that change, keeping any title somebody typed. It previews unless `apply` is true. A value a row holds replaces the card's own, so run it before card_edit writes exceptions. A preview returns `toChange` per row and sample `titles` (up to 20, from the first page of each row); an apply returns `updated`. When `complete` is false, call again with `continueCursor` and the same `rowIds` and `apply`. `ok` is false with a `message` for a refusal or a stop; with a `continueCursor` beside it, call again to carry on.",
+    "Run Update Cards on 1 to 20 parts of a set (rowIds from set_attributes): re-check every card under each against the row's saved attributes and rebuild the titles of the cards that change, keeping any title somebody typed. It previews unless `apply` is true. Over many cards it needs the admin's ask: preview, state the scope and the counts, and ask before you apply. A value a row holds replaces the card's own, so run it before card_edit writes exceptions. A preview returns `toChange` per row and sample `titles` (up to 20, from the first page of each row); an apply returns `updated`. When `complete` is false, call again with `continueCursor` and the same `rowIds` and `apply`. `ok` is false with a `message` for a refusal or a stop; with a `continueCursor` beside it, call again to carry on.",
   role: "admin",
   scope: "sets:build",
   writes: true,
