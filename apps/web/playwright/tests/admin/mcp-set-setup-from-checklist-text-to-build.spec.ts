@@ -15,7 +15,8 @@
 //   3. Map Base: `set_base_options` offers the checklist's BASE CARDS preselected; `set_base_map`
 //      with exactly its preselected picks links it (the options then read it linked).
 //   4. Reconcile Inserts and Reconcile Parallels: `set_reconcile_options` (the dialog as it opens,
-//      the checklist sections Pending), `set_reconcile_preview` (what a save would store, nothing
+//      the checklist's lists already kept, none saved: it is the only source, NEO-1108),
+//      `set_reconcile_preview` with no actions (what a save would store, nothing
 //      refused), `set_reconcile_save`: STARS and STARS GOLD become the inserts `Stars` and `Stars
 //      Gold`, BASE CARDS RED the Base parallel `Base Cards Red`.
 //   5. Group Parallels: `set_group_options` suggests Stars Gold and Stars Red under Stars (equal
@@ -34,7 +35,7 @@
 // Builder show the built cards. Back steps through the wizard's views (navigation lives in the URL).
 //
 // R2: every stage is read before it is written (the preview writes nothing; the Base reads
-// unlinked; the sections read Pending; no row is grouped; no autograph format; no build row), so a
+// unlinked; the lists read kept but unsaved; no row is grouped; no autograph format; no build row), so a
 // tool that answers ok and writes nothing goes red at the read after it.
 //
 // NO MARKETPLACE IDS, ON PURPOSE (R7a): nothing beneath the set carries a marketplace id, so every
@@ -123,7 +124,7 @@ type Item = { handle: string; name: string };
 type ReconcileOptions = {
   ok: boolean;
   kind: string;
-  dialog?: { sets: Array<{ title: string; saved: boolean }>; pending: { checklist: Item[]; bsc: Item[]; sportlots: Item[] } };
+  dialog?: { sets: Array<{ title: string; saved: boolean; links: { checklist: Item[] } }>; pending: { checklist: Item[]; bsc: Item[]; sportlots: Item[] } };
 };
 type GroupInsert = { rowId: string; name: string; cardCount?: number; parallels: Array<{ name: string }>; suggestedParentRowId?: string };
 type AttrRow = {
@@ -384,10 +385,14 @@ test(
       const reconcile = async (which: "inserts" | "parallels", made: Array<{ section: string; row: string }>) => {
         const opened = (await client.call("set_reconcile_options", { setId, which })) as ReconcileOptions;
         expect(opened, `${which} opens the dialog on the checklist's sections`).toMatchObject({ ok: true, kind: "open" });
-        const pending = opened.dialog!.pending.checklist;
-        expect(pending.map((i) => i.name).sort()).toEqual(made.map((m) => m.section).sort());
-        expect(opened.dialog!.sets, `no ${which} saved yet`).toEqual([]);
-        const actions = [{ type: "PROMOTE_SOLO_MANY", source: "checklist", handles: pending.map((i) => i.handle) }];
+        // The checklist is the only source with lists, so they open kept (NEO-1108): each a set of its
+        // own, none saved yet, nothing Pending. The save then needs no actions.
+        const setsOf = (o: ReconcileOptions) =>
+          (o.dialog?.sets ?? []).map((s) => [s.title, s.saved, s.links.checklist.map((i) => i.name).join()]).sort();
+        const lists = (saved: boolean) => made.map((m) => [m.row, saved, m.section]).sort();
+        expect(setsOf(opened), `the ${which} lists open kept, none saved yet`).toEqual(lists(false));
+        expect(opened.dialog!.pending, `nothing of ${which} is Pending`).toMatchObject({ checklist: [], bsc: [], sportlots: [] });
+        const actions: Json[] = [];
         const dry = (await client.call("set_reconcile_preview", { setId, which, actions })) as {
           ok: boolean;
           dryRun: boolean;
@@ -400,11 +405,13 @@ test(
           made.map((m) => [m.row, false, 1]).sort(),
         );
         const still = (await client.call("set_reconcile_options", { setId, which })) as ReconcileOptions;
-        expect(still.dialog?.sets, "the preview stored nothing").toEqual([]);
+        expect(setsOf(still), "the preview stored nothing").toEqual(lists(false));
         const saved = await client.call("set_reconcile_save", { setId, which, actions });
         expect(saved).toMatchObject({ ok: true, dryRun: false, wrote: true, unfinished: false });
         const reread = (await client.call("set_reconcile_options", { setId, which })) as ReconcileOptions;
-        expect(reread.dialog?.pending.checklist ?? [], `nothing of ${which} is Pending now`).toEqual([]);
+        // The lists read kept before the save too, so `saved` is what proves the write (R2).
+        expect(setsOf(reread), `the ${which} are saved, each linked to its section`).toEqual(lists(true));
+        expect(reread.dialog!.pending.checklist, `nothing of ${which} is Pending now`).toEqual([]);
       };
       await reconcile("inserts", [SECTIONS.stars, SECTIONS.gold, SECTIONS.starsRed, SECTIONS.icons]);
       await reconcile("parallels", [SECTIONS.red]);

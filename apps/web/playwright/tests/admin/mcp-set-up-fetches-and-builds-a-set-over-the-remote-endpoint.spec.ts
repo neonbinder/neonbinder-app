@@ -49,7 +49,7 @@
 // KEPT: `BASE CARDS` (#1 Gunnar Henderson, #2 Colt Keith), `STARS` (#SC-1 Gunnar Henderson,
 // #SC-2 Colt Keith) and `STARS GOLD` (#SC-1 Gunnar Henderson, #SC-3 Aaron Judge), each `No Team`
 // (a claim, so no card is asked anything and every row builds clean; the seed holds each name once,
-// read only). Map Base links BASE CARDS; Reconcile inserts makes the inserts `Stars` and `Stars
+// read only). Map Base links BASE CARDS; Reconcile inserts keeps the inserts `Stars` and `Stars
 // Gold`; Group Parallels saves its suggestion, Stars Gold under Stars (equal counts, NEO-854);
 // `set_build` COMMITS the six cards, which are DELETED at the end so
 // no catalogue player keeps a card here. The set, its rows, its checklist and its finished run stand
@@ -63,7 +63,7 @@ import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../..
 import { type Json, MCP_BUDGET, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
 import { setChecklistPanel } from "../../support/published-checklist";
 import { columnOption, columnSelection, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
-import { buildResults, expandReady, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { buildResults, expectKeptLists, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 
 test.use({ screenshot: "off", trace: "off" });
 
@@ -149,17 +149,10 @@ test(
       await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
       await setUpNext(page).click();
 
-      // Map Base saves its lone pre-pick, BASE CARDS, and goes on (NEO-724) to Reconcile inserts.
+      // Map Base saves its lone pre-pick, BASE CARDS, and goes on (NEO-724) to Reconcile inserts,
+      // where STARS and STARS GOLD open kept as their own inserts (NEO-1108).
       await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-      for (const s of [INSERT, PARALLEL]) {
-        await page
-          .getByRole("button", { name: `Make its own set from checklist section: ${s.section}`, exact: true })
-          .click();
-      }
-      await expandReady(page);
-      for (const s of [INSERT, PARALLEL]) {
-        await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${s.name}`, exact: true })).toBeVisible();
-      }
+      await expectKeptLists(page, [INSERT, PARALLEL]);
       await expect(setUpNext(page, "Save 2 sets")).not.toHaveAttribute("aria-disabled", "true");
       await setUpNext(page, "Save 2 sets").click();
 

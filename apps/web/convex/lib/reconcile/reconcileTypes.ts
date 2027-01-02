@@ -125,6 +125,11 @@ export type ReconcileChecklist = {
     confidence: number;
   }>;
   /**
+   * NEO-1108 — sections whose exact or same-words name tied between targets
+   * (e.g. two saved rows). They are not kept by default. Absent: no ties.
+   */
+  tiedSectionKeys?: string[];
+  /**
    * Which sections the column lists before "Show all checklist sections":
    * `base-child` for the Parallels dialog (the Base's coloured runs),
    * `other` for an Inserts dialog, `all` for a type with no kind.

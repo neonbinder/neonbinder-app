@@ -169,8 +169,9 @@ describe("VariantForm presentation", () => {
   });
 
   it("leaves the SportLots Pending column off Reconcile while SportLots is paused, in both presentations (Jason, 2026-11-26)", async () => {
+    // A BSC item keeps something Pending, so the columns are on screen (NEO-1108: a checklist alone starts kept).
     mockFetchRawOptions.mockResolvedValue(
-      fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
+      fetchResult({ bsc: [BSC_BOMB], sections: [section("FUTURE STARS")], skippedSides: ["sportlots"] }),
     );
     const sportsLotsColumn = () => screen.queryByRole("heading", { name: /^SportLots/i });
     for (const presentation of ["embedded", undefined] as const) {
@@ -266,8 +267,10 @@ describe("VariantForm presentation", () => {
   it("embedded Inserts: the section filter is production's (no default Show all)", async () => {
     mockFetchRawOptions.mockResolvedValue(
       fetchResult({
+        // Two sources, so the sections stay Pending (NEO-1108).
+        bsc: [{ value: "Red", platformValue: "red" }],
         sections: [section("Base Red", "base-child"), section("Bomb Squad")],
-        skippedSides: ["bsc", "sportlots"],
+        skippedSides: ["sportlots"],
       }),
     );
     await renderPresented("embedded");

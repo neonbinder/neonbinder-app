@@ -634,6 +634,7 @@ function dialogOf(g: Gathered): DialogProps {
         sections: result.checklist.sections,
         matches: result.checklist.matches,
         rowLinks: result.checklist.rowLinks,
+        tiedSectionKeys: result.checklist.tiedSectionKeys,
         scope: checklistScope,
       }
     : undefined;

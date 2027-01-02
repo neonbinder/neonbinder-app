@@ -206,6 +206,31 @@ describe("ReconciliationModal — an empty Pending folds to its header (NEO-724)
   });
 });
 
+describe("ReconciliationModal — removing a set in the wizard keeps focus (NEO-1108 a11y)", () => {
+  const press = async (name: string) => {
+    const button = screen.getByRole("button", { name: `Remove set ${name}` });
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+  };
+
+  test("next set's button, then the Ready toggle once none is left, with the removal spoken", async () => {
+    renderEmbedded(hostFooter);
+    openReady();
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${BSC_S1.value}` }));
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${SL_COMBINED.value}` }));
+
+    await press(BSC_S1.value);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: `Remove set ${SL_COMBINED.value}` }));
+    expect(screen.getByText(`Removed ${BSC_S1.value}. It is back in Pending.`)).toBeTruthy();
+
+    await press(SL_COMBINED.value);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Ready \(0\)/ }));
+  });
+});
+
 describe("ReconciliationModal — Pending's fold keeps focus and re-folds (NEO-724 a11y)", () => {
   const flushFrame = () =>
     act(async () => {

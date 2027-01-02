@@ -5,7 +5,7 @@
  *
  * `buildTwoTidyRowsInSetUp` is the fixture a ledger-level spec needs and no step-by-step spec
  * reaches: a hand-made set whose Build ends with TWO built rows waiting on Tidy Up, the Base and
- * an insert that the "Reconcile inserts" step made from the pasted checklist's second section.
+ * an insert that the "Reconcile inserts" step kept from the pasted checklist's second section.
  *
  * Every wait is 7 s (R5): the set has no marketplace id, so nothing is fetched, and each step and
  * each row's build is our own work.
@@ -59,6 +59,29 @@ export async function expandReady(scope: Page | Locator): Promise<void> {
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
+/**
+ * A Reconcile step whose only source is the checklist opens with its lists already kept (NEO-1108):
+ * `Ready (N)` counts exactly `lists`, and, unfolded, each holds its name box, with no "Make its own
+ * set" left for its section in Pending. Only the lists of the step's own kind start kept, and only
+ * while no saved row of the step has a checklist link. EXIT: Ready is open, nothing is saved.
+ */
+export async function expectKeptLists(
+  scope: Page | Locator,
+  lists: readonly { section: string; name: string }[],
+): Promise<void> {
+  await expect(
+    scope.getByRole("heading", { name: `Ready (${lists.length})`, exact: true, level: 3 }),
+    "the checklist's lists open kept, in Ready",
+  ).toBeVisible();
+  await expandReady(scope);
+  for (const { section, name } of lists) {
+    await expect(scope.getByRole("textbox", { name: `NeonBinder set name for ${name}`, exact: true })).toHaveValue(name);
+    await expect(
+      scope.getByRole("button", { name: `Make its own set from checklist section: ${section}`, exact: true }),
+    ).toHaveCount(0);
+  }
+}
+
 /** The Build step's ledger. */
 export function buildResults(page: Page): Locator {
   return page.getByRole("list", { name: "Build results" });
@@ -92,9 +115,9 @@ export interface PastedCard {
  * a sport with no lookup, with no team part, makes a card pink on two counts (an unknown player, no
  * team); a line naming a player and a team the caller made first links both at the build (the
  * caller's own fixture decides what that card reads). The build asks nothing first. Map Base, reached by
- * Next, saves its lone pre-pick `BASE CARDS` itself and goes on (NEO-724); "Reconcile inserts" makes
- * the insert section its own set (the insert
- * `insert.name`, the product's Title Case of the section); Group Parallels and Attributes go on
+ * Next, saves its lone pre-pick `BASE CARDS` itself and goes on (NEO-724); "Reconcile inserts" opens
+ * with the insert section already kept as its own set (NEO-1108; the insert
+ * `insert.name`, the product's Title Case of the section) and saves it; Group Parallels and Attributes go on
  * unchanged; Build it builds both rows (one checklist job at a time).
  *
  * Contract: ENTRY signed in, the Set Builder ready. EXIT on the Build step; "Tidy Up for Base" and
@@ -154,15 +177,8 @@ export async function buildTwoTidyRowsInSetUp(
   // empty Insert type leaves Reconcile inserts unchecked, so that is where it lands. ══
   await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
 
-  // ══ Reconcile inserts: the second section becomes its own insert ══
-  const ownSet = page.getByRole("button", {
-    name: `Make its own set from checklist section: ${insert.section}`,
-    exact: true,
-  });
-  await ownSet.click();
-  // NEO-716: Ready starts folded from md up; the new set's title box is inside it.
-  await expandReady(page);
-  await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${insert.name}`, exact: true })).toBeVisible();
+  // ══ Reconcile inserts: the second section opens kept as its own insert (NEO-1108) ══
+  await expectKeptLists(page, [insert]);
   await pressNext(page, "Save 1 set");
 
   // ══ Group Parallels (one insert, nothing to group), then Attributes, unchanged ══

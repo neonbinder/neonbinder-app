@@ -271,6 +271,100 @@ describe("save", () => {
   });
 });
 
+describe("NEO-1104: the lists under the other variant types", () => {
+  /** Mail-In and Promo with lists (set order: Promo first, though made second), and a Proof with none. */
+  async function seedOtherTypes(t: T, w: Awaited<ReturnType<typeof seed>>) {
+    return t.run(async (ctx) => {
+      const row = async (level: "variantType" | "insert", value: string, parentId: SO) =>
+        ctx.db.insert("selectorOptions", { level, value, parentId, platformData: {}, children: [], lastUpdated: NOW });
+      const mailIn = await row("variantType", "Mail-In", w.set);
+      const promo = await row("variantType", "Promo", w.set);
+      const proof = await row("variantType", "Proof", w.set);
+      const redemption = await row("insert", "Redemption", mailIn);
+      const arcade = await row("insert", "Arcade", mailIn);
+      const national = await row("insert", "National", promo);
+      await ctx.db.patch(w.set, { children: [w.base, w.inserts, promo, mailIn, proof] });
+      await ctx.db.patch(mailIn, { children: [redemption, arcade] });
+      await ctx.db.patch(promo, { children: [national] });
+      return { mailIn, promo, proof, redemption, arcade, national };
+    });
+  }
+  const rowsOf = async (t: T, setId: SO) => {
+    const out = await asAdmin(t).query(api.setUpAttributes.grid, { setId });
+    if (!out.ok) throw new Error(out.message);
+    return out.rows;
+  };
+
+  test("after the inserts, by variant type in set order then A to Z; no row for a type with no lists", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const before = await rowsOf(t, w.set);
+    await seedOtherTypes(t, w);
+    const after = await rowsOf(t, w.set);
+    // The set's own rows are exactly what they were; the lists follow them.
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.slice(before.length).map((r) => [r.name, r.role, r.parentRowId ?? null, r.parallelCount])).toEqual([
+      ["National", "insert", null, 0],
+      ["Arcade", "insert", null, 0],
+      ["Redemption", "insert", null, 0],
+    ]);
+    for (const r of after.slice(before.length)) {
+      expect(r.parallelTitles).toBeUndefined();
+      expect(r.fieldsOff).toEqual(["parallelTitles"]);
+      expect(r.autographFormat).toBe("");
+    }
+  });
+
+  test("a type with no lists adds no row", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const before = await rowsOf(t, w.set);
+    await t.run(async (ctx) => {
+      const proof = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Proof",
+        parentId: w.set,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      await ctx.db.patch(w.set, { children: [w.base, w.inserts, proof] });
+    });
+    expect(await rowsOf(t, w.set)).toEqual(before);
+  });
+
+  test("a save on a Mail-In and a Promo list is applied; Self Titled Parallels is refused", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const o = await seedOtherTypes(t, w);
+    const out = await asAdmin(t).action(api.setUpAttributes.save, {
+      setId: w.set,
+      changes: [
+        { rowId: o.redemption, field: "shortName", value: "Mail Away" },
+        { rowId: o.redemption, field: "autographFormat", value: "On Card" },
+        { rowId: o.national, field: "feature", key: "totalCardCount", value: "12" },
+        { rowId: o.national, field: "feature", key: "isProspect", value: "true" },
+        { rowId: o.redemption, field: "parallelTitles", on: true },
+        // The variant type itself is still not a row.
+        { rowId: o.mailIn, field: "shortName", value: "x" },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.results).toEqual([
+      { index: 0, ok: true },
+      { index: 1, ok: true },
+      { index: 2, ok: true },
+      { index: 3, ok: true },
+      { index: 4, ok: false, message: DOES_NOT_APPLY_MESSAGE },
+      { index: 5, ok: false, message: NOT_A_ROW_MESSAGE },
+    ]);
+    expect((await rowOf(t, o.redemption))?.metadata?.listingShortName).toBe("Mail Away");
+    expect((await rowOf(t, o.redemption))?.features?.autographFormat).toBe("On Card");
+    expect((await rowOf(t, o.redemption))?.metadata?.parallelsNameThemselves).toBeUndefined();
+    expect((await rowOf(t, o.national))?.features).toMatchObject({ totalCardCount: "12", isProspect: "true" });
+  });
+});
+
 describe("the caps match the mutations", () => {
   test("the text cap is the mutation's", () => {
     expect(ATTRIBUTE_TEXT_MAX).toBe(FEATURE_TEXT_MAX);

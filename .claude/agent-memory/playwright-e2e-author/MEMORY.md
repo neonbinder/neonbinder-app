@@ -363,3 +363,5 @@
 - [Same-name teams, two leagues](patterns_same_name_teams_in_two_leagues_spec.md) — NEO-991: wait for "Saved League" before a goto; read-only catalogue player; Card league is the proof
 - [End a stubbed print, inert focus](patterns_end_a_stubbed_print_and_the_inert_focus_hand_off.md) — NEO-1102 stubClosablePrintDialog; rAF focus onto a still-inert page, invisible to jsdom
 - [Parallel from its section, left-out cards](patterns_parallel_from_section_and_left_out_fixtures.md) — NEO-1107: foil CSV for runs, variation in the section, Unlink+Remove, Card titles dialog, plant --expect self-match
+- [Simulate Reconcile with tsx](patterns_simulate_reconcile_opening_state_with_tsx.md) — Ready/Pending for a fixture; no Base = nothing kept in Parallels
+- [Reset a real set via the UI](patterns_reset_a_real_set_through_the_ui.md) — fresh-only rerun with no re-seed; AU mark = pink; one-marketplace lists read the slug
