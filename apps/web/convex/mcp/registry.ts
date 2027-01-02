@@ -371,7 +371,7 @@ const cardEdit = z.object({
     .boolean()
     .optional()
     .describe(
-      "Also write everything in `set` to the one matching card in each parallel. For what parallels share: number, teams, player, RC. Never print run, SP, SSP or case hit; those belong to each parallel.",
+      "Also write everything in `set` to the one matching card in each parallel. For what parallels share: number, teams, player, RC. Never print run, SP, SSP or case hit; those belong to each parallel. Relic and autograph only when a source shows the parallels have them.",
     ),
 });
 

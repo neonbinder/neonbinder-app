@@ -373,6 +373,7 @@ Built cards
 - carryToParallels also writes everything in set to the one matching card in
   each parallel. It is for what parallels share: number, teams, player, RC.
   Never print run, SP, SSP or case hit; those belong to each parallel.
+  Relic and autograph only when a source shows the parallels have them.
   notCarried lists what it left: name those cards by id, or report them.
 - A new card number is written to every card in the edit's cardIds. Different
   numbers need separate edits.
