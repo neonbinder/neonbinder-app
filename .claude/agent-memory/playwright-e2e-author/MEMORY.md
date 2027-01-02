@@ -364,3 +364,5 @@
 - [End a stubbed print, inert focus](patterns_end_a_stubbed_print_and_the_inert_focus_hand_off.md) — NEO-1102 stubClosablePrintDialog; rAF focus onto a still-inert page, invisible to jsdom
 - [Simulate Reconcile with tsx](patterns_simulate_reconcile_opening_state_with_tsx.md) — Ready/Pending for a fixture; no Base = nothing kept in Parallels
 - [Reset a real set via the UI](patterns_reset_a_real_set_through_the_ui.md) — fresh-only rerun with no re-seed; AU mark = pink; one-marketplace lists read the slug
+- [MCP read-back and edit tools](patterns_mcp_read_back_and_edit_tools_spec.md) — NEO-1115: two one-card rows prove every filter; `defaultPrintRun` makes the blue question; preview plants
+- [Empty Base beside a built parallel](patterns_empty_base_beside_a_built_parallel.md) — NEO-1138: reached through "Continue set up" after a card is added by hand

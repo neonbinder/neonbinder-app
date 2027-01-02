@@ -26,6 +26,18 @@
 // set, its rows, the pick, the cards and the run stand (per attempt, read by no other spec).
 // Re-runnable without a re-seed.
 //
+// AN EMPTY BASE COUNTS AS NO BASE (NEO-1138), on a second set, `sne<token>`: a Base type with no card
+// and nothing to fill it, beside a Parallel type with Gold and Blue. While no parallel holds a card
+// the Base is still the one to copy from: Build it is free, asks nothing, and ends "Base: Built 0
+// cards" with Gold and Blue failed on "Base has no cards yet". Gold then gets a card by hand in the
+// Set Builder (on no team, so nothing holds its copies). Back through "Continue set up", the Build
+// step asks the same question beside the failed rows, each Try again described by it; "Copy from
+// Gold" parks focus on the step's heading and says "Copying from Gold", and Blue's Try again builds
+// Blue with Gold's card, which the Set Builder then lists. Same sport, year and brand as the first
+// set, all by hand, no marketplace id; nothing is deleted.
+// Planted breaks: `convex/baseForParallels.ts` counting every Base reds where the question should come
+// back; `convex/setUp.ts` `takeUpChosenSources` skipping the picked row reds at Blue's "Built 1 card".
+//
 // Every wait is 7 s (R5): nothing here reaches a marketplace.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
@@ -36,6 +48,7 @@ import {
   drillToCustomSet,
   setBuilderReady,
 } from "../../support/set-builder";
+import { addCardViaForm } from "../../support/cards";
 import { setChecklistPanel } from "../../support/published-checklist";
 import {
   buildResults,
@@ -50,16 +63,21 @@ import {
 const BY_HAND = ["Gold", "Blue"] as const;
 const SOURCE = "Silver";
 const SECTION = "SILVER";
+/** NEO-1138: the parallel of the empty-Base set that holds a list, and its one card. */
+const PICKED = BY_HAND[0];
+const COPY = BY_HAND[1];
+const CARD = { number: "1", name: "Patch" } as const;
 // BaseParallelsBuildSection: PICK_SOURCE_QUESTION; BuildStep: PICK_PARALLEL_FIRST_TEXT.
 const QUESTION = "Which parallel do the others copy from?";
 const PICK_FIRST = "Pick a parallel to copy from first.";
 
 test(
-  "Set Up wizard builds a set with no Base: Map Base is not in this set, Build asks which parallel the others copy from, and the build starts from the pick (NEO-791)",
+  "Set Up wizard builds a set with no Base: Map Base is not in this set, Build asks which parallel the others copy from, and the build starts from the pick; an empty Base beside a built parallel asks the same (NEO-791, NEO-1138)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const SET = `snb${T}`;
+    const EMPTY_BASE_SET = `sne${T}`;
     const PLAYERS = [`Rookie Snbp${T}`, `Rookie Snbq${T}`];
     const footer = setUpFooter(page);
     const rail = page.getByRole("navigation", { name: "Set up steps" });
@@ -159,5 +177,78 @@ test(
     await page.goBack();
     await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+
+    // ══ A SET WHOSE BASE IS EMPTY (NEO-1138): built once, its parallels have nothing to copy ══
+    await page.goto("/set-selector");
+    await expect(setBuilderReady(page)).toBeVisible();
+    await drillToCustomSet(page, env, { set: EMPTY_BASE_SET, variantType: "Parallel" });
+    for (const name of BY_HAND) {
+      await addCustomEntry(page, "Parallels", name, { confirm: "required" });
+      await expect(columnOption(page, "Parallels", name)).toBeVisible();
+    }
+    const emptyBaseSet = { sport: customSport(env), year: "2026", manufacturer: "Topps", set: EMPTY_BASE_SET };
+    await drillToCustom(page, emptyBaseSet);
+    await addCustomEntry(page, "Variant Types", "Base", { confirm: "required" });
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(door).toBeVisible();
+    await door.click();
+    // Set Up opens on its first step not done; nothing is needed on the way, so Build is opened by the rail.
+    const openBuild = async () => {
+      await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
+      await openRail("Checklist");
+      await railStep("Build").click();
+      await expect(setUpStepHeading(page, "Build")).toBeVisible();
+    };
+    await openBuild();
+    // While no parallel holds a card the Base still counts, so nothing is asked (the picker's own precondition).
+    await setUpFooter(page).getByRole("button", { name: "Build it", exact: true, disabled: false }).click();
+    const row = (name: string) => buildResults(page).getByRole("listitem").filter({ hasText: new RegExp(`^${name}: `) });
+    await expect(row("Base")).toHaveText("Base: Built 0 cards");
+    for (const name of BY_HAND) await expect(row(name)).toHaveText(/Didn't finish\. .*Base has no cards yet/);
+    await expect(picker).toHaveCount(0);
+
+    // One parallel gets its list: a card added to Gold by hand, on no team, so nothing holds its copies.
+    await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
+    await expect(setBuilderReady(page)).toBeVisible();
+    await drillToCustom(page, { ...emptyBaseSet, variantType: "Parallel", variant: PICKED });
+    await addCardViaForm(page, {
+      cardNumber: CARD.number,
+      playerName: CARD.name,
+      beforeSubmit: async () => {
+        await page.getByRole("button", { name: "No Team for the new card", exact: true, pressed: false }).click();
+        await expect(page.getByRole("button", { name: "No Team for the new card", exact: true, pressed: true })).toBeVisible();
+      },
+    });
+
+    // ══ BACK IN SET UP: the empty Base no longer counts, so Build asks which parallel to copy from ══
+    await drillToCustom(page, emptyBaseSet);
+    await page.getByRole("link", { name: "Continue set up", exact: true }).click();
+    await openBuild();
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole("radio")).toHaveText([...BY_HAND]);
+    await expect(picker.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Copy from…", exact: true })).toBeDisabled();
+    // The failed rows are still listed, and Try again says what it is waiting for.
+    const tryAgain = page.getByRole("button", { name: `Try again for ${COPY}`, exact: true });
+    await expect(row(COPY)).toHaveText(/Didn't finish/);
+    await expect(tryAgain).toHaveAccessibleDescription(QUESTION);
+    await expectAccessible(page, { label: "Set Up Build step: an empty Base, the pick above the failed rows" });
+
+    // ══ THE PICK, and the copy is built from it ══
+    await picker.getByRole("radio", { name: PICKED, exact: true }).click();
+    await page.getByRole("button", { name: `Copy from ${PICKED}`, exact: true, disabled: false }).click();
+    await expect(page.getByRole("status").filter({ hasText: `Copying from ${PICKED}` })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Build", exact: true, level: 2 })).toBeFocused();
+    await expect(picker).toHaveCount(0);
+    await tryAgain.click();
+    await expect(row(COPY)).toHaveText(`${COPY}: Built 1 card`);
+    await expect(row(PICKED)).toHaveText(`${PICKED}: Built 1 card`);
+    await expectAccessible(page, { label: "Set Up Build step: an empty Base, the copy built from the picked parallel" });
+
+    // The copy holds the picked parallel's card, in the Set Builder.
+    await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
+    await expect(setBuilderReady(page)).toBeVisible();
+    await drillToCustom(page, { ...emptyBaseSet, variantType: "Parallel", variant: COPY });
+    await expect(page.getByRole("button", { name: `Edit card ${CARD.number}, ${CARD.name}`, exact: true })).toBeVisible();
   },
 );
