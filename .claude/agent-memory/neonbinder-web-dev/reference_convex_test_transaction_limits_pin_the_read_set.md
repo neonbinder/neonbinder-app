@@ -52,3 +52,9 @@ batch): indexed three-field prefix passed at `documentsRead: 5`, the batch-wide
 
 Related: [[reference_convex_one_paginate_per_function]],
 [[reference_convex_components_unregistered_in_convex_test]].
+
+**Bytes run out before documents on `selectorOptions`.** A parent row with
+hundreds of `children` is kilobytes, and a per-row helper that reads the parent
+(`resolveBuildSource`) re-reads it for every sibling: a few thousand documents
+can be most of the 16 MiB. Pin `bytesRead` and `databaseQueries` (4,096) beside
+`documentsRead`; resolve rows a page at a time from an action.

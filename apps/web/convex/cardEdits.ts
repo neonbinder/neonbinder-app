@@ -30,10 +30,9 @@ import {
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
-import { CARD_BEARING_LEVELS } from "./cardCounts";
 import { pageCardPlayerLinksForPlayer } from "./cardPlayerLinks";
 import { queueRetitledCardLater } from "./listingTitleRequeue";
-import { resolveBuildSource } from "./parallelChecklistBuild";
+import { MAX_VARIANT_TYPES_PER_SET, resolveBuildSource } from "./parallelChecklistBuild";
 import {
   RESTAMP_MAX_PAGES,
   setCardFeatureImpl,
@@ -45,10 +44,11 @@ import {
   listingInputsForStoredCard,
   newStoredCardReadCache,
 } from "./storedCardTitle";
+import { variantTypeKind } from "./variantRole";
 import { loadTagMap } from "./lib/attributeTagStore";
 import type { AttributeTagMap } from "./lib/attributeTags";
 import { hasAttribute } from "./lib/cardAttributes";
-import { collectDescendantIds, findSetForSelectorOption } from "./lib/selectorAncestry";
+import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
   cardCaptionChangeValidator,
   cardChangeValidator,
@@ -89,6 +89,8 @@ export const CARD_EDIT_LIMITS = {
   budgetMs: 20_000,
   /** Card writes in one mutation. */
   writesPerPage: 10,
+  /** Rows one query asks "is this built from that row?" about. */
+  carryRows: 50,
   /** Player link rows a swap reads at a time. */
   swapLinks: 100,
   /** Cards one read query walks. */
@@ -766,52 +768,110 @@ export const editPage = internalMutation({
   },
 });
 
-/** The rows built from each row of the set, for carrying a correction to them. */
-async function rowsBuiltFrom(ctx: QueryCtx, setId: RowId): Promise<Map<string, RowId[]>> {
-  const built = new Map<string, RowId[]>();
-  const descendants = await collectDescendantIds(ctx, setId);
-  for (const id of descendants) {
-    const row = await ctx.db.get(id);
-    if (!row || !(CARD_BEARING_LEVELS as readonly string[]).includes(row.level)) continue;
-    const resolution = await resolveBuildSource(ctx, row);
-    if (resolution.status !== "ok") continue;
-    const from = built.get(resolution.source._id);
-    if (from) from.push(row._id);
-    else built.set(resolution.source._id, [row._id]);
-  }
-  return built;
+/** Point reads kept for one query: many cards share rows, and a variant type's row is large. */
+function keptRows(ctx: QueryCtx) {
+  const seen = new Map<RowId, Doc<"selectorOptions"> | null>();
+  const get = async (id: RowId) => {
+    let row = seen.get(id);
+    if (row === undefined) {
+      row = await ctx.db.get(id);
+      seen.set(id, row);
+    }
+    return row;
+  };
+  return { db: { get } };
 }
 
-/** For each named card of `edits`, the rows its correction is carried to. Internal. */
+/** For each named card of `edits`, the row its correction is carried from, if it is. Internal. */
 export const editPlan = internalQuery({
   args: { setId: v.id("selectorOptions"), edits: v.array(cardEditValidator) },
   returns: v.array(
     v.object({
       cardId: v.id("cardChecklist"),
       edit: v.number(),
-      carryRowIds: v.array(v.id("selectorOptions")),
+      sourceRowId: v.optional(v.id("selectorOptions")),
     }),
   ),
   handler: async (ctx, args) => {
     await requireSet(ctx, args.setId);
-    const env: EditEnv = { ctx, setId: args.setId, rows: new Map() };
-    const built = args.edits.some((e) => e.carryToParallels)
-      ? await rowsBuiltFrom(ctx, args.setId)
-      : new Map<string, RowId[]>();
-    const out: Array<{ cardId: CardId; edit: number; carryRowIds: RowId[] }> = [];
+    const rows = keptRows(ctx);
+    const sets = new Map<RowId, RowId | undefined>();
+    const out: Array<{ cardId: CardId; edit: number; sourceRowId?: RowId }> = [];
     for (const [index, edit] of args.edits.entries()) {
       for (const cardId of edit.cardIds) {
-        let carryRowIds: RowId[] = [];
-        if (edit.carryToParallels) {
-          const card = await ctx.db.get(cardId);
-          if (card && (await rowOf(env, card.selectorOptionId)).set === args.setId) {
-            carryRowIds = built.get(card.selectorOptionId) ?? [];
-          }
+        let sourceRowId: RowId | undefined;
+        const card = edit.carryToParallels ? await ctx.db.get(cardId) : null;
+        if (card) {
+          const rowId = card.selectorOptionId;
+          if (!sets.has(rowId)) sets.set(rowId, await findSetForSelectorOption(rows, rowId));
+          if (sets.get(rowId) === args.setId) sourceRowId = rowId;
         }
-        out.push({ cardId, edit: index, carryRowIds });
+        out.push({ cardId, edit: index, ...(sourceRowId ? { sourceRowId } : {}) });
       }
     }
     return out;
+  },
+});
+
+/**
+ * The rows that COULD be built from each source row, without asking which are:
+ * the rows under an insert, the rows under each Parallel type when the source is
+ * the Base, and the rows under a Parallel type that picked the source. Never
+ * fewer than `resolveBuildSource` would name; `carryPage` asks it about each.
+ * Internal.
+ */
+export const carryCandidates = internalQuery({
+  args: { setId: v.id("selectorOptions"), sourceRowIds: v.array(v.id("selectorOptions")) },
+  returns: v.array(
+    v.object({
+      sourceRowId: v.id("selectorOptions"),
+      rowIds: v.array(v.id("selectorOptions")),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const rows = keptRows(ctx);
+    let types: Array<Doc<"selectorOptions">> | undefined;
+    const out: Array<{ sourceRowId: RowId; rowIds: RowId[] }> = [];
+    for (const sourceRowId of args.sourceRowIds) {
+      const source = await rows.db.get(sourceRowId);
+      const under: RowId[] = [];
+      if (source?.level === "insert") {
+        under.push(...(source.children ?? []));
+        const type = source.parentId ? await rows.db.get(source.parentId) : null;
+        if (type?.level === "variantType" && type.parallelSourceId === source._id) {
+          under.push(...(type.children ?? []));
+        }
+      } else if (source?.level === "variantType" && variantTypeKind(source) === "base") {
+        types ??= await ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) =>
+            q.eq("level", "variantType").eq("parentId", args.setId),
+          )
+          .take(MAX_VARIANT_TYPES_PER_SET);
+        for (const type of types) {
+          if (variantTypeKind(type) === "parallel") under.push(...(type.children ?? []));
+        }
+      }
+      const rowIds = [...new Set(under)].filter((id) => id !== sourceRowId);
+      if (rowIds.length > 0) out.push({ sourceRowId, rowIds });
+    }
+    return out;
+  },
+});
+
+/** Which of a page of candidate rows are built from `sourceRowId`. Internal. */
+export const carryPage = internalQuery({
+  args: { sourceRowId: v.id("selectorOptions"), rowIds: v.array(v.id("selectorOptions")) },
+  returns: v.array(v.id("selectorOptions")),
+  handler: async (ctx, args) => {
+    const built: RowId[] = [];
+    for (const rowId of args.rowIds) {
+      const row = await ctx.db.get(rowId);
+      if (!row) continue;
+      const resolution = await resolveBuildSource(ctx, row);
+      if (resolution.status === "ok" && resolution.source._id === args.sourceRowId) built.push(rowId);
+    }
+    return built;
   },
 });
 
@@ -1025,6 +1085,32 @@ const pagesOf = <T>(items: readonly T[], size: number): T[][] => {
   return out;
 };
 
+/** The rows built from each source row, resolved a page at a time. */
+async function carryTargets(
+  ctx: ActionCtx,
+  setId: RowId,
+  sourceRowIds: RowId[],
+): Promise<Map<RowId, RowId[]>> {
+  const out = new Map<RowId, RowId[]>();
+  if (sourceRowIds.length === 0) return out;
+  const candidates: Array<{ sourceRowId: RowId; rowIds: RowId[] }> = await ctx.runQuery(
+    internal.cardEdits.carryCandidates,
+    { setId, sourceRowIds },
+  );
+  for (const { sourceRowId, rowIds } of candidates) {
+    const built: RowId[] = [];
+    for (const page of pagesOf(rowIds, CARD_EDIT_LIMITS.carryRows)) {
+      const found: RowId[] = await ctx.runQuery(internal.cardEdits.carryPage, {
+        sourceRowId,
+        rowIds: page,
+      });
+      built.push(...found);
+    }
+    out.set(sourceRowId, built);
+  }
+  return out;
+}
+
 /**
  * Admin: correct built cards. Exactly one of `edits` or `swap`. `dryRun` writes
  * nothing and answers what the apply would. Call again with `continueCursor`
@@ -1074,10 +1160,17 @@ export const edit = action({
           setId: args.setId,
           edits: args.edits,
         });
+        const targets = await carryTargets(ctx, args.setId, [
+          ...new Set(plan.flatMap((p) => (p.sourceRowId ? [p.sourceRowId] : []))),
+        ]);
         // The rows built from a card's row come first, the card itself last: a call
         // that stops part way still finds them by the number the card still holds.
         const units: Unit[] = plan.flatMap((p) => [
-          ...p.carryRowIds.map((carryRowId) => ({ cardId: p.cardId, edit: p.edit, carryRowId })),
+          ...((p.sourceRowId && targets.get(p.sourceRowId)) || []).map((carryRowId) => ({
+            cardId: p.cardId,
+            edit: p.edit,
+            carryRowId,
+          })),
           { cardId: p.cardId, edit: p.edit },
         ]);
         let at = 0;

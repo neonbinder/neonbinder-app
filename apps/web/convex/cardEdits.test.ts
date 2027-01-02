@@ -686,6 +686,174 @@ describe("edit: carryToParallels", () => {
   });
 });
 
+// ─── the carry on a set with no Base ───────────────────────────────────────
+
+describe("edit: carryToParallels from a chosen parallel", () => {
+  test("carries from the row the Parallel type picked, and from no other", async () => {
+    const t = harness();
+    const w = await world(t);
+    await t.run(async (ctx) => {
+      await ctx.db.delete(w.base);
+      const set = (await ctx.db.get(w.set))!;
+      await ctx.db.patch(w.set, { children: set.children!.filter((id) => id !== w.base) });
+      await ctx.db.patch(w.parallels, { parallelSourceId: w.gold });
+    });
+    const gold = await card(t, w, { row: w.gold, number: "3", players: [{ id: w.rose }] });
+    const black = await card(t, w, { row: w.black, number: "3", players: [{ id: w.rose }] });
+    const carried = await edit(t, w, { edits: [{ cardIds: [gold], set: { rookie: true }, carryToParallels: true }] });
+    expect(carried.cards.map((c) => [c.cardId, c.carriedFrom])).toEqual([
+      [black, gold],
+      [gold, undefined],
+    ]);
+    const other = await edit(t, w, { edits: [{ cardIds: [black], set: { relic: true }, carryToParallels: true }] });
+    expect(other).toMatchObject({ counts: { applied: 1 }, notCarried: [] });
+    expect((await get(t, gold)).attributes).toEqual(["RC"]);
+  });
+});
+
+// ─── the carry on a large set ──────────────────────────────────────────────
+
+/**
+ * Convex allows a function 32,000 documents read, 16 MiB read and 4,096 reads
+ * from the database. A carry must stay under a quarter of each on a set of 500
+ * rows. Resolving every row in one query read 2,715 documents and 12 MB with
+ * 1,915 database reads (2,914 / 12 MB / 2,114 for 200 cards), so the rows are
+ * resolved a page at a time and only those that could copy from the card's row.
+ */
+describe("edit: carryToParallels on a 500-row set", () => {
+  const QUARTER = { documentsRead: 8_000, bytesRead: 4 * 1024 * 1024, databaseQueries: 1_024 };
+  const UNDER_BASE = 400;
+  const UNDER_INSERT = 100;
+
+  async function largeSet(t: T) {
+    return t.run(async (ctx) => {
+      // What a built row carries, so the bytes read are a real row's.
+      const built = {
+        platformData: {},
+        children: [] as RowId[],
+        lastUpdated: NOW,
+        features: { season: "2024", manufacturer: "Topps", setName: "Chrome", cardType: "Parallel", printRun: "99" },
+      };
+      const node = (level: Doc<"selectorOptions">["level"], value: string, parentId?: RowId, extra = {}) =>
+        ctx.db.insert("selectorOptions", { ...built, level, value, ...(parentId ? { parentId } : {}), ...extra });
+      const sport = await node("sport", "Baseball");
+      const year = await node("year", "2024", sport);
+      const brand = await node("manufacturer", "Topps", year);
+      const set = await node("setName", "Chrome", brand);
+      const base = await node("variantType", "Base", set, { cardCount: 200 });
+      const parallels = await node("variantType", "Parallels", set);
+      const inserts = await node("variantType", "Inserts", set);
+      const heritage = await node("insert", "Heritage", inserts);
+      const underBase: RowId[] = [];
+      for (let i = 0; i < UNDER_BASE; i++) underBase.push(await node("insert", `Gold Wave ${i}`, parallels));
+      const underInsert: RowId[] = [];
+      for (let i = 0; i < UNDER_INSERT; i++) underInsert.push(await node("parallel", `Heritage ${i}`, heritage));
+      await ctx.db.patch(parallels, { children: underBase });
+      await ctx.db.patch(heritage, { children: underInsert });
+      await ctx.db.patch(inserts, { children: [heritage] });
+      await ctx.db.patch(set, { children: [base, parallels, inserts] });
+      const add = (row: RowId, number: number) =>
+        ctx.db.insert("cardChecklist", {
+          selectorOptionId: row,
+          cardNumber: String(number),
+          cardName: `Card ${number}`,
+          listingTitle: `#${number}`,
+          platformData: {},
+          sportId: sport,
+          sortOrder: number,
+          lastUpdated: NOW,
+        });
+      const cards: CardId[] = [];
+      for (let i = 1; i <= 200; i++) cards.push(await add(base, i));
+      // Ten of the 400 rows hold card 1.
+      for (let i = 0; i < 10; i++) await add(underBase[i], 1);
+      return { set, base, parallels, heritage, cards, underBase, underInsert };
+    });
+  }
+
+  /** What one internal function reads. */
+  const cost = <X,>(t: T, run: (ctx: Parameters<Parameters<T["run"]>[0]>[0]) => Promise<X>) =>
+    t.run(async (ctx) => {
+      const before = await ctx.meta.getTransactionMetrics();
+      const out = await run(ctx);
+      const after = await ctx.meta.getTransactionMetrics();
+      const used = (key: keyof typeof QUARTER) => after[key].used - before[key].used;
+      return {
+        out,
+        documentsRead: used("documentsRead"),
+        bytesRead: used("bytesRead"),
+        databaseQueries: used("databaseQueries"),
+      };
+    });
+
+  test("each query reads a pinned number of documents, under a quarter of every limit", async () => {
+    const t = harness();
+    const w = await largeSet(t);
+    const edits = (n: number) => [{ cardIds: w.cards.slice(0, n), set: { rookie: true }, carryToParallels: true }];
+    const under = (read: { documentsRead: number; bytesRead: number; databaseQueries: number }) => {
+      for (const key of ["documentsRead", "bytesRead", "databaseQueries"] as const) {
+        expect(read[key], key).toBeLessThan(QUARTER[key]);
+      }
+    };
+
+    for (const [n, documents] of [[1, 4], [200, 203]] as const) {
+      const plan = await cost(t, (ctx) => ctx.runQuery(internal.cardEdits.editPlan, { setId: w.set, edits: edits(n) }));
+      expect(plan.documentsRead).toBe(documents);
+      under(plan);
+    }
+    const candidates = await cost(t, (ctx) =>
+      ctx.runQuery(internal.cardEdits.carryCandidates, { setId: w.set, sourceRowIds: [w.base] }),
+    );
+    // The rows under the Base's Parallel type, and none of the insert's.
+    expect(candidates.out).toEqual([{ sourceRowId: w.base, rowIds: w.underBase }]);
+    expect(candidates.documentsRead).toBe(4);
+    under(candidates);
+
+    const page = await cost(t, (ctx) =>
+      ctx.runQuery(internal.cardEdits.carryPage, {
+        sourceRowId: w.base,
+        rowIds: w.underBase.slice(0, CARD_EDIT_LIMITS.carryRows),
+      }),
+    );
+    expect(page.out).toHaveLength(50);
+    expect(page.documentsRead).toBe(250);
+    under(page);
+
+    const writes = await cost(t, (ctx) =>
+      ctx.runMutation(internal.cardEdits.editPage, {
+        setId: w.set,
+        userId: ADMIN.subject,
+        dryRun: false,
+        edits: edits(1),
+        units: w.underBase.slice(0, CARD_EDIT_LIMITS.writesPerPage).map((carryRowId) => ({
+          cardId: w.cards[0],
+          edit: 0,
+          carryRowId,
+        })),
+      }),
+    );
+    expect(writes.out.cards).toHaveLength(10);
+    expect(writes.documentsRead).toBe(234);
+    under(writes);
+  }, 60_000);
+
+  test("the whole call runs inside those bounds and reaches the same answer", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: QUARTER });
+    live.push(t);
+    const w = await largeSet(t);
+    const out = await admin(t).action(api.cardEdits.edit, {
+      setId: w.set,
+      dryRun: true,
+      edits: [{ cardIds: [w.cards[0]], set: { rookie: true }, carryToParallels: true }],
+    });
+    expect(out).toMatchObject({ ok: true, complete: true, counts: { applied: 11, refused: 0 } });
+    // Parallels first, the card itself last; every row without its card is reported.
+    expect(out.cards.at(-1)).toMatchObject({ cardId: w.cards[0], rowName: "Base" });
+    expect(out.cards.slice(0, -1).every((c) => c.carriedFrom === w.cards[0])).toBe(true);
+    expect(out.notCarried).toHaveLength(UNDER_BASE - 10);
+  }, 60_000);
+});
+
 // ─── preview ───────────────────────────────────────────────────────────────
 
 describe("edit: preview", () => {
