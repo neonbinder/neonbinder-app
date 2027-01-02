@@ -369,3 +369,4 @@
 - [Empty Base beside a built parallel](patterns_empty_base_beside_a_built_parallel.md) — NEO-1138: reached through "Continue set up" after a card is added by hand
 - [MCP bulk card edit](patterns_mcp_bulk_card_edit_spec.md) — no-Base quick fixture, swap/carry controls, team by league, plants
 - [MCP linkRemaining spec](patterns_mcp_link_remaining_cards_spec.md) — hand card in the parallel before the build; refusal order; "BSC source:" tag; plants
+- [A commit during a plant ships the break](patterns_a_commit_during_a_plant_ships_the_break.md) — compare HEAD before/after; `git diff HEAD` must be empty
