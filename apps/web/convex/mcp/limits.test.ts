@@ -1,7 +1,7 @@
 /**
  * The MCP call limits (NEO-928, D7) against the REAL rate-limiter component
- * registered in convex-test: 600 calls a minute and 30 writes a minute, counted
- * per Clerk user AND per credential.
+ * registered in convex-test: 600 calls a minute (at most 200 at once) and 30
+ * writes a minute, counted per Clerk user AND per credential.
  */
 import { convexTest } from "convex-test";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
@@ -10,6 +10,7 @@ import schema from "../schema";
 import {
   CLERK_SIGN_INS_PER_WINDOW,
   CLERK_SIGN_IN_WINDOW_MS,
+  MCP_CALLS_BURST,
   MCP_CALLS_PER_MINUTE,
   MCP_SESSIONS_PER_MINUTE,
   MCP_SIGN_INS_PER_WINDOW,
@@ -49,20 +50,31 @@ const takeSession = (t: ReturnType<typeof newT>, subject: string) =>
 const ME = { subject: "user_a", credentialId: "ak_a" };
 
 describe("takeMcpCall", () => {
-  test("the limits are 600 calls and 30 writes a minute", () => {
+  test("the limits are 600 calls a minute, 200 at once, and 30 writes a minute", () => {
     expect(MCP_CALLS_PER_MINUTE).toBe(600);
+    expect(MCP_CALLS_BURST).toBe(200);
     expect(MCP_WRITES_PER_MINUTE).toBe(30);
   });
 
-  test("reads: the 601st call in a minute is refused", async () => {
+  test("reads: the 201st call at once is refused, and a second later ten more pass", async () => {
     const t = newT();
     // The clock is held still: at 600 a minute the bucket refills while the loop runs.
-    await later(0, async () => {
-      for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) {
+    const real = Date.now;
+    let now = real();
+    Date.now = () => now;
+    try {
+      for (let i = 0; i < MCP_CALLS_BURST; i += 1) {
         expect(await take(t, ME, "calls")).toBe(true);
       }
       expect(await take(t, ME, "calls")).toBe(false);
-    });
+      now += 1_000;
+      for (let i = 0; i < MCP_CALLS_PER_MINUTE / 60; i += 1) {
+        expect(await take(t, ME, "calls")).toBe(true);
+      }
+      expect(await take(t, ME, "calls")).toBe(false);
+    } finally {
+      Date.now = real;
+    }
   });
 
   test("writes: the 31st write in a minute is refused, while reads still pass", async () => {
@@ -95,7 +107,7 @@ describe("takeMcpCall refusals", () => {
   test("a refusal carries the limiter's own wait, in whole seconds, at least 1", async () => {
     const t = newT();
     const refused = await later(0, async () => {
-      for (let i = 0; i < MCP_CALLS_PER_MINUTE; i += 1) await take(t, ME, "calls");
+      for (let i = 0; i < MCP_CALLS_BURST; i += 1) await take(t, ME, "calls");
       return takeFull(t, ME, "calls");
     });
     expect(refused.ok).toBe(false);

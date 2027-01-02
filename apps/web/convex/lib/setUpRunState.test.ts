@@ -153,14 +153,16 @@ describe("B1: no argument names an actor, a session or a token", () => {
     expect([...new Set(offenders)]).toEqual([]);
   });
 
+  /** `name:kind` of each function in `file` whose args carry a session, actor or token name. */
+  const named = (file: string) => {
+    const src = SOURCES.find((s) => s.file === file)!.text;
+    return [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
+      .filter((m) => /\b(?:sessionId|actorUserId|actorId|jwt|executorSession)\b/.test(m[3]))
+      .map((m) => `${m[1]}:${m[2]}`)
+      .sort();
+  };
+
   test("inside executorSessions.ts exactly store, detach, restore, retire and retired carry a session name in args, all internal; no setUpExecutor function does", () => {
-    const named = (file: string) => {
-      const src = SOURCES.find((s) => s.file === file)!.text;
-      return [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
-        .filter((m) => /\b(?:sessionId|actorUserId|actorId|jwt|executorSession)\b/.test(m[3]))
-        .map((m) => `${m[1]}:${m[2]}`)
-        .sort();
-    };
     expect(named("executorSessions.ts")).toEqual([
       "detach:internalMutation",
       "restore:internalMutation",
@@ -180,6 +182,29 @@ describe("B1: no argument names an actor, a session or a token", () => {
     const src = SOURCES.find((s) => s.file === "executorSessions.ts")!.text;
     // Every exported function is internal: nothing public in the module at all.
     expect(src).not.toMatch(/=\s*(query|mutation|action)\(/);
+  });
+
+  test("inside mcpSessions.ts exactly store and forget carry a session name in args, both internal", () => {
+    expect(named("mcpSessions.ts")).toEqual(["forget:internalMutation", "store:internalMutation"]);
+  });
+
+  test("no MCP session function is public or a scheduler or workpool target, and only session.ts, its module and the sweep cron reach one", () => {
+    for (const { file, text } of SOURCES) {
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*mcpSessions\./s);
+      expect(text, file).not.toMatch(/api\.mcpSessions\./);
+    }
+    const src = SOURCES.find((s) => s.file === "mcpSessions.ts")!.text;
+    expect(src).not.toMatch(/=\s*(query|mutation|action)\(/);
+    const callers = SOURCES.filter(({ text }) => /internal\.mcpSessions\./.test(text))
+      .map(({ file }) => file)
+      .sort();
+    expect(callers).toEqual(["crons.ts", "mcp/session.ts", "mcpSessions.ts"]);
+    // The cron's one reference is the sweep, handed nothing.
+    const cron = SOURCES.find((s) => s.file === "crons.ts")!.text;
+    expect([...cron.matchAll(/internal\.mcpSessions\.\w+,\s*\{[^}]*\}/g)].map((m) => m[0].replace(/\s+/g, " "))).toEqual([
+      "internal.mcpSessions.sweep, {}",
+    ]);
+    expect(cron.match(/internal\.mcpSessions\./g)).toHaveLength(1);
   });
 
   test("`retiring` (sessions awaiting a revoke) lives in the session table and its module only: never an arg, a return, a scheduler or workpool target, or a public function", () => {

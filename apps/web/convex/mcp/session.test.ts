@@ -47,7 +47,7 @@ const SETS_RESULT = {
   years: { oldest: 2026, newest: 2027, options: [2027, 2026] },
 };
 
-type Step = "read" | "signIn" | "mint";
+type Step = "read" | "signIn" | "mint" | "revoke";
 
 /** A Clerk that remembers its sessions. `override[step]` answers instead of it when it returns a Response. */
 function fakeClerk() {
@@ -96,6 +96,8 @@ function fakeClerk() {
       return (await override.mint?.(id)) ?? reply(200, { jwt: `${JWT_PREFIX}${++minted}` });
     }
     if (id && url.endsWith("/revoke")) {
+      const answer = await override.revoke?.(id);
+      if (answer) return answer;
       sessions.get(id)!.status = "revoked";
       return reply(200, {});
     }
@@ -117,6 +119,7 @@ function fakeClerk() {
     /** Create SignIn calls made, whatever Clerk answered. */
     signIns: () => calls.filter((c) => c.includes("/client/sign_ins")).length,
     mintedAgainst: (id: string) => calls.filter((c) => c.includes(`/sessions/${id}/tokens/`)).length,
+    readsOf: (id: string) => calls.filter((c) => c.startsWith("GET ") && c.endsWith(`/sessions/${id}`)).length,
     revoked: () => [...sessions].filter(([, s]) => s.status === "revoked").map(([id]) => id),
     reply,
   };
@@ -379,7 +382,10 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
     lines = [];
     await expectRefused(t, KEYS.carol, "mcpSignIn");
     expect(clerk.signIns()).toBe(2);
-    expect(await rows(t)).toHaveLength(2); // Carol's claim was given back
+    // Carol's claim stays held for the wait, with no session.
+    const carols = (await rows(t)).find((r) => r.userId === CAROL);
+    expect(carols).toMatchObject({ heldAfterRefusal: true });
+    expect(carols?.sessionId).toBeUndefined();
   });
 
   test("the deployment's shared sign-in bucket: clerkSignIn", async () => {
@@ -388,7 +394,10 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
     for (let i = 0; i < 4; i += 1) await t.run((ctx) => takeClerkSignIn(ctx as never));
     await expectRefused(t, KEYS.alice, "clerkSignIn");
     expect(clerk.signIns()).toBe(0);
-    expect(await rows(t)).toEqual([]);
+    const [held] = await rows(t);
+    expect(held).toMatchObject({ userId: ALICE, heldAfterRefusal: true });
+    expect(held.creatingUntil).toBeGreaterThan(T0);
+    expect(held.creatingUntil).toBeLessThanOrEqual(T0 + 10_000);
   });
 
   test.each([
@@ -405,14 +414,16 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
     expect((await rows(t)).map((r) => r.sessionId)).toEqual([first.sessionId]);
   });
 
-  test("Clerk's 429 on the create: one sign-in, no session, no claim left behind", async () => {
+  test("Clerk's 429 on the create: one sign-in, no session, and the claim held for the wait", async () => {
     const clerk = fakeClerk();
     const t = newT();
     clerk.override.signIn = () => busy();
     await expectRefused(t, KEYS.alice, "clerk", 10);
     expect(clerk.signIns()).toBe(1);
     expect(clerk.sessions.size).toBe(0);
-    expect(await rows(t)).toEqual([]);
+    const held = await rows(t);
+    expect(held).toMatchObject([{ userId: ALICE, creatingUntil: T0 + 10_000, heldAfterRefusal: true }]);
+    expect(held[0].sessionId).toBeUndefined();
   });
 
   test("Clerk's 429 on the mint of a stored session: nothing is created and the row stays", async () => {
@@ -445,10 +456,11 @@ describe("a stored session is checked before it is used", () => {
     expect(session).toMatchObject({ ok: true, from: "created" });
     expect(clerk.mintedAgainst(STALE)).toBe(0);
     expect(clerk.revoked()).toEqual([]);
+    expect(clerk.readsOf(STALE)).toBe(1); // no revoke is attempted for one that is already gone
     expect((await rows(t)).map((r) => r.sessionId)).toEqual([idOf(session)]);
   });
 
-  test.each([401, 403, 404])("one Clerk refuses to mint for (%i) is forgotten and replaced", async (status) => {
+  test.each([401, 403, 404])("one Clerk refuses to mint for (%i) is forgotten, revoked and replaced", async (status) => {
     const clerk = fakeClerk();
     clerk.sessions.set(STALE, { user_id: ALICE, status: "active" });
     clerk.override.mint = (id) => (id === STALE ? clerk.reply(status, {}) : undefined);
@@ -459,6 +471,37 @@ describe("a stored session is checked before it is used", () => {
 
     expect(session).toMatchObject({ ok: true, from: "created" });
     expect((await rows(t)).map((r) => r.sessionId)).toEqual([idOf(session)]);
+    expect(clerk.revoked()).toEqual([STALE]);
+  });
+
+  test("a revoke that fails is logged without ids and the request still gets a new session", async () => {
+    const clerk = fakeClerk();
+    clerk.sessions.set(STALE, { user_id: ALICE, status: "active" });
+    clerk.override.mint = (id) => (id === STALE ? clerk.reply(404, {}) : undefined);
+    clerk.override.revoke = () => clerk.reply(500, {});
+    const t = newT();
+    await seedStored(t, ALICE, STALE);
+
+    expect(await opener(t).open()).toMatchObject({ ok: true, from: "created" });
+
+    expect(logged("mcp_session_failed")).toContainEqual({ msg: "mcp_session_failed", stage: "revoke", status: 500 });
+    expect(lines.join("\n")).not.toContain("sess_");
+  });
+
+  test("the revoke is owner-checked: one that is no longer the user's is left alone", async () => {
+    const clerk = fakeClerk();
+    clerk.sessions.set(STALE, { user_id: ALICE, status: "active" });
+    clerk.override.mint = (id) => {
+      if (id !== STALE) return undefined;
+      clerk.sessions.set(STALE, { user_id: BOB, status: "active" });
+      return clerk.reply(403, {});
+    };
+    const t = newT();
+    await seedStored(t, ALICE, STALE);
+
+    expect(await opener(t).open()).toMatchObject({ ok: true, from: "created" });
+
+    expect(clerk.revoked()).toEqual([]);
   });
 
   test.each([408, 500])("a mint that only failed to answer (%i) keeps the stored session and creates nothing", async (status) => {
@@ -497,6 +540,67 @@ describe("a stored session is checked before it is used", () => {
     const session = await opener(t).open(ALICE, { echoed: browser });
 
     expect(session).toMatchObject({ ok: true, from: "echoed", sessionId: browser });
+    expect(await rows(t)).toEqual([]);
+  });
+
+  const BROWSER = "sess_2browserAAAAAAAAAAAAAAAAAAA";
+
+  test.each([401, 403, 404])("an echoed id Clerk refuses to mint for (%i) falls back to the stored session and is left alone", async (status) => {
+    const clerk = fakeClerk();
+    clerk.sessions.set(BROWSER, { user_id: ALICE, status: "active" });
+    clerk.sessions.set(STALE, { user_id: ALICE, status: "active" });
+    clerk.override.mint = (id) => (id === BROWSER ? clerk.reply(status, {}) : undefined);
+    const t = newT();
+    await seedStored(t, ALICE, STALE);
+
+    const session = await opener(t).open(ALICE, { echoed: BROWSER });
+
+    expect(session).toMatchObject({ ok: true, from: "stored", sessionId: STALE });
+    expect(clerk.revoked()).toEqual([]);
+    expect((await rows(t)).map((r) => r.sessionId)).toEqual([STALE]);
+  });
+
+  test("with nothing stored, a refused echoed id is replaced by a new session and never revoked", async () => {
+    const clerk = fakeClerk();
+    clerk.sessions.set(BROWSER, { user_id: ALICE, status: "active" });
+    clerk.override.mint = (id) => (id === BROWSER ? clerk.reply(403, {}) : undefined);
+    const t = newT();
+
+    const session = await opener(t).open(ALICE, { echoed: BROWSER });
+
+    expect(session).toMatchObject({ ok: true, from: "created" });
+    expect(clerk.revoked()).toEqual([]);
+    expect((await rows(t)).map((r) => r.sessionId)).toEqual([idOf(session)]);
+  });
+
+  test("a refused echoed id that is also the stored one is tried once more there, then forgotten and replaced", async () => {
+    const clerk = fakeClerk();
+    clerk.sessions.set(STALE, { user_id: ALICE, status: "active" });
+    clerk.override.mint = (id) => (id === STALE ? clerk.reply(404, {}) : undefined);
+    const t = newT();
+    await seedStored(t, ALICE, STALE);
+
+    const session = await opener(t).open(ALICE, { echoed: STALE });
+
+    expect(session).toMatchObject({ ok: true, from: "created" });
+    expect(clerk.mintedAgainst(STALE)).toBe(2);
+    expect(clerk.revoked()).toEqual([STALE]);
+    expect((await rows(t)).map((r) => r.sessionId)).toEqual([idOf(session)]);
+  });
+
+  test.each([
+    [408, { ok: false }],
+    [429, { ok: false, refused: { budget: "clerk", retryAfterSeconds: 10 } }],
+    [500, { ok: false }],
+  ])("an echoed id's mint that only failed to answer (%i) does not fall back", async (status, answer) => {
+    const clerk = fakeClerk();
+    clerk.sessions.set(BROWSER, { user_id: ALICE, status: "active" });
+    clerk.override.mint = () => clerk.reply(status, {});
+    const t = newT();
+
+    expect(await opener(t).open(ALICE, { echoed: BROWSER })).toEqual(answer);
+
+    expect(clerk.signIns()).toBe(0);
     expect(await rows(t)).toEqual([]);
   });
 
@@ -558,7 +662,7 @@ describe("one creator at a time", () => {
     expect([a, b].map((s) => s.ok && s.from).sort()).toEqual(["created", "stored"]);
   });
 
-  test("a creator Clerk answers 429: the waiter tries once itself, one sign-in per token, and both are told to wait", async () => {
+  test("a creator Clerk answers 429: the waiter does not sign in too, and is told the same wait", async () => {
     const clerk = fakeClerk();
     const t = newT();
     const { open, store, taken } = opener(t);
@@ -571,10 +675,79 @@ describe("one creator at a time", () => {
 
     const answers = await Promise.all([open(ALICE, held), open(ALICE, held)]);
 
-    const refused = { ok: false, refused: { budget: "clerk", retryAfterSeconds: 6 } };
-    expect(answers).toEqual([refused, refused]);
-    expect(taken).toEqual([true, true]);
+    expect(answers).toHaveLength(2);
+    expect(answers).toContainEqual({ ok: false, refused: { budget: "clerk", retryAfterSeconds: 6 } });
+    expect(answers).toContainEqual({ ok: false, refused: { budget: "creating", retryAfterSeconds: 6 } });
+    expect(taken).toEqual([true]);
+    expect(clerk.signIns()).toBe(1);
+  });
+
+  test("a request behind a refusal's hold is told what is left of it, and spends nothing", async () => {
+    const clerk = fakeClerk();
+    const t = newT();
+    const { open, taken } = opener(t);
+    clerk.override.signIn = () => busy("30");
+    await open();
+    vi.setSystemTime(T0 + 3_000);
+
+    expect(await open(ALICE, { sleep: async () => {} })).toEqual({
+      ok: false,
+      refused: { budget: "creating", retryAfterSeconds: 27 },
+    });
+
+    expect(taken).toEqual([true]);
+    expect(clerk.signIns()).toBe(1);
+  });
+
+  test("a hold that lapses while a request waits is claimed by it", async () => {
+    const clerk = fakeClerk();
+    const t = newT();
+    const { open } = opener(t);
+    clerk.override.signIn = () => busy("2");
+    await open();
+    clerk.override.signIn = undefined;
+
+    const session = await open(ALICE, { sleep: async (ms) => void vi.setSystemTime(Date.now() + ms) });
+
+    expect(session).toMatchObject({ ok: true, from: "created" });
+    expect(Date.now()).toBe(T0 + 2_000);
     expect(clerk.signIns()).toBe(2);
+  });
+
+  test("a wait over a minute holds the claim for a minute only", async () => {
+    const clerk = fakeClerk();
+    const t = newT();
+    const { open } = opener(t);
+    clerk.override.signIn = () => busy("300");
+
+    expect(await open()).toEqual({ ok: false, refused: { budget: "clerk", retryAfterSeconds: 300 } });
+
+    expect(await rows(t)).toMatchObject([{ creatingUntil: T0 + 60_000 }]);
+  });
+
+  test("a refusal of one of our budgets holds the claim for that budget's wait", async () => {
+    fakeClerk();
+    const t = newT();
+    for (let i = 0; i < 6; i += 1) await t.run((ctx) => takeMcpSession(ctx as never, ALICE));
+
+    const session = await opener(t).open();
+
+    expect(session).toMatchObject({ ok: false, refused: { budget: "mcpSessions" } });
+    const wait = session.ok ? 0 : (session.refused?.retryAfterSeconds ?? 0);
+    expect(wait).toBeGreaterThan(0);
+    expect(await rows(t)).toMatchObject([{ creatingUntil: T0 + wait * 1000, heldAfterRefusal: true }]);
+  });
+
+  test("a limiter that cannot answer gives the claim back at once", async () => {
+    fakeClerk();
+    const t = newT();
+
+    const session = await openSession(CONFIG, ALICE, undefined, {
+      store: storeOf(t),
+      takeSession: async () => Promise.reject(new Error("limiter down")),
+    });
+
+    expect(session).toEqual({ ok: false });
     expect(await rows(t)).toEqual([]);
   });
 

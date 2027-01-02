@@ -6,7 +6,7 @@
  * spread a flood over many keys:
  *
  *   - every request that passes verification (initialize, tools/list,
- *     tools/call, ping)         600 a minute
+ *     tools/call, ping)         600 a minute, at most 200 at once
  *   - tool calls that write      30 a minute (on top of the above)
  *
  * and a third, per Clerk user only: how many NEW Clerk sessions the MCP may
@@ -30,6 +30,11 @@ import { components } from "../_generated/api";
 
 /** 600, not 120 (NEO-1185): room for several agents of one account building at once. */
 export const MCP_CALLS_PER_MINUTE = 600;
+/**
+ * The most one account may send at once (NEO-1185), under the per-minute rate on purpose: Clerk's Backend
+ * API limit is for the whole instance, and one account's full burst must stay well under it.
+ */
+export const MCP_CALLS_BURST = 200;
 export const MCP_WRITES_PER_MINUTE = 30;
 export const MCP_SESSIONS_PER_MINUTE = 6;
 /**
@@ -59,7 +64,7 @@ const limiter = new RateLimiter(components.rateLimiter, {
     kind: "token bucket",
     rate: MCP_CALLS_PER_MINUTE,
     period: MINUTE,
-    capacity: MCP_CALLS_PER_MINUTE,
+    capacity: MCP_CALLS_BURST,
   },
   mcpWrites: {
     kind: "token bucket",

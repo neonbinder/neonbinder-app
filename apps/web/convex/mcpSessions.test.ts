@@ -108,6 +108,48 @@ describe("claim, store, release, forget", () => {
     expect(await rows(t)).toEqual([]);
   });
 
+  const release = (t: T, token: number, holdMs?: number) =>
+    t.mutation(internal.mcpSessions.release, { userId: ALICE, claim: token, holdMs });
+
+  test("releasing with a hold keeps the claim that long, and a waiter is told what is left", async () => {
+    const t = newT();
+    await release(t, await claimToken(t), 10_000);
+    vi.setSystemTime(T0 + 4_000);
+    expect(await claim(t)).toEqual({ kind: "wait", retryAfterMs: 6_000 });
+    expect((await rows(t))[0]).toMatchObject({ creatingUntil: T0 + 10_000, heldAfterRefusal: true });
+  });
+
+  test("a hold is a minute at most", async () => {
+    const t = newT();
+    await release(t, await claimToken(t), 5 * MINUTE);
+    expect(await claim(t)).toEqual({ kind: "wait", retryAfterMs: MINUTE });
+  });
+
+  test("a lapsed hold is claimed by the next caller, whose claim reads as a creator at work", async () => {
+    const t = newT();
+    await release(t, await claimToken(t), 10_000);
+    vi.setSystemTime(T0 + 10_000);
+    const token = await claimToken(t);
+    expect(await claim(t)).toEqual({ kind: "wait" });
+    const stored = await t.mutation(internal.mcpSessions.store, {
+      userId: ALICE,
+      sessionId: ALICE_SESSION,
+      claim: token,
+    });
+    expect(stored).toBe(true);
+    expect(await rows(t)).toHaveLength(1);
+  });
+
+  test("a stale token's hold leaves the newer creator's claim alone", async () => {
+    const t = newT();
+    const stale = await claimToken(t);
+    vi.setSystemTime(T0 + MINUTE);
+    const fresh = await claimToken(t);
+    await release(t, stale, 10_000);
+    expect((await rows(t))[0]).toMatchObject({ creatingUntil: fresh });
+    expect(await claim(t)).toEqual({ kind: "wait" });
+  });
+
   test("forget of a session that has since been replaced leaves the new one", async () => {
     const t = newT();
     await seed(t, ALICE, ALICE_SESSION);
@@ -192,7 +234,7 @@ describe("the daily sweep", () => {
     expect(await owners(t)).toEqual([BOB]);
   });
 
-  test("a revoke Clerk does not answer is logged without the user or session, and the next row is still swept", async () => {
+  test("a revoke Clerk does not answer is logged without the user or session, and ends the run", async () => {
     const t = newT();
     await seed(t, ALICE, ALICE_SESSION);
     await seed(t, BOB, BOB_SESSION);
@@ -203,8 +245,40 @@ describe("the daily sweep", () => {
     await sweep(t);
 
     const line = JSON.stringify({ msg: "mcp_session_failed", stage: "revoke", status: 500 });
-    expect(warn.mock.calls.map((c) => c[0])).toEqual([line, line]);
-    expect(clerk.calls.filter((c) => c.endsWith("/revoke"))).toHaveLength(2);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([line]);
+    expect(clerk.calls.filter((c) => c.endsWith("/revoke"))).toHaveLength(1);
+    expect(await owners(t)).toEqual([BOB]);
+
+    // The next run takes the one left.
+    const later = stubClerk();
+    await sweep(t);
+    expect(later.revoked).toEqual([BOB_SESSION]);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("a session Clerk says is gone does not end the run", async () => {
+    const t = newT();
+    await seed(t, ALICE, ALICE_SESSION);
+    await seed(t, BOB, BOB_SESSION);
+    const clerk = stubClerk({ ownerOf: { [BOB_SESSION]: BOB } });
+    vi.setSystemTime(T0 + 25 * HOUR);
+
+    await sweep(t);
+
+    expect(clerk.revoked).toEqual([BOB_SESSION]);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("a row with no session whose hold lapsed is dropped, with nothing to revoke", async () => {
+    const t = newT();
+    const token = await claimToken(t);
+    await t.mutation(internal.mcpSessions.release, { userId: ALICE, claim: token, holdMs: 10_000 });
+    const clerk = stubClerk();
+    vi.setSystemTime(T0 + 25 * HOUR);
+
+    await sweep(t);
+
+    expect(clerk.calls).toEqual([]);
     expect(await rows(t)).toEqual([]);
   });
 
@@ -225,7 +299,6 @@ describe("the daily sweep", () => {
     await t.run((ctx) =>
       ctx.db.insert("mcpSessions", {
         userId: ALICE,
-        createdAt: T0 - 48 * HOUR,
         lastUsedAt: T0 - 48 * HOUR,
         creatingUntil: T0 + MINUTE,
       }),

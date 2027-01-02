@@ -16,10 +16,12 @@
  *
  *   1. uses the session id the client echoed in `Mcp-Session-Id`, if Clerk says
  *      it is ACTIVE and owned by the verified `subject` (an id belonging to
- *      anyone else, or to no one, is ignored). An echoed id is never stored: it
- *      could be the user's own browser session, which the sweep would then end,
+ *      anyone else, or to no one, is ignored, and so is one Clerk refuses to mint
+ *      for). An echoed id is never stored, forgotten or revoked on the client's
+ *      word: it could be the user's own browser session,
  *   2. otherwise uses the user's stored session, after the same owner and active
- *      check. One Clerk says is gone, or refuses to mint for, is forgotten,
+ *      check. One Clerk says is gone, or refuses to mint for, is forgotten; a
+ *      refused one is also revoked (owner-checked, best effort),
  *   3. otherwise creates one (sign-in ticket -> Frontend API) and stores it,
  *   4. and mints the `convex` template JWT for it, fresh on every request.
  *
@@ -28,8 +30,9 @@
  * every caller shares (limits.ts, NEO-940): past either the call is refused, with
  * the wait, before Clerk is asked. Only one request creates at a time; the others
  * wait for it. A Clerk 429 on the read, the create or the mint is a wait too,
- * never a reason to create another session. A store that cannot answer means no
- * session is made.
+ * never a reason to create another session. A create that is refused leaves its
+ * claim held for that wait, so the others don't sign in again at once. A store
+ * that cannot answer means no session is made.
  *
  * ## The JWT
  *
@@ -64,12 +67,16 @@ const CLERK_DEFAULT_WAIT_SECONDS = CLERK_SIGN_IN_WINDOW_MS / 1000;
 
 /** Where the user's session is kept (`mcpSessions.ts`). */
 export type McpSessionStore = {
-  claim: (
-    userId: string,
-  ) => Promise<{ kind: "have"; sessionId: string } | { kind: "create"; token: number } | { kind: "wait" }>;
+  claim: (userId: string) => Promise<
+    | { kind: "have"; sessionId: string }
+    | { kind: "create"; token: number }
+    /** `retryAfterMs`: what is left of a refused create's hold. Absent: a creator is at work. */
+    | { kind: "wait"; retryAfterMs?: number }
+  >;
   /** `false`: the claim is no longer the caller's, so nothing was stored. */
   store: (userId: string, sessionId: string, claim: number) => Promise<boolean>;
-  release: (userId: string, claim: number) => Promise<void>;
+  /** `holdMs`: the create was refused, so the claim stays held that long instead. */
+  release: (userId: string, claim: number, holdMs?: number) => Promise<void>;
   forget: (userId: string, sessionId: string) => Promise<void>;
 };
 
@@ -79,8 +86,12 @@ export function sessionStoreOf(ctx: Pick<ActionCtx, "runMutation">): McpSessionS
     claim: (userId) => ctx.runMutation(internal.mcpSessions.claim, { userId }),
     store: (userId, sessionId, claim) =>
       ctx.runMutation(internal.mcpSessions.store, { userId, sessionId, claim }),
-    release: async (userId, claim) => {
-      await ctx.runMutation(internal.mcpSessions.release, { userId, claim });
+    release: async (userId, claim, holdMs) => {
+      await ctx.runMutation(internal.mcpSessions.release, {
+        userId,
+        claim,
+        ...(holdMs !== undefined ? { holdMs } : {}),
+      });
     },
     forget: async (userId, sessionId) => {
       await ctx.runMutation(internal.mcpSessions.forget, { userId, sessionId });
@@ -99,7 +110,10 @@ const NO_STORE: McpSessionStore = {
 /** How the session behind a request was come by. */
 export type McpSessionFrom = "echoed" | "stored" | "created";
 
-/** What asked a refused request to wait: one of our budgets, Clerk, or another request still creating. */
+/**
+ * What asked a refused request to wait: one of our budgets, Clerk, or another request's claim (still
+ * creating, or held after it was refused).
+ */
 export type McpRefusalBudget = SessionBudget | "clerk" | "creating";
 
 export type McpSession =
@@ -182,12 +196,18 @@ export async function openSession(
   /**
    * Opens and stores a new session under the claim `token`. `"lost"`: the store
    * was refused, and the session made here is ended again. The claim is given
-   * back on every path that did not store.
+   * back on every path that did not store, except a refusal with a wait, which
+   * keeps it held for that wait (the mutation caps it).
    */
   const createUnderClaim = async (
     token: number,
   ): Promise<{ sessionId: string } | "lost" | McpSessionFailure> => {
     let stored = false;
+    let holdMs: number | undefined;
+    const holdFor = (failure: McpSessionFailure): McpSessionFailure => {
+      if (failure.refused) holdMs = failure.refused.retryAfterSeconds * 1000;
+      return failure;
+    };
     try {
       // Only a session that must be CREATED costs a token; a reused one never does.
       if (deps.takeSession) {
@@ -199,7 +219,7 @@ export async function openSession(
           logFailure("session_limiter");
           return FAILED;
         }
-        if (!take.ok) return refusal(take.budget, take.retryAfterSeconds);
+        if (!take.ok) return holdFor(refusal(take.budget, take.retryAfterSeconds));
       }
       const created = await createSessionViaSignInToken(
         config.secretKey,
@@ -208,7 +228,7 @@ export async function openSession(
         logFailure,
         { devBrowserFirst: isDevelopmentInstance(config.secretKey) },
       );
-      if (!created.ok) return clerkFailed(created);
+      if (!created.ok) return holdFor(clerkFailed(created));
       console.log(JSON.stringify({ msg: "mcp_session_opened", subject }));
 
       const revokeOwn = async () => {
@@ -230,7 +250,7 @@ export async function openSession(
     } finally {
       if (!stored) {
         try {
-          await store.release(subject, token);
+          await store.release(subject, token, holdMs);
         } catch {
           logFailure("session_release");
         }
@@ -244,7 +264,14 @@ export async function openSession(
       logFailure(owned.stage, owned.status, owned);
       return clerkFailed(owned);
     }
-    if (owned.kind === "owned") return mint(echoedSessionId, "echoed");
+    if (owned.kind === "owned") {
+      const minted = await mintConvexJwt(config.secretKey, echoedSessionId);
+      if (minted.ok) return { ok: true, jwt: minted.jwt, sessionId: echoedSessionId, from: "echoed" };
+      logFailure(minted.stage, minted.status, minted);
+      // Refused: on to the user's own below. Nothing is done to the echoed id: it may be their browser
+      // session. If it is also the stored one, the stored path forgets it.
+      if (!isRefusalStatus(minted.status)) return clerkFailed(minted);
+    }
   }
 
   let waited = 0;
@@ -253,7 +280,14 @@ export async function openSession(
     try {
       claim = await store.claim(subject);
       while (claim.kind === "wait") {
-        if (waited >= CLAIM_WAIT_MS) return refusal("creating", CLAIM_WAIT_MS / 1000);
+        if (waited >= CLAIM_WAIT_MS) {
+          return refusal(
+            "creating",
+            claim.retryAfterMs === undefined
+              ? CLAIM_WAIT_MS / 1000
+              : Math.max(1, Math.ceil(claim.retryAfterMs / 1000)),
+          );
+        }
         await sleep(CLAIM_POLL_MS);
         waited += CLAIM_POLL_MS;
         claim = await store.claim(subject);
@@ -265,6 +299,7 @@ export async function openSession(
 
     if (claim.kind === "have") {
       const owned = await readOwned(claim.sessionId);
+      let mintRefused = false;
       if (owned.kind === "upstream") {
         logFailure(owned.stage, owned.status, owned);
         return clerkFailed(owned);
@@ -274,13 +309,19 @@ export async function openSession(
         if (minted.ok) return { ok: true, jwt: minted.jwt, sessionId: claim.sessionId, from: "stored" };
         logFailure(minted.stage, minted.status, minted);
         if (!isRefusalStatus(minted.status)) return clerkFailed(minted);
+        mintRefused = true;
       }
-      // Ended, not theirs, or refused: forget it (never revoked here), then go round for another.
+      // Ended, not theirs, or refused: forget it, then go round for another.
       try {
         await store.forget(subject, claim.sessionId);
       } catch {
         logFailure("session_store");
         return FAILED;
+      }
+      // Only a refused one may still be active: end it, as far as Clerk will let us.
+      if (mintRefused) {
+        const outcome = await revokeSession(config.secretKey, claim.sessionId, subject);
+        if (outcome.kind === "upstream") logFailure(outcome.stage, outcome.status);
       }
       continue;
     }

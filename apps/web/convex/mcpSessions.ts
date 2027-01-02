@@ -21,19 +21,25 @@
  *   create  none: the caller now holds the row's creation claim
  *           (`creatingUntil`, one minute) and makes the session. `token` is the
  *           claim's own value, the caller's proof it holds THIS claim.
- *   wait    another request holds a live claim: look again shortly.
+ *   wait    another request holds a live claim: look again shortly. Where that
+ *           claim is a refused create's hold, `retryAfterMs` is what is left of it.
  *
  * `store` and `release` act only while the row still carries the caller's claim
  * token, so a creator that outlived its claim never overwrites or ends another's.
+ * A creator that was refused with a wait (a Clerk 429 or one of our budgets)
+ * passes `holdMs` to `release`: the claim stays held that long, a minute at
+ * most (`heldAfterRefusal`), and a lapsed one is claimed or swept like any other.
  * `forget` removes a stored session only if it is still the one named.
  *
  * ## Ending a session
  *
- * The daily `sweep` (`crons.ts`) takes rows unused for 24 h, removes each (the
- * mutation re-checks it is still idle) and then revokes that session by its exact
- * id, owner-checked (`revokeSession`). A revoke Clerk could not answer is logged
- * and left: the session expires on Clerk's side. An account that was deleted is
- * swept the same way.
+ * The daily `sweep` (`crons.ts`) takes rows not claimed for 24 h, removes each
+ * (the mutation re-checks) and then revokes that session by its exact id,
+ * owner-checked (`revokeSession`). A request that echoes its session id never
+ * claims, so a client that only echoes gets a new session about once a day. A
+ * failed revoke is logged and ends the run (Clerk is limiting or down): that
+ * session is left to expire on Clerk's side, and the rows not yet removed wait
+ * for a later run. An account that was deleted is swept the same way.
  */
 
 import { v } from "convex/values";
@@ -47,10 +53,10 @@ export const MCP_SESSION_CLAIM_MS = 60_000;
 /** `lastUsedAt` is written again only once it is this old, so parallel calls don't conflict on the row. */
 export const MCP_SESSION_TOUCH_MS = 60 * 60 * 1000;
 
-/** A row unused this long is swept and its session revoked. */
+/** A row not claimed for this long is swept and its session revoked. */
 export const MCP_SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
 
-/** Rows one sweep takes, longest idle first. A swept row is gone, so the rest come up next. */
+/** Rows one sweep takes, longest unclaimed first. A swept row is gone, so the rest come up next. */
 const SWEEP_ROWS = 500;
 
 /** Get-or-create: see the module comment. */
@@ -59,7 +65,7 @@ export const claim = internalMutation({
   returns: v.union(
     v.object({ kind: v.literal("have"), sessionId: v.string() }),
     v.object({ kind: v.literal("create"), token: v.number() }),
-    v.object({ kind: v.literal("wait") }),
+    v.object({ kind: v.literal("wait"), retryAfterMs: v.optional(v.number()) }),
   ),
   handler: async (ctx, args) => {
     const now = Date.now();
@@ -71,18 +77,15 @@ export const claim = internalMutation({
       if (now - row.lastUsedAt > MCP_SESSION_TOUCH_MS) await ctx.db.patch(row._id, { lastUsedAt: now });
       return { kind: "have" as const, sessionId: row.sessionId };
     }
-    if (row?.creatingUntil !== undefined && row.creatingUntil > now) return { kind: "wait" as const };
+    if (row?.creatingUntil !== undefined && row.creatingUntil > now) {
+      return row.heldAfterRefusal
+        ? { kind: "wait" as const, retryAfterMs: row.creatingUntil - now }
+        : { kind: "wait" as const };
+    }
     // None yet, or a creator that died: this caller creates, and holds the claim while it does.
     const token = now + MCP_SESSION_CLAIM_MS;
-    if (row) await ctx.db.patch(row._id, { creatingUntil: token, lastUsedAt: now });
-    else {
-      await ctx.db.insert("mcpSessions", {
-        userId: args.userId,
-        createdAt: now,
-        lastUsedAt: now,
-        creatingUntil: token,
-      });
-    }
+    if (row) await ctx.db.patch(row._id, { creatingUntil: token, heldAfterRefusal: undefined, lastUsedAt: now });
+    else await ctx.db.insert("mcpSessions", { userId: args.userId, lastUsedAt: now, creatingUntil: token });
     return { kind: "create" as const, token };
   },
 });
@@ -101,20 +104,21 @@ export const store = internalMutation({
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .first();
     if (!row || row.creatingUntil !== args.claim || row.sessionId !== undefined) return false;
-    const now = Date.now();
     await ctx.db.patch(row._id, {
       sessionId: args.sessionId,
-      createdAt: now,
-      lastUsedAt: now,
+      lastUsedAt: Date.now(),
       creatingUntil: undefined,
     });
     return true;
   },
 });
 
-/** The caller's create did not happen: give ITS claim back. The row holds nothing, so it goes. */
+/**
+ * The caller's create did not happen: give ITS claim back (the row holds nothing,
+ * so it goes), or, with `holdMs`, keep it held for that long, a minute at most.
+ */
 export const release = internalMutation({
-  args: { userId: v.string(), claim: v.number() },
+  args: { userId: v.string(), claim: v.number(), holdMs: v.optional(v.number()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const row = await ctx.db
@@ -123,7 +127,13 @@ export const release = internalMutation({
       .first();
     // Only the caller's own claim: a stale token ends nobody else's.
     if (!row || row.creatingUntil !== args.claim || row.sessionId !== undefined) return null;
-    await ctx.db.delete(row._id);
+    if (args.holdMs === undefined) await ctx.db.delete(row._id);
+    else {
+      await ctx.db.patch(row._id, {
+        creatingUntil: Date.now() + Math.min(args.holdMs, MCP_SESSION_CLAIM_MS),
+        heldAfterRefusal: true,
+      });
+    }
     return null;
   },
 });
@@ -142,7 +152,7 @@ export const forget = internalMutation({
   },
 });
 
-/** The users whose row has been unused for MCP_SESSION_IDLE_MS, longest idle first. */
+/** The users whose row has not been claimed for MCP_SESSION_IDLE_MS, longest first. */
 export const listIdle = internalQuery({
   args: {},
   returns: v.array(v.string()),
@@ -184,7 +194,7 @@ function logSweepFailure(stage: string, status?: number): void {
   );
 }
 
-/** Daily (`crons.ts`): ends the sessions of rows unused for 24 h. See the module comment. */
+/** Daily (`crons.ts`): ends the sessions of rows not claimed for 24 h. See the module comment. */
 export const sweep = internalAction({
   args: {},
   returns: v.null(),
@@ -198,7 +208,10 @@ export const sweep = internalAction({
         const sessionId: string | null = await ctx.runMutation(internal.mcpSessions.detachIdle, { userId });
         if (sessionId === null) continue;
         const outcome = await revokeSession(secretKey, sessionId, userId);
-        if (outcome.kind === "upstream") logSweepFailure(outcome.stage, outcome.status);
+        if (outcome.kind === "upstream") {
+          logSweepFailure(outcome.stage, outcome.status);
+          return null;
+        }
       } catch {
         logSweepFailure("sweep_row");
       }

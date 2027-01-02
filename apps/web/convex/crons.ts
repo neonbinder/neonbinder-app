@@ -386,10 +386,11 @@ crons.interval(
 );
 
 /**
- * NEO-1185 — end the Clerk sessions the MCP opened and no one is using. A user keeps ONE session
- * (`mcpSessions`) for every MCP request that echoes none; this daily sweep revokes the ones unused
- * for 24 hours (a deleted account's included: Clerk answers "gone" and the row is dropped), by
- * exact, owner-checked session id, never "all of a user's sessions". See `mcpSessions.ts`.
+ * NEO-1185 — end the Clerk sessions the MCP opened and no one is claiming. A user keeps ONE session
+ * (`mcpSessions`) for every MCP request that echoes none; this daily sweep revokes the ones not
+ * claimed for 24 hours (a deleted account's included: Clerk answers "gone" and the row is dropped),
+ * by exact, owner-checked session id, never "all of a user's sessions". A client that only echoes its
+ * session never claims, so it gets a new one about once a day. See `mcpSessions.ts`.
  */
 crons.daily(
   "end idle MCP sessions",
