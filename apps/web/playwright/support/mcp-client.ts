@@ -12,6 +12,9 @@
  *
  * Each call is a 7 s step (R5). `call` fails on a tool error with the tool's own text; `toolError`
  * is its mirror, for a call that must be refused; `callText` is for a tool that answers in text only.
+ *
+ * The session id is kept as private as the key (NEO-1185): compare two with `===` and assert the
+ * boolean, so a red never prints one (`toBe(id)` would put both in the report).
  */
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
@@ -65,6 +68,11 @@ export interface McpClient {
   toolNames(): Promise<string[]>;
   /** A fresh JSON-RPC id, for a raw `post`. */
   nextId(): number;
+  /**
+   * The `Mcp-Session-Id` the server handed this client, which its later calls echo; undefined before
+   * the first answer that carries one. Never print it: compare with `===` and assert the boolean.
+   */
+  sessionId(): string | undefined;
 }
 
 /** `siteUrl` is `mcpSiteUrl(page)`. */
@@ -110,8 +118,10 @@ export function mcpClient(siteUrl: string, key: string): McpClient {
     expect(res.status(), `${method} answers 200`).toBe(200);
     const echoed = res.headers()["mcp-session-id"];
     if (sessionId && !(refusable && echoed === undefined)) {
-      expect(echoed, `${method} reuses the session`).toBe(sessionId);
+      expect(echoed === sessionId, `${method} reuses the session`).toBe(true);
     }
+    // A client that never initialized sends no session header; it keeps the id its first answer names.
+    sessionId ??= echoed;
     const body = res.json() as { id?: number; result?: Json; error?: unknown };
     expect(body.error, `${method} is not an error`).toBeUndefined();
     expect(body.id).toBe(rid);
@@ -123,6 +133,7 @@ export function mcpClient(siteUrl: string, key: string): McpClient {
     post,
     rpc,
     nextId,
+    sessionId: () => sessionId,
     async initialize() {
       const init = await post({ jsonrpc: "2.0", id: nextId(), method: "initialize", params: MCP_INIT_PARAMS });
       expect(init.status()).toBe(200);
