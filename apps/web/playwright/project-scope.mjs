@@ -44,6 +44,12 @@ export const PROJECT_IGNORE = {
   // the BSC-linked set's Map Base and Reconcile over the MCP (its screens are
   // the wizard's Map Base and Reconcile Inserts, checked on the phone by their
   // own specs).
+  //
+  // NEO-1185: desktop only, for the same reason. One Clerk session per user
+  // across reconnects shows on no screen: the spec reads the endpoint's answers
+  // and opens only Profile -> API Keys, checked on the phone by
+  // profile/api-keys. The phone run adds no UI coverage.
+  //
   // NEO-942's mcp-match-cards-confirms-a-parked-row is NOT listed: besides the
   // request API it reads screens of its own (the Build step's held "Match
   // Cards for <row>" and its refusal alert), so it runs on the phone too.
@@ -53,6 +59,7 @@ export const PROJECT_IGNORE = {
     "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-setup-from-checklist-text-to-build.spec.ts",
     "admin/mcp-set-setup-maps-base-and-reconciles-bsc-sets.spec.ts",
+    "admin/mcp-reconnects-reuse-one-session.spec.ts",
   ],
 };
 
