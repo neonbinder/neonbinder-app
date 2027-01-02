@@ -7,6 +7,7 @@ import { describe, expect, test } from "vitest";
 import {
   earlierBuildInputs,
   generateListingDescription,
+  preNeo1099Inputs,
   preNeo773Inputs,
   readsAsGeneratedDescription,
   type ListingCardInputs,
@@ -211,11 +212,13 @@ describe("the form before NEO-773", () => {
     expect(new Set(forms).size).toBe(forms.length);
   });
 
-  test("every earlier build is also built without the new lines", () => {
-    for (const earlier of earlierBuildInputs(card)) {
-      expect(earlier.describedFeatures).toBeUndefined();
-      expect(earlier.notes).toBeUndefined();
-    }
+  test("every build before NEO-773 is built without the new lines", () => {
+    const builds = earlierBuildInputs(card);
+    // NEO-1099: the one build since NEO-773 is today's facts under the old
+    // title rules, and it keeps them.
+    const since = builds.filter((b) => b.describedFeatures !== undefined || b.notes !== undefined);
+    expect(since).toEqual([preNeo1099Inputs(card)]);
+    expect(builds.length).toBeGreaterThan(since.length);
   });
 
   test("a pre-NEO-693 form on a card with non-default facts is still recognised", () => {

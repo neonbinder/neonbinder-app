@@ -3,8 +3,9 @@
  * ("PR25812" on a BSC card): `unnumberedPrintRun`.
  *
  *   - the title says "PR 25812" where /N goes, right after it when both;
- *   - it is cut at step 12, before part of a team (13), and a cut PR is "left
+ *   - it is cut at step 11, before part of a team (12), and a cut PR is "left
  *     out" (shows in Left out to fit); it is not a Tidy Up step;
+ *   - NEO-1099: one that equals the card's /N is not in the title at all;
  *   - it is never /N: no "/25812", no "Serial numbered", no NUM, no variant
  *     print run, no NEO-710 attention.
  */
@@ -16,7 +17,9 @@ import {
   generateListingDescription,
   generateListingTitle,
   leftOutOfTitle,
+  preNeo1099Inputs,
   readsAsGeneratedDescription,
+  titleUnnumberedPrintRun,
   titleWithPieceBack,
   unnumberedPrintRunText,
   type ListingCardInputs,
@@ -72,7 +75,7 @@ describe("NEO-714 the title token", () => {
   });
 });
 
-describe("NEO-714 the cut at step 12", () => {
+describe("NEO-714 the cut at step 11", () => {
   test("it goes first of the real cuts: the team keeps its location, and the PR is left out", () => {
     const a = assessListingTitle(tight(20));
     expect(a.title).toBe("2024 Topps Chrome XXXXXXXXXXXXXXXXXXXX Shohei Ohtani #12 Los Angeles Dodgers");
@@ -93,7 +96,7 @@ describe("NEO-714 the cut at step 12", () => {
     expect(a.dropped).toEqual([]);
   });
 
-  test("when it is not enough, the team gives up its location (13) and the PR stays out", () => {
+  test("when it is not enough, the team gives up its location (12) and the PR stays out", () => {
     const a = assessListingTitle(tight(30));
     expect(a.title).toBe("2024 Topps Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Shohei Ohtani #12 Dodgers");
     expect(a.dropped).toEqual(["PR 25812"]);
@@ -101,7 +104,7 @@ describe("NEO-714 the cut at step 12", () => {
   });
 
   test("the refill puts it back when the later cut freed room for it", () => {
-    // PR (12) and the location (13) both went; the number's "#" went too, and
+    // PR (11) and the location (12) both went; the number's "#" went too, and
     // that leaves the 9 characters the PR needs.
     const a = assessListingTitle(tight(28));
     expect(a.title).toBe("2024 Topps Chrome XXXXXXXXXXXXXXXXXXXXXXXXXXXX Shohei Ohtani 12 PR 25812 Dodgers");
@@ -113,6 +116,39 @@ describe("NEO-714 the cut at step 12", () => {
     const a = assessListingTitle({ ...tight(20), unnumberedPrintRun: undefined });
     expect(a.title).toBe("2024 Topps Chrome XXXXXXXXXXXXXXXXXXXX Shohei Ohtani #12 Los Angeles Dodgers");
     expect(a.dropped).toEqual([]);
+  });
+});
+
+/** NEO-1099 (NEO-1028): "PR N" equal to the card's /N says nothing new. */
+describe("NEO-1099 a PR that equals /N", () => {
+  const equal = { ...BASE, printRun: 50, unnumberedPrintRun: 50 };
+  const plain = "2024 Topps Now Shohei Ohtani #12 /50 Los Angeles Dodgers Baseball";
+
+  test("is not printed, and is not listed as left out", () => {
+    const a = assessListingTitle(equal);
+    expect(a.title).toBe(plain);
+    expect(a.dropped).toEqual([]);
+    expect(leftOutOfTitle(equal, a.title)).toEqual([]);
+    expect(leftOutOfTitle(equal, "2024 Topps Now Shohei Ohtani #12 /50")).not.toContain("PR 50");
+    expect(titleUnnumberedPrintRun(equal)).toBeUndefined();
+  });
+
+  test("a different value prints as before, after /N", () => {
+    const differ = { ...equal, unnumberedPrintRun: 75 };
+    expect(generateListingTitle(differ)).toBe(
+      "2024 Topps Now Shohei Ohtani #12 /50 PR 75 Los Angeles Dodgers Baseball",
+    );
+    expect(titleUnnumberedPrintRun(differ)).toBe(75);
+    expect(leftOutOfTitle(differ, plain)).toEqual(["PR 75"]);
+  });
+
+  test("before NEO-1099 both were printed, and both listed", () => {
+    const before = preNeo1099Inputs(equal);
+    expect(generateListingTitle(before)).toBe(
+      "2024 Topps Now Shohei Ohtani #12 /50 PR 50 Los Angeles Dodgers Baseball",
+    );
+    expect(leftOutOfTitle(before, plain)).toEqual(["PR 50"]);
+    expect(titleUnnumberedPrintRun(before)).toBe(50);
   });
 });
 

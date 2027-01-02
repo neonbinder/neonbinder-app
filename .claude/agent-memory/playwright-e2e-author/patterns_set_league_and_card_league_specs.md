@@ -18,3 +18,9 @@ metadata:
 - Team Management has two selects labelled "League" (filter and the team's); pick the team's by `.filter({ has: option "— none —" })`.
 - Inherited row: `Remove <league> from this <noun>` only when the inherited list has more than one league; a lone inherited league has no x.
 - Planting a server fault: use `if (x) throw` guards, an unconditional `throw` fails the Convex typecheck and the push aborts; deleting a returns-validator field makes the first card read red. Plant a pickerContext leagueIds assignment as `leagueIds = undefined`, not a throw (a throw breaks the whole Variant Types drill before the assertion).
+
+## League facts in card titles (NEO-1099)
+- No screen writes `leagues.splitSeason`: plant it with `seedMlbFields(page, { league: { name, splitSeason: true } })` on a league the spec made under `customSport(env)`, never the NBA or NHL rows. The set needs that league as its ONLY effective one.
+- A stored title follows neither the flag nor a Card name edit: press "Regenerate card title" (one press when the title was not typed over).
+- `customSport(env)` is in the title and its length varies with the worker number: let a card name take up the slack (`"Longshot".slice(0, 80 - rest.length)`).
+- `createTeamInCardForm(page, name, { location, league })` makes a team with a school and a league from the card form.

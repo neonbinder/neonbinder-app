@@ -502,10 +502,10 @@ describe("previewListingTitle (NEO-101)", () => {
     });
     // NEO-535: the parallel ("Gold") is part of the description, before the
     // number; the tail keeps its order. NEO-693: a card with a variation name
-    // is a variation, so the title has no Base word and says "VAR: <name>"
-    // (the full "Variation:" does not fit 80 here).
+    // is a variation, so the title has no Base word. NEO-1099 (NEO-1015): its
+    // name says "Variation", so it has no "VAR:" / "Variation:" label.
     expect(preview.title).toBe(
-      "2024 Topps Chrome Gold #300b AUTO RELIC /25 VAR: Image Variation SP Baseball",
+      "2024 Topps Chrome Gold #300b AUTO RELIC /25 Image Variation SP Baseball",
     );
     expect(preview.inputs).toMatchObject({
       isAutograph: true,

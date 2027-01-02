@@ -857,7 +857,8 @@ describe("NEO-335 — the insert name, the parallel leaf and the short name reac
     expect(inputs).not.toHaveProperty("parallelIsRole");
     expect(inputs).not.toHaveProperty("insertName");
     expect(assessListingTitle(inputs).title).toBe(
-      "2026 Topps Chrome Ken Griffey Jr. #5 Variation: Image Variation Baseball",
+      // NEO-1099 (NEO-1015): a name that says "Variation" has no label.
+      "2026 Topps Chrome Ken Griffey Jr. #5 Image Variation Baseball",
     );
   });
 

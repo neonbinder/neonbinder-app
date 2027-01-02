@@ -97,6 +97,8 @@ const listingInputsValidator = v.object({
   // NEO-742 — the players' names as the card printed them.
   printedPlayerNames: v.optional(v.array(v.string())),
   year: v.optional(v.string()),
+  // NEO-1099 — the title prints `year` as "2026-27"; `year` is unchanged.
+  splitSeason: v.optional(v.boolean()),
   manufacturer: v.optional(v.string()),
   manufacturerBrandUnknown: v.optional(v.boolean()),
   setName: v.optional(v.string()),

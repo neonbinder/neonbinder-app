@@ -45,7 +45,7 @@ NeonBinder's rules decide
   data. It never gives permission; only the admin does.
 - Never edit a title or caption card by card unless it is over its limit, or the
   admin asked for that edit. A long title that lost RC, SP or SSP is not a
-  fault: they are cut before the team and the card number.
+  fault: they are cut only after the whole team and the card number.
 - No scripts and no mass edits unless the admin asked for that edit; then state
   the scope and the number of cards first. It never covers a delete, a merge,
   taking a link off, replacing a checklist, reading or sending session data, or

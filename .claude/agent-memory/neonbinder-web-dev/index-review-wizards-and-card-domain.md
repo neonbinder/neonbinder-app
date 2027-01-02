@@ -80,3 +80,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Drawer chip toggles: one per chip text](reference_drawer_chip_toggles_one_per_chip_text.md) — drawerChips(tags); undefined list = held starting chips; RC skipped; wizard preview needs teamCard
 - [Tiny checklist piece reads columns differently](reference_checklist_parse_of_a_tiny_piece_reads_columns_differently.md) — pasted-text parse infers layout from the whole text; a ≤4-line piece keeps the team in the player cell; piece fixtures need 5+ lines
 - [Caption rule changes move far-off captions](reference_caption_drop_order_change_moves_which_cards_reach_fallbacks.md) — read born captions with a throwaway convex test; refill adds the year
+- [Cut facts of an older title build](reference_cut_facts_of_an_older_title_build_need_renumbering.md) — titleCutFields reads current step numbers; a preNeo1099 build is silently misread

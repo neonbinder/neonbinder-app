@@ -116,6 +116,7 @@ import {
   cardNumbersAgree,
   exactChecklistNumber,
   isNoNumber,
+  saysNoNumber,
   normalizeChecklistNumber,
   preferCardNumber,
   stripLetterPrefix,
@@ -328,5 +329,15 @@ describe("a number that differs from the checklist's only by capitals (NEO-1109)
     expect(preferOverChecklistNumber("BCP-12", "OV-1")).toBe("BCP-12");
     expect(inChecklistCapitals("12a", undefined)).toBe("12a");
     expect(inChecklistCapitals("12a", "13A")).toBe("12a");
+  });
+});
+
+describe("saysNoNumber (NEO-1075)", () => {
+  it("is true for a word that says NNO, however it is written", () => {
+    for (const word of ["NNO", "nno", "#NNO", "#nno.", "NNO:"]) expect(saysNoNumber(word)).toBe(true);
+  });
+
+  it("is false for a blank word, a number and a word that only holds the letters", () => {
+    for (const word of ["", "#", "12", "NNOX", "Canno", "NNO-1"]) expect(saysNoNumber(word)).toBe(false);
   });
 });

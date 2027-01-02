@@ -1,21 +1,24 @@
 // NEO-979 (R1): two raw copies of a print-run-1 card list on MySlabs as two slabs, each under its own title
 // and at its own price, once the collector gives one of them a Title add-on; until then one copy lists and
 // the other is held back. A sale takes exactly the copy that sold, and the Pick List says which one to pull
-// by its add-on. NEO-986: the card is unnumbered (NNO), and a copy with words of its own never says so.
+// by its add-on. NEO-1075: the card is unnumbered (NNO). The title NB writes never says so; one the operator
+// typed with "#NNO" lists as typed on the copy with no words of its own, and without it on the other.
 //
 // The flow, on the stand-in MySlabs (`myslabsFake`: one fake seller per test user):
 //   0. Profile -> Credentials -> MySlabs: wired to the stand-in, not connected. Not wired FAILS loudly; paused
 //      ends in hard asserts (R2).
 //   1. One card numbered NNO with a print run of 1 in a per-attempt hand-made set of the worker's own sport;
-//      its stored title says "#NNO". A box, every other box in-person BEFORE MySlabs connects, then MySlabs
-//      connected.
+//      its stored title never says NNO, nor does a regenerated one or what the drawer says it was built from.
+//      The regenerated one gains "/1" and nothing else: the print run was set after the title was stored, and
+//      that edit leaves a stored title alone. Then "#NNO" is typed onto the end of it and saved. A box, every
+//      other box in-person BEFORE MySlabs connects, then MySlabs connected.
 //   2. Two copies in the box, both 1/1s from the start: the first ($12) with its Title add-on offered and
 //      left blank, the second ($34) through "Add another copy", which says another copy has this title.
 //      Sync: "Synced, 1 listed", and MySlabs holds ONE slab for the set, the first copy's.
 //   3. The dashboard's tile opens the second copy's Edit form on its Title add-on; "FOX dress" is TYPED (the
 //      eBay twin taps "From your note"), saved, and Back closes the panel. Sync: "2 listed", two slabs for
-//      sale, their titles the card's (with "#NNO") and the card's without "#NNO" plus the add-on (the
-//      preview line says the same), each at its own copy's price.
+//      sale, their titles the card's as typed and the card's plus the add-on with the "#NNO" gone (the preview
+//      line says the same), each at its own copy's price.
 //   4. A buyer pays for the SECOND copy's slab: that copy leaves, the first stays with its slab still for
 //      sale. A rule that took the oldest copy, or any copy of the card, would take the first.
 //   5. The Pick List's row for that order reads "FOX dress", in the row and in the names of its Pulled and
@@ -25,7 +28,9 @@
 //
 // What would turn this red: both copies listing under one title or as one slab, the second copy held as an
 // error on Sync status, a slab sent at the other copy's price, an add-on missing from the slab's title,
-// "NNO" left in the second copy's title or cut from the first's, a sale taking the wrong copy or the other slab down, a Pick List row that does not say which copy sold.
+// "NNO" in the title NB writes, in its "Title built from" list or in the second slab's title, a regenerated
+// title without "/1" or changed in any other way, the typed "#NNO" cut from the first slab's, a sale
+// taking the wrong copy or the other slab down, a Pick List row that does not say which copy sold.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
@@ -84,7 +89,7 @@ const CREDENTIALS = "/profile/credentials?platform=myslabs";
 const YEAR = "2026";
 const MANUFACTURER = "Topps";
 const INSERT = "Reel";
-/** Unnumbered: the stored title says "#NNO", which a copy with its own words drops (NEO-986). */
+/** Unnumbered: the card's number, which no title NB writes says (NEO-1075). */
 const NUM = "NNO";
 
 /** The words the screens say (lib/marketplace/listing-copy.ts, MySlabsPanel). */
@@ -197,16 +202,42 @@ test(
     // R9: the Set Builder drill helper is inside addCustomCard.
     await addCustomCard(page, env, { set, variantType: "Insert", insertName: INSERT, cardNumber: NUM, playerName: subject });
     await setPrintRunOfOne(page, NUM);
-    // The card's title as NB wrote it: what both copies list under with no add-on.
+    // The card's title as NB wrote it when the card was added, before it had a print run.
     await editCardButton(page, NUM).click();
-    const storedTitle = page.getByRole("dialog", { name: /^Card #/ }).getByRole("textbox", { name: "Card title", exact: true });
+    const cardDrawer = page.getByRole("dialog", { name: /^Card #/ });
+    const storedTitle = cardDrawer.getByRole("textbox", { name: "Card title", exact: true });
     await expect(storedTitle).toHaveValue(new RegExp(`\\b${set}\\b.*\\b${subject}\\b`));
-    const sharedTitle = await storedTitle.inputValue();
-    expect(sharedTitle, "the unnumbered card's title says so").toContain(` #${NUM} `);
-    // NEO-986: a copy with words of its own never says NNO, even under the limit; nothing else goes.
-    const titleB = `${sharedTitle.replace(` #${NUM} `, " ")} ${ADD_ON}`;
-    expect(titleB).not.toContain(NUM);
+    const bornTitle = await storedTitle.inputValue();
+    expect(bornTitle, "the unnumbered card's title never says so (NEO-1075)").not.toContain(NUM);
+    const sportTail = ` ${target.sport}`;
+    expect(bornTitle.endsWith(sportTail), `the title ends with the sport: ${bornTitle}`).toBe(true);
+    // The facts behind it, up as soon as the drawer has them: the set is one, the missing number is not.
+    const builtFrom = cardDrawer.getByRole("list", { name: "Title built from", exact: true }).getByRole("listitem");
+    await expect(builtFrom.filter({ hasText: set })).toHaveCount(1);
+    await expect(builtFrom.filter({ hasText: /nno/i })).toHaveCount(0);
+    // Rebuilt from the card as it is now, it gains exactly the print run, before the sport (a missing number
+    // would show here).
+    const generatedTitle = `${bornTitle.slice(0, -sportTail.length)} /1${sportTail}`;
+    const regenerate = cardDrawer.getByRole("button", { name: "Regenerate card title", exact: true });
+    await regenerate.click();
+    await expect(regenerate).toBeVisible();
+    await expect(storedTitle).toHaveValue(generatedTitle);
+    await expect(builtFrom.filter({ hasText: set })).toHaveCount(1);
+    await expect(builtFrom.filter({ hasText: /nno/i })).toHaveCount(0);
+
+    // The operator's own words stand: "#NNO" typed onto the end is kept, and is what a copy with no add-on
+    // lists under.
+    const sharedTitle = `${generatedTitle} #${NUM}`;
+    // The copy with words of its own: the title plus the add-on, without the typed "#NNO". At 80 or under
+    // nothing else is dropped (the sport makes way only over the limit). At their longest, "/1" included (a
+    // two-digit worker, a five-digit random in the token), these are 73 and 78.
+    const titleB = `${generatedTitle} ${ADD_ON}`;
+    expect(sharedTitle.length, `the title has room for "#${NUM}": ${sharedTitle}`).toBeLessThanOrEqual(80);
     expect(titleB.length, `the title has room for the add-on: ${titleB}`).toBeLessThanOrEqual(80);
+    await storedTitle.fill(sharedTitle);
+    await storedTitle.press("Enter");
+    await expect(cardDrawer.getByRole("status").getByText(/^Saved Card title(\. Description rebuilt)?$/)).toBeVisible();
+    await expect(storedTitle).toHaveValue(sharedTitle);
     await page.getByRole("button", { name: "Done editing card" }).click();
     await expect(storedTitle).toBeHidden();
 
@@ -286,7 +317,7 @@ test(
     const heldSlabs = await slabsOfSet();
     expect(
       heldSlabs.map(({ status, title, priceCents }) => ({ status, title, priceCents })),
-      "one slab for the set on the fake: the first copy's, under the card's title at its own price",
+      "one slab for the set on the fake: the first copy's, under the card's title as typed at its own price",
     ).toEqual([{ status: "ON_SALE", title: sharedTitle, priceCents: Number(COPY_A.price) * 100 }]);
 
     // --- 3. The dashboard says so; the add-on, typed, frees the copy ---------------------------------------
@@ -307,7 +338,7 @@ test(
     const twoSlabs = await slabsOfSet();
     expect(
       twoSlabs.map(({ status, title, priceCents }) => ({ status, title, priceCents })),
-      "two slabs for sale, each under its own title at its own copy's price",
+      "two slabs for sale, the typed #NNO only on the copy with no add-on, each at its own copy's price",
     ).toEqual([
       { status: "ON_SALE", title: sharedTitle, priceCents: Number(COPY_A.price) * 100 },
       { status: "ON_SALE", title: titleB, priceCents: Number(COPY_B.price) * 100 },

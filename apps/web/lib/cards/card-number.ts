@@ -177,6 +177,11 @@ export function isNoNumber(raw: string): boolean {
   return n === "" || n === "NNO";
 }
 
+/** NEO-1075: does a word of a title say "NNO" ("NNO", "#NNO", "nno.")? */
+export function saysNoNumber(word: string): boolean {
+  return /nno/i.test(word) && isNoNumber(word);
+}
+
 /**
  * What kind of number a card carries, for choosing which one NB keeps.
  * "none" is blank or NNO; "letters" is any letter once the number is read as

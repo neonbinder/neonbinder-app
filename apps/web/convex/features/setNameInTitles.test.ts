@@ -16,6 +16,7 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   preNeo693Inputs,
+  preNeo1099Inputs,
   titleDescription,
   type ListingCardInputs,
 } from "./generateListing";
@@ -435,5 +436,199 @@ describe("a title that fits because the set name was shortened is not flagged cu
     expect(titleFitsOnShortName(cut)).toBe(false);
     expect(generatedTitleTruncatedFlag(cut)).toBe(true);
     expect(generatedTitleTruncatedFlag({ coreFits: false })).toBe(true);
+  });
+});
+
+// ── NEO-1099: the set's year inside an insert's name, stripped before it ──
+const YEAR_INSIDE: ListingCardInputs = {
+  cardNumber: "3",
+  playerNames: ["Ryan Klesko"],
+  teamNames: ["Atlanta Braves"],
+  year: "1996",
+  manufacturer: "Score",
+  setName: "Score Select Update",
+  insertName: "Update Dugout Collection Artists Proofs of 1996",
+  sport: "Baseball",
+};
+
+describe("retitleForSetName — a title written around the description before NEO-1099", () => {
+  const before = titleDescription(preNeo1099Inputs(YEAR_INSIDE));
+
+  test("the fixture is what it claims", () => {
+    expect(before).toBe("1996 Score Select Update Dugout Collection Artists Proofs of");
+    expect(titleDescription(YEAR_INSIDE)).toBe(
+      "1996 Score Select Update Dugout Collection Artists Proofs of 1996",
+    );
+    expect(titleShowsLeftOut(YEAR_INSIDE, `${before} Klesko #3`)).toBe(true);
+  });
+
+  test("the new set name is swapped in for it and the rest kept", () => {
+    const out = retitleForSetName({
+      storedTitle: `${before} Klesko #3`,
+      inputsAfter: { ...YEAR_INSIDE, setShortName: "Select Proofs" },
+      oldShortName: undefined,
+      newShortName: "Select Proofs",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Select Proofs Klesko #3" });
+  });
+
+  test("on a split season, today's description with the season's end cut is swapped whole", () => {
+    const split = { ...YEAR_INSIDE, splitSeason: true };
+    expect(titleDescription(split)).toMatch(/^1996-97 /);
+    const out = retitleForSetName({
+      storedTitle: `${titleDescription(YEAR_INSIDE)} Klesko #3`,
+      inputsAfter: { ...split, setShortName: "Select Proofs" },
+      oldShortName: undefined,
+      newShortName: "Select Proofs",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Select Proofs Klesko #3" });
+  });
+
+  test("the title the builder wrote then is rebuilt, not read as a hand edit", () => {
+    const after = { ...YEAR_INSIDE, setShortName: "Select Proofs" };
+    const out = retitleForSetName({
+      storedTitle: assessListingTitle(preNeo1099Inputs(YEAR_INSIDE)).title,
+      inputsAfter: after,
+      oldShortName: undefined,
+      newShortName: "Select Proofs",
+    });
+    expect(out).toMatchObject({ kind: "generated", title: assessListingTitle(after).title });
+  });
+});
+
+// ── NEO-1099: words the set already says, printed only when they fit ──
+const HELD: Array<[string, ListingCardInputs, string, string]> = [
+  [
+    "a maker's word inside the insert's name",
+    {
+      year: "2026",
+      manufacturer: "Finest",
+      setName: "Finest",
+      titleLevels: [{ name: "Team Finest", typeName: "Insert" }],
+      playerNames: ["Ja'Marr Chase"],
+      teamNames: ["Cincinnati Bengals"],
+      cardNumber: "TF-7",
+      sport: "Football",
+    },
+    "2026 Finest Team Finest Insert Chase #TF-7",
+    "Short Box Insert Chase #TF-7",
+  ],
+  [
+    "a parallel named like its set",
+    {
+      year: "2026",
+      manufacturer: "Topps",
+      setName: "Topps Inception",
+      titleLevels: [{ name: "Inception", typeName: "Parallel" }],
+      playerNames: ["Trey McBride"],
+      teamNames: ["Arizona Cardinals"],
+      cardNumber: "4",
+      printRun: 1,
+      sport: "Football",
+    },
+    "2026 Topps Inception Inception McBride #4 /1",
+    "Short Box McBride #4 /1",
+  ],
+];
+
+describe("retitleForSetName — a hand edit holding held-back words", () => {
+  test.each(HELD)("%s is replaced with the rest of the description", (_name, inputs, stored, title) => {
+    expect(assessListingTitle(inputs).title.startsWith(stored.split(" ").slice(0, 4).join(" "))).toBe(true);
+    expect(titleShowsLeftOut(inputs, stored)).toBe(true);
+    const out = retitleForSetName({
+      storedTitle: stored,
+      inputsAfter: { ...inputs, setShortName: "Short Box" },
+      oldShortName: undefined,
+      newShortName: "Short Box",
+    });
+    expect(out).toEqual({ kind: "swapped", title });
+  });
+
+  test("the Base word is not part of the description and stays", () => {
+    const inputs: ListingCardInputs = { ...SCORE, insertName: undefined, titleLevels: [{ name: "Base", base: true }] };
+    const out = retitleForSetName({
+      storedTitle: `${titleDescription(inputs)} Base Klesko #3`,
+      inputsAfter: { ...inputs, setShortName: "Short Box" },
+      oldShortName: undefined,
+      newShortName: "Short Box",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Short Box Base Klesko #3" });
+  });
+});
+
+// ── NEO-1099 (audit): what a hand edit is given when the set name changes ──
+describe("retitleForSetName — the text swapped into a hand edit", () => {
+  const SPLIT: ListingCardInputs = {
+    cardNumber: "BA-1",
+    playerNames: ["Mike Trout"],
+    teamNames: ["Los Angeles Angels"],
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "Topps Chrome",
+    insertName: "Anime Dugout Collection Extraordinaire Series Deluxe Edition",
+    sport: "Baseball",
+    splitSeason: true,
+  };
+
+  test("clearing the set name on a split season puts the plain year in", () => {
+    expect(titleDescription(SPLIT)).toMatch(/^2024-25 /);
+    const out = retitleForSetName({
+      storedTitle: "UD Holo Trout HOT",
+      inputsAfter: SPLIT,
+      oldShortName: "UD Holo",
+      newShortName: undefined,
+    });
+    const production = titleDescription(preNeo1099Inputs(SPLIT));
+    expect(production).toMatch(/^2024 /);
+    expect(out).toEqual({ kind: "swapped", title: `${production} Trout HOT` });
+  });
+
+  test.each([
+    ["the year inside an insert's name", YEAR_INSIDE, "Proofs of 1996"],
+    [
+      "an insert's own autograph word",
+      {
+        ...YEAR_INSIDE,
+        year: "2026",
+        manufacturer: "Historic Autographs",
+        setName: "Historic Autographs",
+        insertName: "1963 Cut Autographs",
+      },
+      "1963 Cut Autographs",
+    ],
+  ])("keeps %s", (_name, inputs, kept) => {
+    const description = titleDescription(inputs);
+    expect(description.endsWith(kept)).toBe(true);
+    const out = retitleForSetName({
+      storedTitle: "UD Holo Klesko HOT",
+      inputsAfter: inputs,
+      oldShortName: "UD Holo",
+      newShortName: undefined,
+    });
+    expect(out).toEqual({ kind: "swapped", title: `${description} Klesko HOT` });
+  });
+
+  // "RC" standing for a level's "Rookie" is read as part of the description,
+  // so the operator's own words survive the change. Unread, the description is
+  // not found and the edit is dropped for the generated title.
+  test("a hand edit that wrote RC for Rookie keeps its own words", () => {
+    const inputs: ListingCardInputs = {
+      cardNumber: "3",
+      playerNames: ["Ryan Klesko"],
+      teamNames: ["Atlanta Braves"],
+      year: "2024",
+      manufacturer: "Topps",
+      setName: "Topps Chrome",
+      titleLevels: [{ name: "Rookie Debut", typeName: "Insert" }],
+      sport: "Baseball",
+    };
+    const stored = "2024 Topps Chrome RC Debut Klesko SUPER RARE";
+    const out = retitleForSetName({
+      storedTitle: stored,
+      inputsAfter: { ...inputs, setShortName: "Short Box" },
+      oldShortName: undefined,
+      newShortName: "Short Box",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Short Box Klesko SUPER RARE" });
   });
 });
