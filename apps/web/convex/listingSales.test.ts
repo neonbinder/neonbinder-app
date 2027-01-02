@@ -42,6 +42,7 @@ import {
 import { parseBscOrder } from "./lib/bscOrders";
 import { BSC_SELLER_COPY } from "./adapters/bscSeller";
 import { priceEveryVariant } from "../lib/testing/common-prices";
+import { withoutRandomDigits } from "../lib/testing/without-random-digits";
 import { SAVED_SIGN_INS_PASS_KEY } from "./listingSync";
 
 const modules = (import.meta as unknown as {
@@ -1012,7 +1013,7 @@ describe("BSC shipments through the poll (NEO-810)", () => {
     const shipped = await sale(s, fixture.orderId as string);
     expect(shipped?.shipments).toEqual([{ trackingNumber: "9400111899223197428490", shippedAt: Date.parse("2026-12-14T15:30:05.123Z") }]);
     expect(shipped?.trackPageToken).toBe(first?.trackPageToken);
-    const json = JSON.stringify(shipped);
+    const json = withoutRandomDigits(JSON.stringify(shipped));
     for (const leak of ["Pat Buyer", "1 Main St", "Madison", "53703", "shippingLabel"]) expect(json).not.toContain(leak);
 
     // SHIPPED is final: later polls read the history only.
