@@ -19,6 +19,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import React from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
+import { buildNote } from "../../convex/lib/setUp/buildNote";
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
@@ -74,6 +75,7 @@ import ParallelBuildPanel, {
   SOURCE_MISSING_LABEL,
   builtText,
   leftOffText,
+  leftOutText,
   addedText,
   CHECK_NEW_LABEL,
   CHECK_NEW_REASON,
@@ -132,6 +134,7 @@ function builtResult(): ParallelBuildResult {
     sidesFetched: ["bsc"],
     sidesSkipped: ["sportlots"],
     earlierLinksMissing: { bsc: 0, sportlots: 0 },
+    leftOutOnSource: { count: 0, cards: [] },
     rebuilt: false,
   };
 }
@@ -403,13 +406,19 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
 
   test("says how many cards were added that the source doesn't have, beside the left-off count", () => {
     expect(builtText(keptResult(), "Rainbow Blue")).toBe(
-      "Built 12 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have",
+      "Built 180 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have",
     );
   });
 
   test("a parallel with nothing copied but cards added is a build of those, not 'nothing copied', and still says how many were added", () => {
     expect(builtText(keptResult({ copied: 0, notCopied: 0 }), "Rainbow Blue")).toBe(
       "Built 168 cards, 168 added that Rainbow Blue doesn't have",
+    );
+  });
+
+  test("a rebuild's leading count is the parallel's total too (NEO-1107)", () => {
+    expect(builtText(keptResult({ rebuilt: true, notCopied: 0 }), "Rainbow Blue")).toBe(
+      "Rebuilt 180 cards, 168 added that Rainbow Blue doesn't have",
     );
   });
 
@@ -425,12 +434,15 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
       extraOnMarketplace: { bsc: { count: 1, cards: ["#999 Too Long"] }, sportlots: { count: 0, cards: [] } },
     });
     expect(builtText(result, "Rainbow Blue")).toBe(
-      "Built 12 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have, 1 on BSC that Rainbow Blue doesn't have",
+      "Built 180 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have, 1 on BSC that Rainbow Blue doesn't have",
     );
   });
 
   test("leftOffText is the built line's own wording (the Set Up ledger says just the count)", () => {
     expect(leftOffText(3)).toBe("3 left off — not on either marketplace's list");
+    expect(leftOffText(3, ["bsc"])).toBe("3 left off — not on either marketplace's list");
+    // NEO-1107: no marketplace was asked, so its own checklist left them off.
+    expect(leftOffText(3, [])).toBe("3 left off — not on its checklist");
   });
 
   test("a rebuild's disclosure lists the added cards", () => {
@@ -1453,5 +1465,146 @@ describe("ParallelBuildPanel — the running count beside the heading (NEO-933)"
     await act(async () => starts.get(A)!.resolve({ after: 7 }));
     expect(result.current.run?.sourceId).toBe(OTHER_SOURCE);
     expect(result.current.run?.entries).toEqual(newer);
+  });
+});
+
+describe("NEO-1107 — a parallel no marketplace lists, copied without links", () => {
+  const copied = (over: Partial<ParallelBuildResult> = {}): ParallelBuildResult => ({
+    ...builtResult(),
+    copiedUnlisted: true,
+    unlinked: { bsc: 10, sportlots: 0 },
+    ...over,
+  });
+
+  test("the line is the Set Up ledger's own sentence, without repeating the unlinked count", () => {
+    expect(builtText(copied())).toBe(
+      "BuySportsCards lists no cards for this parallel, so 10 cards were copied from its parent without marketplace links",
+    );
+    expect(buildNote(copied()).check).toBe(`${builtText(copied())}.`);
+  });
+
+  test("one card, and both marketplaces", () => {
+    expect(
+      builtText(copied({ copied: 1, unlinked: { bsc: 1, sportlots: 1 }, sidesFetched: ["bsc", "sportlots"] })),
+    ).toBe(
+      "BuySportsCards and SportLots list no cards for this parallel, so 1 card was copied from its parent without marketplace links",
+    );
+  });
+
+  test("a paused side is said in the same words as the ledger's", () => {
+    const paused = copied({ sidesPaused: ["sportlots"] });
+    expect(builtText(paused)).toBe(
+      "BuySportsCards lists no cards for this parallel, so 10 cards were copied from its parent without marketplace links. SportLots is paused and wasn't checked",
+    );
+    expect(buildNote(paused).check).toBe(`${builtText(paused)}.`);
+  });
+
+  test("titles that need a fix still ride along, and the notice ends it", () => {
+    expect(builtText(copied({ titlesToFix: 2 }))).toBe(
+      "BuySportsCards lists no cards for this parallel, so 10 cards were copied from its parent without marketplace links, 2 titles need a fix",
+    );
+    expect(buildNotice(copied(), "Anime Gold", "Anime").text).toBe(
+      "Anime Gold — BuySportsCards lists no cards for this parallel, so 10 cards were copied from its parent without marketplace links. BSC only.",
+    );
+  });
+
+  test("an ordinary build keeps its count and its unlinked clause", () => {
+    expect(builtText(copied({ copiedUnlisted: undefined }))).toBe("Built 10 cards, 10 without a BSC card");
+  });
+});
+
+describe("NEO-1107 — cards left out because the source leaves them out", () => {
+  const names = ["#5 Synthetic Fir", "#6 Synthetic Gum"];
+  const leftOut = (count: number) => ({ count, cards: names.slice(0, count) });
+  const result = (count: number, over: Partial<ParallelBuildResult> = {}): ParallelBuildResult => ({
+    ...builtResult(),
+    leftOutOnSource: leftOut(count),
+    ...over,
+  });
+
+  test("one, then several, beside the left-off count", () => {
+    expect(builtText(result(1), "Anime")).toBe("Built 10 cards, 1 left out — Anime leaves it out");
+    expect(builtText(result(2, { notCopied: 3 }), "Anime")).toBe(
+      "Built 10 cards, 3 left off — not on either marketplace's list, 2 left out — Anime leaves them out",
+    );
+    expect(leftOutText(2)).toBe("2 left out — the source leaves them out");
+  });
+
+  test("nothing is said when none were", () => {
+    expect(builtText(result(0), "Anime")).toBe("Built 10 cards");
+    expect(detailBuckets(result(0), "Anime")).toEqual([]);
+    expect(builtText(addResult({ leftOutOnSource: leftOut(0) }), "Anime")).toBe("Added 2 new cards");
+  });
+
+  test("a check for new cards says it too, in its line and its lists", () => {
+    const added = addResult({ leftOutOnSource: leftOut(1) });
+    expect(builtText(added, "Anime")).toBe("Added 2 new cards, 1 left out — Anime leaves it out");
+    expect(detailBuckets(added, "Anime").map((b) => b.label)).toEqual(["Added", "Left out — Anime leaves it out"]);
+  });
+
+  test("the list names them, capped as every list is", () => {
+    expect(detailBuckets(result(2), "Anime")).toEqual([
+      { label: "Left out — Anime leaves them out", count: 2, cards: names },
+    ]);
+    const run = baseRun({
+      entries: [
+        {
+          id: A,
+          value: "Anime Gold",
+          line: { kind: "built", result: result(0, { leftOutOnSource: { count: 60, cards: names } }) },
+        },
+      ],
+    });
+    render(<ParallelBuildPanel run={run} onStop={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /Anime Gold/ }));
+    expect(screen.getByText("Left out — Anime leaves them out (60)")).toBeTruthy();
+    expect(screen.getByText("#5 Synthetic Fir")).toBeTruthy();
+    expect(screen.getByText(moreText(58))).toBeTruthy();
+  });
+});
+
+describe("NEO-1107 — a blocked line lists cards only when nothing was built", () => {
+  const blockedResult = (blockedReason: string): ParallelBuildResult => ({
+    ...builtResult(),
+    status: "blocked",
+    blockedReason,
+    copied: 0,
+    notCopied: 4,
+    extraOnMarketplace: {
+      bsc: { count: 2, cards: ["#99 Synthetic Extra", "#98 Synthetic Other"] },
+      sportlots: { count: 0, cards: [] },
+    },
+    leftOutOnSource: { count: 1, cards: ["#5 Synthetic Fir"] },
+    cards: { leftOff: [], unlinked: { bsc: [], sportlots: [] }, ambiguous: { bsc: [], sportlots: [] } },
+  });
+  const nothingBuilt = "there were no cards to build for it";
+
+  test("the run keeps the blocked answer, and its line opens the cards", async () => {
+    mockQuery.mockResolvedValue({ truncated: false, parallels: [plan().parallels[0]] });
+    mockActionFn.mockResolvedValue(blockedResult(nothingBuilt));
+    const { result } = renderHook(() => useParallelBuildRun());
+    await act(async () => {
+      await result.current.start({ id: INSERT_ID, value: "Anime" });
+    });
+    render(<ParallelBuildPanel run={result.current.run!} onStop={() => {}} />);
+
+    const line = screen.getByRole("button", { name: `Anime Gold — ${blockedText(nothingBuilt)}` });
+    fireEvent.click(line);
+    expect(screen.getByText("On BSC, not in Anime (2)")).toBeTruthy();
+    expect(screen.getByText("#99 Synthetic Extra")).toBeTruthy();
+    expect(screen.getByText("Left out — Anime leaves it out (1)")).toBeTruthy();
+    expect(screen.queryByText("BSC only")).toBeNull();
+  });
+
+  test("any other refusal is a plain line", () => {
+    const other = blockedResult("its own checklist couldn't be read — try again");
+    expect(detailBuckets(other, "Anime")).toEqual([]);
+    const run = baseRun({
+      entries: [
+        { id: A, value: "Anime Gold", line: { kind: "blocked", reason: other.blockedReason, result: other } },
+      ],
+    });
+    render(<ParallelBuildPanel run={run} onStop={() => {}} />);
+    expect(screen.queryByRole("button", { name: /Anime Gold/ })).toBeNull();
   });
 });

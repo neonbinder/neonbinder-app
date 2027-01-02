@@ -183,6 +183,16 @@ describe("work: the outcome of a leaf run", () => {
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "built" });
   });
 
+  test("a built run's note goes to the job with the settle (NEO-1107)", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    const note = { check: "1 marketplace card couldn't be placed: #1 Al Ash.", leftOff: "Left off." };
+    buildMock.mockResolvedValue({ kind: "built", note });
+    await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "built", note } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "built", note });
+  });
+
   test("a run that throws is reported failed with production's `Error: <message>` line", async () => {
     const t = newT();
     const { jobId } = await claimedBase(t);
@@ -223,11 +233,14 @@ describe("work: Convex's redacted server error is tried twice more (NEO-1013)", 
     const t = newT();
     const { jobId } = await claimedBase(t);
     for (const lap of [1, 2]) {
+      // A requeue never carries a build's sentences over to the next try.
+      await t.run(async (ctx) => ctx.db.patch(jobId, { note: { check: "1 to check." } }));
       await t.mutation(internal.setUpExecutor.settle, {
         jobId,
         attempt: lap,
         outcome: { kind: "serverError", requestId: `req-${lap}` },
       });
+      expect((await jobDoc(t, jobId))!.note).toBeUndefined();
       expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", strandedLaps: lap });
       expect((await jobDoc(t, jobId))!.failure).toBeUndefined();
       await t.run(async (ctx) =>

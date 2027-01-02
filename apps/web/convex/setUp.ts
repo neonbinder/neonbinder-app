@@ -97,9 +97,12 @@ import { linkableSides, type LinkableLeaf, type LinkProbe } from "./lib/setUpLin
 import {
   setUpFetchSourceValidator,
   setUpJobKindValidator,
+  setUpJobNoteValidator,
   setUpJobStatusValidator,
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
+import { MAX_NOTE_CHARS, type BuildNote } from "./lib/setUp/buildNote";
+import { stripInvisible } from "./lib/stripInvisible";
 import { isRunActor } from "./lib/setUp/confirmLease";
 import {
   MAX_STATUS_LINES,
@@ -215,14 +218,15 @@ export const renewRefusalValidator = v.union(
 );
 
 export const reportOutcomeValidator = v.union(
-  v.object({ kind: v.literal("built") }),
+  v.object({ kind: v.literal("built"), note: v.optional(setUpJobNoteValidator) }),
   v.object({
     kind: v.literal("parked"),
     batchId: v.string(),
     sources: v.array(setUpFetchSourceValidator),
   }),
   v.object({ kind: v.literal("held") }),
-  v.object({ kind: v.literal("failed"), failure: v.string() }),
+  // NEO-1107: `note` is a parallel build that wrote no card saying what it couldn't place or left off.
+  v.object({ kind: v.literal("failed"), failure: v.string(), note: v.optional(setUpJobNoteValidator) }),
 );
 
 const jobRowValidator = v.object({
@@ -240,6 +244,8 @@ const jobRowValidator = v.object({
   /** `building` with a lease that ran out reads as `queued`. */
   status: setUpJobStatusValidator,
   failure: v.optional(v.string()),
+  /** NEO-1107: a parallel's "what to check" sentence: built, or failed with no card written. */
+  check: v.optional(v.string()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
   /**
@@ -259,6 +265,18 @@ const jobRowValidator = v.object({
 // ---------------------------------------------------------------------------
 // Shared reads
 // ---------------------------------------------------------------------------
+
+/**
+ * NEO-1107: a reported note, each sentence stripped of invisible characters and held to its bound
+ * (`report` is public). Cut by code point, so no surrogate pair is split.
+ */
+function boundedNote(note: BuildNote): BuildNote {
+  const bound = (sentence: string) => [...stripInvisible(sentence)].slice(0, MAX_NOTE_CHARS).join("");
+  return {
+    ...(note.check !== undefined ? { check: bound(note.check) } : {}),
+    ...(note.leftOff !== undefined ? { leftOff: bound(note.leftOff) } : {}),
+  };
+}
 
 /** What a stored job's status reads as at `now`: an expired lease is queued. */
 export function displayStatus(
@@ -766,6 +784,7 @@ export async function takeUpChosenSources(
       status: built ? "built" : "queued",
       leaseExpiresAt: undefined,
       failure: undefined,
+      note: undefined,
       strandedLaps: undefined,
       clerkWait: undefined,
       updatedAt: now,
@@ -885,6 +904,7 @@ async function requeueFinishedJobs(
         candidateBatchId: undefined,
         sources: undefined,
         failure: undefined,
+        note: undefined,
         strandedLaps: undefined,
         clerkWait: undefined,
         updatedAt: now,
@@ -1229,6 +1249,7 @@ export async function claimJob(
     leaseExpiresAt: now + LEASE_MS,
     attempts: attempt,
     failure: undefined,
+    note: undefined,
     updatedAt: now,
   });
   const run = await ctx.db.get(job.runId);
@@ -1387,13 +1408,18 @@ export async function reportJob(
     confirmingUntil: undefined,
     confirmingBy: undefined,
     failure: undefined,
+    note: undefined,
     strandedLaps: undefined,
     clerkWait: undefined,
     updatedAt: now,
   };
   switch (outcome.kind) {
     case "built":
-      await ctx.db.patch(job._id, { ...cleared, status: "built" });
+      await ctx.db.patch(job._id, {
+        ...cleared,
+        status: "built",
+        ...(outcome.note ? { note: boundedNote(outcome.note) } : {}),
+      });
       break;
     case "parked":
       await ctx.db.patch(job._id, {
@@ -1411,6 +1437,7 @@ export async function reportJob(
         ...cleared,
         status: "failed",
         failure: outcome.failure.slice(0, MAX_JOB_FAILURE_CHARS),
+        ...(outcome.note ? { note: boundedNote(outcome.note) } : {}),
       });
       break;
   }
@@ -1487,6 +1514,7 @@ export const retry = mutation({
     await ctx.db.patch(job._id, {
       status: "queued",
       failure: undefined,
+      note: undefined,
       strandedLaps: undefined,
       clerkWait: undefined,
       updatedAt: now,
@@ -1672,6 +1700,7 @@ export async function orderedJobsOf(
         ...(sourceLeafId ? { sourceLeafId } : {}),
         status: displayStatus(job, now),
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
+        ...(job.note?.check !== undefined ? { check: job.note.check } : {}),
         ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
         ...(job.sources !== undefined ? { sources: job.sources } : {}),
         ...(job.status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now

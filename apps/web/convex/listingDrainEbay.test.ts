@@ -38,6 +38,7 @@ import { EBAY_SANDBOX_TEST_PICTURE_URL } from "./lib/ebayEnv";
 import { EBAY_MAILER_PACKAGE } from "./lib/ebayListing";
 import { EBAY_PUBLISH_RETRY_PAUSE_MS } from "./adapters/ebaySeller";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { withoutRandomDigits } from "../lib/testing/without-random-digits";
 import { addedWithPrice } from "../lib/testing/common-prices";
 
 const modules = (import.meta as unknown as {
@@ -1601,7 +1602,7 @@ describe("eBay drain: eBay's answers", () => {
 
     const rec = await record(s, v.variantId);
     expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: "RAW-EBAY-TEXT." }]);
-    expect(JSON.stringify(rec)).not.toContain("25709");
+    expect(withoutRandomDigits(JSON.stringify(rec))).not.toContain("25709");
     // eBay's id goes to the structured log line, with the step it hit.
     const rejected = logs.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("ebay_listing_rejected"));
     expect(rejected.map((l) => JSON.parse(l))).toEqual([
@@ -1666,7 +1667,7 @@ describe("eBay drain: eBay's answers", () => {
     expect(JSON.stringify(rec)).not.toContain("RAW-EBAY-LONG");
     expect(JSON.stringify(rec)).not.toContain("aspectName");
     expect(JSON.stringify(rec)).not.toContain("Card Number");
-    expect(JSON.stringify(rec)).not.toContain("25717");
+    expect(withoutRandomDigits(JSON.stringify(rec))).not.toContain("25717");
   });
 
   test("an offer eBay already holds for the SKU (25002) is adopted and brought to NB's values", async () => {
@@ -3165,7 +3166,7 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     expect(rec?.lastError).toBe(EBAY_STEP_SAYS.items.refused);
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "photos: done", "items: failed"]);
     const json = JSON.stringify(rec);
-    expect(json).not.toContain("25709");
+    expect(withoutRandomDigits(json)).not.toContain("25709");
     expect(json).not.toContain("RAW-EBAY-TEXT");
     expect(json).not.toContain("turned that one down");
   });
@@ -3211,7 +3212,7 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
     await drain(s);
     const rec = await record(s, v.variantId);
     expect(rec?.problems).toEqual([expect.objectContaining({ reason: "rejected", detail: "RAW-EBAY-TEXT." })]);
-    expect(JSON.stringify(rec)).not.toContain("25013");
+    expect(withoutRandomDigits(JSON.stringify(rec))).not.toContain("25013");
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "withdraw: done"]);
   });
 
@@ -3288,7 +3289,7 @@ describe("eBay drain: photo uploads eBay will not take", () => {
     expect(rec?.lastError).toBe(EBAY_STEP_SAYS.photos.busy);
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "photos: failed"]);
     const json = JSON.stringify(rec);
-    expect(json).not.toContain("190000");
+    expect(withoutRandomDigits(json)).not.toContain("190000");
     expect(json).not.toContain("RAW-EBAY-TEXT");
     // Not lost: both cards wait for the next run.
     expect((await outbox(s)).map((r) => r.cardId).sort()).toEqual([...v.cardIds].sort());
@@ -3348,7 +3349,7 @@ describe("eBay drain: photo uploads eBay will not take", () => {
     const other = v.cardIds.find((cardId) => cardId !== refusedCard);
     expect(ebay.offerFor(`NB2-${other}-NM`)?.status).toBe("PUBLISHED");
     expect(ebay.offerFor(`NB2-${refusedCard}-NM`)).toBeUndefined();
-    expect(JSON.stringify(rec)).not.toContain("190203");
+    expect(withoutRandomDigits(JSON.stringify(rec))).not.toContain("190203");
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "photos: done", "items: done", "offers: done", "publish: done"]);
     // A refused picture is not retried every run: its row clears with the rest.
     expect(await outbox(s)).toHaveLength(0);

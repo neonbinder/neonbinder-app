@@ -38,7 +38,13 @@
  *                                        stored. Names only: the stored notices hold marketplace ids;
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
  *                                        rows that need someone: failed, parked and building, with the
- *                                        failure sentence.
+ *                                        failure sentence (a failed row may also carry `check` and
+ *                                        `leftOff`, NEO-1107). `notes` (NEO-1107) are the built rows that have
+ *                                        something to say: `check` (someone can act on it) and `leftOff`
+ *                                        (parent cards the parallel doesn't hold), at most `MAX_LISTED_JOBS`
+ *                                        (`notesTruncated`). `leftOff` is for the report at the end, so
+ *                                        on either kind of row it is sent only once no row is queued or
+ *                                        building.
  *
  * `compact` (NEO-1006) is the poll's form: `fetch.lines` holds only the lines still waiting, fetching
  * or failed, and `fetch.lineCounts` counts every line read by status. Everything else is the same.
@@ -146,10 +152,21 @@ const openJobValidator = v.object({
   kind: setUpJobKindValidator,
   status: setUpJobStatusValidator,
   failure: v.optional(v.string()),
+  /** NEO-1107: a failed row that wrote no card: the marketplace cards it couldn't place. */
+  check: v.optional(v.string()),
+  /** NEO-1107: and the parent cards it doesn't hold. Sent only once no row is queued or building. */
+  leftOff: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
   /** NEO-942: a parked row whose Match Cards confirm is running: do not confirm it again, poll. */
   confirming: v.optional(v.literal(true)),
   attempts: v.number(),
+});
+
+const jobNoteValidator = v.object({
+  jobId: v.id("setUpJobs"),
+  name: v.string(),
+  check: v.optional(v.string()),
+  leftOff: v.optional(v.string()),
 });
 
 const parallelChoiceValidator = v.object({ id: v.id("selectorOptions"), name: v.string() });
@@ -226,6 +243,8 @@ export const forSet = query({
         counts: countsValidator,
         open: v.array(openJobValidator),
         openTruncated: v.boolean(),
+        notes: v.array(jobNoteValidator),
+        notesTruncated: v.boolean(),
       }),
     }),
   ),
@@ -287,6 +306,7 @@ export const forSet = query({
 
     const counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
     const needing: Array<{ job: Doc<"setUpJobs">; status: Doc<"setUpJobs">["status"] }> = [];
+    const noted: Doc<"setUpJobs">[] = [];
     if (run) {
       for (const status of JOB_STATUSES) {
         const stored = await ctx.db
@@ -296,6 +316,7 @@ export const forSet = query({
         for (const job of stored) {
           const shown = displayStatus(job, now);
           counts[shown]++;
+          if (shown === "built" && job.note) noted.push(job);
           if (shown === "failed" || shown === "parked" || shown === "building") {
             needing.push({ job, status: shown });
           }
@@ -308,6 +329,9 @@ export const forSet = query({
         rank[a.status as keyof typeof rank] - rank[b.status as keyof typeof rank] ||
         a.job._creationTime - b.job._creationTime,
     );
+    // NEO-1107: the poll stays small while a build runs. `leftOff` is for the report at the end, so it
+    // waits until no row is queued or building; `check` is always sent.
+    const settled = counts.queued === 0 && counts.building === 0;
     const open = [];
     for (const { job, status } of needing.slice(0, MAX_LISTED_JOBS)) {
       const leaf = await ctx.db.get(job.leafId);
@@ -321,11 +345,28 @@ export const forSet = query({
         kind: job.kind,
         status,
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
+        ...(job.note?.check !== undefined ? { check: job.note.check } : {}),
+        ...(settled && job.note?.leftOff !== undefined ? { leftOff: job.note.leftOff } : {}),
         ...(status === "parked" && job.sources !== undefined ? { sources: job.sources } : {}),
         ...(status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now
           ? { confirming: true as const }
           : {}),
         attempts: job.attempts,
+      });
+    }
+
+    const said = noted.filter((job) => job.note?.check !== undefined || (settled && job.note?.leftOff !== undefined));
+    said.sort((a, b) => a._creationTime - b._creationTime);
+    const notes = [];
+    for (const job of said.slice(0, MAX_LISTED_JOBS)) {
+      const leaf = await ctx.db.get(job.leafId);
+      if (!leaf) continue;
+      const { check, leftOff } = job.note!;
+      notes.push({
+        jobId: job._id,
+        name: leaf.value,
+        ...(check !== undefined ? { check } : {}),
+        ...(settled && leftOff !== undefined ? { leftOff } : {}),
       });
     }
 
@@ -352,7 +393,13 @@ export const forSet = query({
         ...(args.compact ? { lineCounts } : {}),
         notices: await noticesOf(ctx, args.setId, types),
       },
-      jobs: { counts, open, openTruncated: needing.length > MAX_LISTED_JOBS },
+      jobs: {
+        counts,
+        open,
+        openTruncated: needing.length > MAX_LISTED_JOBS,
+        notes,
+        notesTruncated: said.length > MAX_LISTED_JOBS,
+      },
     };
   },
 });

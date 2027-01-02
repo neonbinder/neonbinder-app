@@ -2096,6 +2096,11 @@ export const setUpFetchSourceValidator = v.union(
   v.literal("sportlots"),
   v.literal("checklist"),
 );
+/** NEO-1107: what a built parallel's row has to say (`lib/setUp/buildNote`). */
+export const setUpJobNoteValidator = v.object({
+  check: v.optional(v.string()),
+  leftOff: v.optional(v.string()),
+});
 
 /**
  * PR 451 (NEO-478) — where the operator's publisher checklist disagrees with
@@ -3330,6 +3335,10 @@ export default defineSchema({
     // What each source numbered the card, for the "Numbers didn't match" note.
     // The commit used to accept this and drop it.
     sourceNumbers: v.optional(sourceNumbersValidator),
+    // NEO-1107 — the number a parallel build lettered this card with
+    // (`bornVariationNumbers`, so held to a card number's cap). While
+    // `cardNumber` still equals it, `heldAsPrinted` reads `sourceNumbers`.
+    letteredNumber: v.optional(v.string()),
     // NEO-24: per-card override of marketplace-agnostic feature map. Inherits
     // merged ancestor `selectorOptions.features` at card-creation time
     // (`commitCardChecklist`). Subsequent edits via `setSelectorOptionFeature`
@@ -7853,6 +7862,31 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_createdAt", ["createdAt"]),
 
+  /**
+   * NEO-1185: the ONE Clerk session the MCP opened for a user, reused by every request of theirs that
+   * echoes no usable `Mcp-Session-Id` (`mcpSessions.ts`, the only writer; `mcp/session.ts` checks with
+   * Clerk that it is still the user's and active before minting against it). A hosted MCP client may
+   * reconnect around nearly every tool call, and a session per reconnect runs into the sign-in caps.
+   * `userId` is the Clerk user id. Internal only: never in a public return, never in a scheduler arg.
+   * Small: one row per MCP user of the last day or so; the daily sweep ends rows not claimed for 24 h.
+   * A request that echoes its session never claims, so a client that only echoes gets a new session
+   * about once a day.
+   *
+   * `sessionId` is absent while a creator holds the row's claim (`creatingUntil`), and stays absent
+   * after a refused create, whose claim is held for the wait (`heldAfterRefusal`) and then lapses.
+   * `lastUsedAt` is when the row was last claimed, refreshed at most once an hour, so parallel calls
+   * don't conflict on the row.
+   */
+  mcpSessions: defineTable({
+    userId: v.string(),
+    sessionId: v.optional(v.string()),
+    lastUsedAt: v.number(),
+    creatingUntil: v.optional(v.number()),
+    heldAfterRefusal: v.optional(v.boolean()),
+  })
+    .index("by_user", ["userId"])
+    .index("by_lastUsedAt", ["lastUsedAt"]),
+
   setUpJobs: defineTable({
     runId: v.id("setUpRuns"),
     setId: v.id("selectorOptions"),
@@ -7870,6 +7904,10 @@ export default defineSchema({
     // scheduled tail (an agent's confirm). A literal, never an identity. Cleared with `confirmingUntil`.
     confirmingBy: v.optional(v.union(v.literal("browser"), v.literal("tail"))),
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
+    // NEO-1107: parallel builds only (built, or failed with no card written): the build's own
+    // sentences, ≤300 chars each. Run status, like `failure`: cleared by the next report, claim,
+    // retry or requeue, and purged with the run.
+    note: v.optional(setUpJobNoteValidator),
     attempts: v.number(), // bumped per claim; claim generation for report/retry
     // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third
     // fails the job. Reset by report, retry and a re-arm. Absent = 0.

@@ -148,6 +148,27 @@ describe("what the Set Up tools hand an agent", () => {
     expect(wire).not.toMatch(/executorSession|executorActorSessions|actorUserId|startedByUserId|platformValue|candidateBatchId/);
   });
 
+  test("set_setup hands the agent a built row's note: jobId, name, both sentences (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const note = {
+      check: "1 marketplace card couldn't be placed: #1 Al Ash.",
+      leftOff: "1 card was left out because its parent left it out: #2 Bo Birch.",
+    };
+    const jobId = await t.run(async (ctx) => {
+      const built = (await ctx.db.query("setUpJobs").collect()).find((j) => j.status === "built")!;
+      await ctx.db.patch(built._id, { note });
+      return built._id;
+    });
+    // The poll's compact form loses none of it.
+    for (const args of [{ setId: w.set }, { setId: w.set, compact: true }]) {
+      const out = await runTool(t, "set_setup", args);
+      expect(out.structured).toMatchObject({
+        setup: { jobs: { notes: [{ jobId, name: "Base", ...note }], notesTruncated: false } },
+      });
+    }
+  });
+
   test("set_setup lists the parallels a set with no Base can pick from, by id and name, and set_build takes one", async () => {
     const t = convexTest(schema, modules);
     const w = await t.run(async (ctx) => {

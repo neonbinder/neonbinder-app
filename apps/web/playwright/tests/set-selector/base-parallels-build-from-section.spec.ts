@@ -19,8 +19,8 @@
 // NEO-917 — A BUILD KEEPS THE MARKETPLACE'S OWN CARDS. A card the parallel's
 // marketplace lists and no Base card claims is added as a card of the parallel.
 // The first run's line says how many (", N added that Base doesn't have"), the
-// line opens onto them under "Added (N)", and the parallel's total is the copies
-// plus those cards. Which parallel is built first is the seed's order, so N is
+// line opens onto them under "Added (N)", and the line's leading count is the
+// parallel's total, copies and added cards together (NEO-1107). Which parallel is built first is the seed's order, so N is
 // read off the line; a parallel whose marketplace lists only Base's cards says
 // nothing and shows no Added list. 2026 Bowman's Chrome, which always has two,
 // pins the exact case (inventory-bsc-listing-2026-bowman-chrome-prefix).
@@ -88,24 +88,34 @@ test(
     // it, under the "Waiting on BuySportsCards" line. NEO-577 (Jason, 2026-12-08): the run is
     // followed tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5), to its end.
     await followParallelBuild(page, "Base", { what: "the parallel build stopping after one" });
-    await expect(page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` })).toBeVisible();
+    // The longest name in the set, on a card numbered to 199 (BSC prints the run,
+    // NEO-1107): its title has to leave the team out (NEO-1099), so Card titles
+    // opens on that one card. The other 299 fit.
+    const titles = page.getByRole("dialog", { name: "Card titles" });
+    await expect(titles).toBeVisible();
+    await expect(titles.getByText("1 title", { exact: true })).toBeVisible();
+    await expect(titles.getByRole("textbox", { name: "Title for #65 Christian Encarnacion-Strand", exact: true })).toHaveValue(
+      /^2024 Topps Chrome .+ Christian Encarnacion-Strand #65 \/199 RC$/,
+    );
+    await expect(titles.getByText("Cincinnati Reds", { exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Card titles after the Base parallels build" });
+    await titles.getByRole("button", { name: "Not now", exact: true }).click();
+    await expect(titles).toBeHidden();
 
+    await expect(page.getByRole("heading", { name: `Base parallels — stopped after 1 of ${parallels}` })).toBeVisible();
     await expectAccessible(page, { label: "Base parallels build stopped after one" });
 
     // The ledger names the one parallel that was built.
     const built = page.getByText(/^.+ — (Built|Rebuilt) [1-9][0-9]* cards?(, .+)?$/).first();
     await expect(built).toBeVisible();
-    // NEO-535: a Base's copies take the builder's own titles, which fit, so the
-    // ledger names no title to fix, the ticker offers no "Fix N card titles"
-    // button and the Card titles dialog never opens by itself. Nothing here
-    // tolerates one: the line above is the positive that the run has ended.
-    await expect(built).not.toContainText(/titles? needs? a fix/);
-    await expect(page.getByRole("button", { name: /^Fix [0-9]+ card titles?$/ })).toHaveCount(0);
-    await expect(page.getByRole("dialog", { name: "Card titles" })).toHaveCount(0);
+    // "Not now" wrote nothing: the line and the ticker still name the one title.
+    await expect(built).toContainText(/, 1 title needs a fix/);
+    await expect(page.getByRole("button", { name: "Fix 1 card title", exact: true })).toBeVisible();
     const builtLine = (await built.textContent()) ?? "";
     const parallel = builtLine.split(" — ")[0].trim();
     expect(parallel.length).toBeGreaterThan(0);
-    const copied = Number(/ — (?:Built|Rebuilt) ([0-9]+) cards?/.exec(builtLine)?.[1]);
+    // NEO-1107: what the parallel now holds, the added cards included.
+    const builtCards = Number(/ — (?:Built|Rebuilt) ([0-9]+) cards?/.exec(builtLine)?.[1]);
     // NEO-917: the marketplace cards no Base card claims, which this build kept.
     const kept = Number(/, ([0-9]+) added that Base doesn't have/.exec(builtLine)?.[1] ?? 0);
     test.info().annotations.push({ type: "built line", description: builtLine });
@@ -152,8 +162,8 @@ test(
     const cardsHeading = page.getByRole("heading", { level: 2, name: /^Cards \([0-9]+\)$/ });
     await expect(cardsHeading).toBeVisible();
     const totalBefore = Number(/\(([0-9]+)\)/.exec((await cardsHeading.textContent()) ?? "")?.[1]);
-    expect(totalBefore, `"${parallel}" holds its ${copied} copies of Base and the ${kept} card(s) Base doesn't have`).toBe(
-      copied + kept,
+    expect(totalBefore, `"${parallel}" holds the ${builtCards} cards its line says, the ${kept} Base doesn't have among them`).toBe(
+      builtCards,
     );
 
     await page.getByRole("button", { name: /^Edit card .+/ }).last().click();
@@ -188,7 +198,7 @@ test(
       await expect(section).toBeVisible();
       const summary = section.getByText(
         new RegExp(
-          `^${parallels} parallels: [0-9]+ empty, ([0-9]+) with cards\\.(?: .+ without one\\.)? ${escapeRegExp(addOnlySentence(parallel))} The rest get a fresh copy of Base.s cards, linked to their own marketplace cards\\.`,
+          `^${parallels} parallels: [0-9]+ empty, ([0-9]+) with cards\\.(?: .+ without one\\.)? ${escapeRegExp(addOnlySentence(parallel))} The rest get the cards listed for them, matched to Base\\.`,
         ),
       );
       await expect(summary).toBeVisible();

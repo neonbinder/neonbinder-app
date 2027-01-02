@@ -246,18 +246,45 @@ export function cardNumbersAgree(
   // "38b" is a different card.
   if (/^\d+$/.test(fa) && fb === fa + "A") return true;
   if (/^\d+$/.test(fb) && fa === fb + "A") return true;
-  const reads = (folded: string) => {
-    const out = new Set<string>();
-    const letters = stripLetterPrefix(folded);
-    if (letters) out.add(letters);
-    const set = stripSetPrefix(folded, options?.prefix);
-    if (set) out.add(set);
-    out.add(folded);
-    return out;
-  };
-  const ra = reads(fa);
-  for (const r of reads(fb)) if (ra.has(r)) return true;
+  const ra = numberReadings(fa, options?.prefix);
+  for (const r of numberReadings(fb, options?.prefix)) if (ra.has(r)) return true;
   return false;
+}
+
+/** A folded number as itself, and with its letter or set prefix taken off. */
+function numberReadings(folded: string, prefix?: string): Set<string> {
+  const out = new Set<string>();
+  const letters = stripLetterPrefix(folded);
+  if (letters) out.add(letters);
+  const set = stripSetPrefix(folded, prefix);
+  if (set) out.add(set);
+  out.add(folded);
+  return out;
+}
+
+/**
+ * `cardNumbersAgree` (with no set prefix) as index keys, to find the numbers
+ * that agree without comparing every pair: `cardNumbersAgree(a, b)` is true
+ * exactly when `cardNumberAgreeKeys(a).held` and
+ * `cardNumberAgreeKeys(b).sought` share a key.
+ */
+export function cardNumberAgreeKeys(raw: string): { held: string[]; sought: string[] } {
+  // The lower-case keys can never be a folded number.
+  if (isNoNumber(raw)) return { held: ["none"], sought: ["none"] };
+  const folded = normalizeChecklistNumber(raw);
+  const held = [...numberReadings(folded)];
+  const sought = [...held];
+  // A bare number and that number with an "a", either way round.
+  if (/^\d+$/.test(folded)) {
+    held.push(`bare:${folded}`);
+    sought.push(`a:${folded}`);
+  }
+  const bare = /^(\d+)A$/.exec(folded)?.[1];
+  if (bare) {
+    held.push(`a:${bare}`);
+    sought.push(`bare:${bare}`);
+  }
+  return { held, sought };
 }
 
 /**

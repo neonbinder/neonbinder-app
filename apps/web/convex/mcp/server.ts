@@ -57,7 +57,14 @@
  *    response (the session is opened there) and on any later call that opens or
  *    reuses one, so the next call can echo it (session.ts). Every call
  *    re-checks that the echoed session is active and owned by the verified
- *    caller; a call without the header opens a fresh session.
+ *    caller; a call without a usable header uses the session stored for the
+ *    user (`mcpSessions.ts`, NEO-1185), and opens one only when there is none.
+ *
+ * ## Slowing down
+ *
+ *  - Every refusal for calling too often names the wait, in the same words: a
+ *    429 with `Retry-After`, or a writing tool's error. A refused session logs
+ *    `mcp_session_refused` with the budget that refused it.
  */
 
 import { clerkInstrumentHandler, clerkInstrumentServer } from "@clerk/mcp-tools/fetch";
@@ -84,6 +91,7 @@ import {
   takeMcpCall,
   takeMcpRefusalReportWait,
   takeMcpSession,
+  type SessionTake,
   type Take,
 } from "./limits";
 import {
@@ -106,7 +114,13 @@ import {
   type WriteClient,
   type WriteToolContext,
 } from "./registry";
-import { openSession, type McpSession } from "./session";
+import {
+  openSession,
+  sessionStoreOf,
+  type McpSession,
+  type McpSessionFrom,
+  type McpSessionStore,
+} from "./session";
 import {
   TOOL_FAILED_TEXT,
   toolFailure,
@@ -122,9 +136,21 @@ const MAX_BODY_BYTES = 64 * 1024;
 /** Longest `Mcp-Session-Id` we pass on (a Clerk session id is ~30 characters). */
 const MAX_SESSION_HEADER_CHARS = 200;
 
-/** What an over-limit call tells the model. Constant: no counts, no upstream text. */
-const RATE_LIMITED_TEXT =
-  "NeonBinder is receiving calls too quickly from this account. Slow down: wait about a minute, then carry on with fewer calls.";
+/** What an over-limit call tells the model: our words and the wait, no counts, no upstream text. */
+const rateLimitedText = (retryAfterSeconds: number) =>
+  `NeonBinder is receiving calls too quickly from this account. Slow down: wait ${retryAfterSeconds} ${
+    retryAfterSeconds === 1 ? "second" : "seconds"
+  }, then carry on with fewer calls.`;
+
+/** The method names a log line may carry; a caller's own made-up one is logged as "other". */
+const LOGGED_METHODS = new Set([
+  "initialize",
+  "notifications/initialized",
+  "notifications/cancelled",
+  "ping",
+  "tools/list",
+  "tools/call",
+]);
 
 /** One tool call, as the usage event sees it. Never the inputs or the answers. */
 export type McpUsageEvent = {
@@ -152,7 +178,9 @@ export type McpDeps = {
    * Takes one token of the per-user budget for opening a NEW Clerk session
    * (never taken on reuse). Absent = unlimited (tests).
    */
-  takeSession?: (subject: string) => Promise<Take>;
+  takeSession?: (subject: string) => Promise<SessionTake>;
+  /** Where the user's session is kept between calls. Absent = nothing is reused (tests). */
+  sessionStore?: McpSessionStore;
   /**
    * Takes the one global token that lets a refusal wait for its Clerk report
    * (limits.ts, S1): `true` = this refusal waits, `false` = it answers at once.
@@ -183,6 +211,7 @@ export function productionDeps(ctx: ActionCtx): McpDeps {
     makeConvexClient: loopbackClient,
     takeCall: (who, budget) => takeMcpCall(ctx, who, budget),
     takeSession: (subject) => takeMcpSession(ctx, subject),
+    sessionStore: sessionStoreOf(ctx),
     takeRefusalReportWait: () => takeMcpRefusalReportWait(ctx),
     recordUsage: async (subject, event) => {
       if (!process.env.POSTHOG_API_KEY || !shouldCaptureAdapterEvents()) return;
@@ -225,9 +254,11 @@ function rpcError(status: number, code: number, message: string, headers = {}) {
   return json(status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
 }
 
-/** The one 429 every MCP slow-down is: constant text, the limiter's own wait. */
+/** The one 429 every MCP slow-down is: the same words and wait in the text and in `Retry-After`. */
 function slowDown(retryAfterSeconds: number): Response {
-  return rpcError(429, -32000, RATE_LIMITED_TEXT, { "retry-after": String(retryAfterSeconds) });
+  return rpcError(429, -32000, rateLimitedText(retryAfterSeconds), {
+    "retry-after": String(retryAfterSeconds),
+  });
 }
 
 function challenge(metadataUrl: string, extra = ""): string {
@@ -455,18 +486,30 @@ async function handleVerified(
   let session: McpSession | undefined;
   let client: WriteClient | undefined;
   const open = () =>
-    openSession(
-      config,
-      caller.subject,
-      validEchoed,
-      deps.takeSession ? () => deps.takeSession!(caller.subject) : undefined,
+    openSession(config, caller.subject, validEchoed, {
+      store: deps.sessionStore,
+      takeSession: deps.takeSession ? () => deps.takeSession!(caller.subject) : undefined,
+    });
+  const method =
+    typeof body?.method === "string" && LOGGED_METHODS.has(body.method) ? body.method : "other";
+  // Set when this request was told to wait for its session (a budget, Clerk, or
+  // another request still creating it): it is answered as the same 429
+  // slow-down, whatever a tool made of the failure.
+  const sessionRefused = () => (session && !session.ok ? session.refused : undefined);
+  const refuseSession = (refused: NonNullable<ReturnType<typeof sessionRefused>>): Response => {
+    console.warn(
+      JSON.stringify({
+        msg: "mcp_session_refused",
+        budget: refused.budget,
+        retryAfterSeconds: refused.retryAfterSeconds,
+        method,
+        via: caller.via,
+        subject: caller.subject,
+        credentialId: caller.credentialId,
+      }),
     );
-  // Set when the per-user new-session budget refused this request: it is
-  // answered as the same 429 slow-down, whatever a tool made of the failure.
-  const sessionRefused = () =>
-    session && !session.ok && session.retryAfterSeconds !== undefined
-      ? session.retryAfterSeconds
-      : undefined;
+    return slowDown(refused.retryAfterSeconds);
+  };
   // `submit_feedback` is on this caller's tools/list when this is true and the
   // caller is an admin (a signed-in non-admin's tools/list is empty), so a
   // non-admin may read the line in the instructions while the tool is not listed
@@ -489,22 +532,31 @@ async function handleVerified(
   };
 
   // `initialize` opens the caller's Clerk session so the InitializeResult can
-  // hand the client its `Mcp-Session-Id`; later calls echo it and skip the
-  // three-call create. A Clerk failure here does not fail initialize: the
-  // client just gets no header and the first tool call opens one.
+  // hand the client its `Mcp-Session-Id`; later calls echo it. A client that
+  // reconnects instead gets the session stored for the user. A Clerk failure
+  // here does not fail initialize: the client just gets no header and the first
+  // tool call opens one.
   if (body && body.method === "initialize") {
     session = await open();
-    const wait = sessionRefused();
-    if (wait !== undefined) return slowDown(wait);
+    console.log(
+      JSON.stringify({
+        msg: "mcp_initialize",
+        ...(session.ok ? { from: session.from } : {}),
+        via: caller.via,
+        subject: caller.subject,
+        credentialId: caller.credentialId,
+      }),
+    );
+    const refused = sessionRefused();
+    if (refused) return refuseSession(refused);
   }
 
-  const reusedSession = () =>
-    session?.ok === true && validEchoed !== undefined && session.sessionId === validEchoed;
+  const sessionFrom = () => (session?.ok ? session.from : undefined);
   let tools = toolsForScopes(caller.scopes);
   if (body && body.method === "tools/list") {
     tools = await onlyForAdmins(tools, ctx);
-    const wait = sessionRefused();
-    if (wait !== undefined) return slowDown(wait);
+    const refused = sessionRefused();
+    if (refused) return refuseSession(refused);
   }
   // What a failed call needs to know of the session, without opening one.
   const explain = (error: unknown) => {
@@ -516,7 +568,7 @@ async function handleVerified(
         : {}),
     });
   };
-  const server = buildServer(tools, ctx, caller, reusedSession, deps, config, explain);
+  const server = buildServer(tools, ctx, caller, sessionFrom, deps, config, explain);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -534,8 +586,8 @@ async function handleVerified(
     body: text,
   });
   const response = await transport.handleRequest(forwarded, { parsedBody: parsed, authInfo });
-  const wait = sessionRefused();
-  if (wait !== undefined) return slowDown(wait);
+  const refused = sessionRefused();
+  if (refused) return refuseSession(refused);
 
   const headers = new Headers(response.headers);
   headers.set("cache-control", "no-store");
@@ -552,7 +604,7 @@ function toolCallLine(
   tool: string,
   caller: McpCaller,
   ok: boolean,
-  reusedSession: boolean,
+  from: McpSessionFrom | undefined,
   reason?: "rate_limited" | ToolFailureReason,
 ): string {
   return JSON.stringify({
@@ -561,7 +613,8 @@ function toolCallLine(
     via: caller.via,
     subject: caller.subject,
     credentialId: caller.credentialId,
-    reusedSession,
+    reusedSession: from !== undefined && from !== "created",
+    ...(from ? { from } : {}),
     ok,
     ...(reason ? { reason } : {}),
   });
@@ -616,7 +669,7 @@ function buildServer(
   tools: readonly McpToolRow[],
   ctx: WriteToolContext,
   caller: McpCaller,
-  reusedSession: () => boolean,
+  sessionFrom: () => McpSessionFrom | undefined,
   deps: McpDeps,
   config: McpConfig,
   explain: (error: unknown) => Promise<ToolFailure>,
@@ -653,15 +706,15 @@ function buildServer(
           const within = tool.writes ? await deps.takeCall?.(caller, "writes") : undefined;
           if (within && !within.ok) {
             // Logged, but no usage event: a refused call never ran.
-            console.warn(toolCallLine(tool.name, caller, false, reusedSession(), "rate_limited"));
+            console.warn(toolCallLine(tool.name, caller, false, sessionFrom(), "rate_limited"));
             return {
               isError: true,
-              content: [{ type: "text" as const, text: RATE_LIMITED_TEXT }],
+              content: [{ type: "text" as const, text: rateLimitedText(within.retryAfterSeconds) }],
             };
           }
           const out = await tool.run(args, ctx);
           // Which tool and how it ended. Never the inputs, never a token.
-          console.log(toolCallLine(tool.name, caller, true, reusedSession()));
+          console.log(toolCallLine(tool.name, caller, true, sessionFrom()));
           report(true);
           return {
             content: [{ type: "text" as const, text: out.text }],
@@ -670,7 +723,7 @@ function buildServer(
         } catch (error) {
           const failure = await explain(error);
           console.warn(
-            toolCallLine(tool.name, caller, false, reusedSession(), failure.reason),
+            toolCallLine(tool.name, caller, false, sessionFrom(), failure.reason),
           );
           report(false);
           return {
@@ -704,7 +757,7 @@ function buildServer(
             feedback.name,
             caller,
             ok,
-            reusedSession(),
+            sessionFrom(),
             ok ? undefined : "failed",
           );
           if (ok) console.log(line);
@@ -714,7 +767,7 @@ function buildServer(
         } catch (error) {
           const failure = await explain(error);
           console.warn(
-            toolCallLine(feedback.name, caller, false, reusedSession(), failure.reason),
+            toolCallLine(feedback.name, caller, false, sessionFrom(), failure.reason),
           );
           reportUsage(deps, caller, usage, started, false);
           return {

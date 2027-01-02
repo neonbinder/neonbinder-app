@@ -129,26 +129,31 @@ export function deriveBuildRows(
         return { job, state: "matching", text: "Needs matching", tidyCount: 0 };
       case "skipped":
         return { job, state: "skipped", text: "Skipped", tidyCount: 0 };
-      case "failed":
+      case "failed": {
+        const failure = job.failure ? `Didn't finish. ${job.failure}` : "Didn't finish";
         return {
           job,
           state: "failed",
-          text: job.failure ? `Didn't finish. ${job.failure}` : "Didn't finish",
+          // NEO-1107: a build that wrote no card names the cards it couldn't place.
+          text: job.check ? `${failure} · ${job.check}` : failure,
           tidyCount: 0,
         };
+      }
       case "built": {
         const facts = attention.get(job.leafId);
         const waiting = namesWaitingText(facts?.namesAwaitingLookup ?? 0);
+        // NEO-1107: the build's own "what to check" sentence, last (it is a full sentence). The row stays done.
+        const check = job.check ? ` · ${job.check}` : "";
         if (facts && facts.attention > 0) {
           return {
             job,
             state: "tidy",
-            text: `Built · ${cardsLeftText(facts.attention)}${waiting}`,
+            text: `Built · ${cardsLeftText(facts.attention)}${waiting}${check}`,
             tidyCount: facts.attention,
           };
         }
         const built = facts ? `Built ${cardsText(facts.total)}` : "Built";
-        return { job, state: "done", text: `${built}${waiting}`, tidyCount: 0 };
+        return { job, state: "done", text: `${built}${waiting}${check}`, tidyCount: 0 };
       }
       case "queued": {
         const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;
@@ -267,7 +272,7 @@ export default function BuildLedger({
           <li key={row.key} className="leading-5">
             <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1 py-0.5">
               <RunGlyph kind={KIND[row.state]} />
-              <span className={`min-w-0 flex-1 break-words ${row.indented ? "pl-3" : ""}`}>
+              <span className={`min-w-0 flex-1 basis-40 break-words ${row.indented ? "pl-3" : ""}`}>
                 <span className="font-semibold">{row.name}</span>
                 {": "}
                 {row.text}

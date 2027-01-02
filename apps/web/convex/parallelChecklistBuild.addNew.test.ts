@@ -612,8 +612,9 @@ describe("buildParallelChecklist — a collected parallel adds only its new card
     const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
     bscState.cards = [
       bscGriffey,
-      // The same card again under another ref: the source card it pairs with is already here.
-      { ...bscGriffey, platformRef: "bsc-1-again" },
+      // Another listing of the same card: the source card it pairs with is
+      // already here. (NEO-1107: rows equal in everything but the ref are one.)
+      { ...bscGriffey, platformRef: "bsc-1-again", attributes: ["SN"] },
     ];
     slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
 
@@ -1344,7 +1345,7 @@ describe("a variation copy whose parent is already on the parallel", () => {
 
     const result = await build(t, parallelId);
 
-    expect(result.added?.cards).toEqual(["#1b Ken Griffey Jr."]);
+    expect(result.added?.cards).toEqual(["#1b Ken Griffey Jr., Sliding"]);
     const copy = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "1b")!;
     expect(copy.variationOfCardId).toBe(held);
   });

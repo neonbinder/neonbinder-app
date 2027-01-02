@@ -419,6 +419,7 @@ async function strandJob(
   await ctx.db.patch(job._id, {
     status: "queued",
     leaseExpiresAt: undefined,
+    note: undefined,
     strandedLaps: laps,
     updatedAt: now,
   });

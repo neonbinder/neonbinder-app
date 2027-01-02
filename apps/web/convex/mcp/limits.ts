@@ -6,14 +6,14 @@
  * spread a flood over many keys:
  *
  *   - every request that passes verification (initialize, tools/list,
- *     tools/call, ping)         120 a minute
+ *     tools/call, ping)         600 a minute, at most 200 at once
  *   - tool calls that write      30 a minute (on top of the above)
  *
  * and a third, per Clerk user only: how many NEW Clerk sessions the MCP may
- * open for one account (6 a minute). Opening one costs three Clerk calls, and a
- * client that never echoes `Mcp-Session-Id` would otherwise open one per call
- * and burn the Clerk instance's sign-in limit. Reusing an echoed session takes
- * no token. Over every user together the MCP may open at most 2 per 10 s
+ * open for one account (6 a minute). Opening one costs three Clerk calls, and
+ * opening one per call would burn the Clerk instance's sign-in limit. Reusing a
+ * session, echoed by the client or stored for the user (NEO-1185), takes no
+ * token. Over every user together the MCP may open at most 2 per 10 s
  * (NEO-940), half of the deployment's shared Clerk sign-in bucket, so MCP
  * traffic can never take the executor's share of it.
  *
@@ -28,7 +28,15 @@
 import { MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
 import { components } from "../_generated/api";
 
-export const MCP_CALLS_PER_MINUTE = 120;
+/** 600, not 120 (NEO-1185): room for several agents of one account building at once. */
+export const MCP_CALLS_PER_MINUTE = 600;
+/**
+ * The most one account may send at once (NEO-1185), under the per-minute rate on purpose: Clerk's Backend
+ * API limit is for the whole instance. 200 at once plus the refill is about 300 requests in 10 s, up to
+ * 3 Clerk Backend API calls each, so about 900, against Clerk's published 2,000 per 10 s for a production
+ * instance (clerk.com/docs, system limits).
+ */
+export const MCP_CALLS_BURST = 200;
 export const MCP_WRITES_PER_MINUTE = 30;
 export const MCP_SESSIONS_PER_MINUTE = 6;
 /**
@@ -58,7 +66,7 @@ const limiter = new RateLimiter(components.rateLimiter, {
     kind: "token bucket",
     rate: MCP_CALLS_PER_MINUTE,
     period: MINUTE,
-    capacity: MCP_CALLS_PER_MINUTE,
+    capacity: MCP_CALLS_BURST,
   },
   mcpWrites: {
     kind: "token bucket",
@@ -94,14 +102,22 @@ const limiter = new RateLimiter(components.rateLimiter, {
   },
 });
 
+/** Which of the three new-session budgets refused (`takeMcpSession`), for the log line. */
+export type SessionBudget = "mcpSessions" | "mcpSignIn" | "clerkSignIn";
+
+/** A `Take` of a new session: a refusal also says which budget. */
+export type SessionTake =
+  | { ok: true }
+  | { ok: false; retryAfterSeconds: number; retryAfterMs?: number; budget: SessionBudget };
+
 /**
  * A token taken, or the whole seconds (rounded up, at least 1) until one is. `retryAfterMs` is the
  * limiter's own answer unrounded, for a caller that reschedules rather than answers.
  */
 export type Take = { ok: true } | { ok: false; retryAfterSeconds: number; retryAfterMs?: number };
 
-const refusal = (retryAfterMs: number): Take => ({
-  ok: false,
+const refusal = (retryAfterMs: number) => ({
+  ok: false as const,
   retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)),
   retryAfterMs,
 });
@@ -131,15 +147,16 @@ export async function takeMcpCall(
  * Takes one token to open a NEW Clerk session for `subject`, in this order: the user's own budget, the
  * MCP-wide sub-cap (2 per 10 s over every user), then the deployment-wide Clerk sign-in bucket every
  * caller shares (NEO-940). A refusal at one step takes nothing from the next. Taken only on the create
- * path, never when an echoed session is reused.
+ * path, never when an echoed or stored session is reused.
  */
-export async function takeMcpSession(ctx: LimitCtx, subject: string): Promise<Take> {
+export async function takeMcpSession(ctx: LimitCtx, subject: string): Promise<SessionTake> {
   const result = await limiter.limit(ctx, "mcpSessions", { key: `user:${subject}` });
-  if (!result.ok) return refusal(result.retryAfter);
+  if (!result.ok) return { ...refusal(result.retryAfter), budget: "mcpSessions" };
   // Tradeoff: the sub-cap is shared, so two non-admins each at their per-user cap can fill it for a moment.
   const share = await limiter.limit(ctx, "mcpSignIn", { key: "global" });
-  if (!share.ok) return refusal(share.retryAfter);
-  return await takeClerkSignIn(ctx);
+  if (!share.ok) return { ...refusal(share.retryAfter), budget: "mcpSignIn" };
+  const shared = await takeClerkSignIn(ctx);
+  return shared.ok ? { ok: true } : { ...shared, budget: "clerkSignIn" };
 }
 
 /**

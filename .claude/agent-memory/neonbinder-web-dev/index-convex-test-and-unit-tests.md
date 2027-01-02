@@ -103,3 +103,5 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [vi.fn marks a rejected promise handled](reference_vi_fn_marks_a_rejected_promise_handled.md) — swallowed-rejection test: return a bare Promise.reject from a plain function, not the spy
 - [convex-test ids sort as creation order](reference_convex_test_ids_sort_as_creation_order.md) — an `_id` tie-break looks right in tests; pin creation-time order with a pure test
 - [Shrinking a cap fixture can make it vacuous](reference_shrinking_a_cap_fixture_can_make_it_vacuous.md) — re-break the code after; bounds may count per card, not per listed row
+- [Silent zero tests and stub arg traps](reference_silent_zero_test_and_stub_arg_traps.md) — describe.each without its table runs nothing; adapter stubs need waitKey/cacheSetId for link mode
+- [Two-world oracle through the action](pattern_two_world_oracle_through_the_action.md) — seeded scenarios, two stored shapes, diff; mutate to prove it fails; batch ~1000 or OOM

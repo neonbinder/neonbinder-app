@@ -366,12 +366,17 @@ describe("the picked source's job that was made as a parallel", () => {
     return w;
   }
 
-  test("not built: it becomes a checklist job, and a failure is cleared", async () => {
+  test("not built: it becomes a checklist job, and a failure and its note are cleared", async () => {
     const t = convexTest(schema, modules);
     const w = await repicked(t);
     await t.run(async (ctx) => {
       const silver = await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.silver)).first();
-      await ctx.db.patch(silver!._id, { status: "failed", failure: "x", strandedLaps: 2 });
+      await ctx.db.patch(silver!._id, {
+        status: "failed",
+        failure: "x",
+        note: { check: "1 to check." },
+        strandedLaps: 2,
+      });
     });
     await go(t, w);
     expect((await statusOf(t)).Silver).toEqual(["checklist", "queued"]);
@@ -379,15 +384,26 @@ describe("the picked source's job that was made as a parallel", () => {
       ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.silver)).first(),
     );
     expect(silver!.failure).toBeUndefined();
+    expect(silver!.note).toBeUndefined();
     expect(silver!.strandedLaps).toBeUndefined();
   });
 
-  test("already holding cards: it is built", async () => {
+  test("already holding cards: it is built, with no note left over from the parallel job", async () => {
     const t = convexTest(schema, modules);
     const w = await repicked(t);
     await build(t, w, w.silver);
+    const silverJob = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.silver)).first())!,
+      );
+    const { _id } = await silverJob();
+    await t.run(async (ctx) =>
+      ctx.db.patch(_id, { status: "failed", failure: "x", note: { check: "1 to check." } }),
+    );
     await go(t, w);
     expect((await statusOf(t)).Silver).toEqual(["checklist", "built"]);
+    // A built row's note is listed by set_setup, so a stale one would be reported for it.
+    expect((await silverJob()).note).toBeUndefined();
   });
 
   test("a skipped row stays skipped", async () => {

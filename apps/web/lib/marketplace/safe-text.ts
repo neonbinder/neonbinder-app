@@ -43,7 +43,8 @@ export function safeMarketplaceText(raw: string): string {
   const stripped = raw
     .replace(CONTROL_CHARS, "\uFFFD")
     .replace(BIDI_CHARS, "\uFFFD");
-  return stripped.length > MAX_LOGGED_TEXT
-    ? `${stripped.slice(0, MAX_LOGGED_TEXT)}…`
-    : stripped;
+  if (stripped.length <= MAX_LOGGED_TEXT) return stripped;
+  // NEO-1107: never cut a surrogate pair in half; half of one is not valid text.
+  const cut = stripped.slice(0, MAX_LOGGED_TEXT).replace(/[\uD800-\uDBFF]$/, "");
+  return `${cut}…`;
 }

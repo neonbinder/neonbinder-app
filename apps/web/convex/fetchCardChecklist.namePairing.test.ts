@@ -499,6 +499,10 @@ describe("fetchCardChecklist — a number listed twice by one source (NEO-640, r
         players: ["Mike Trout"],
         platformRef: "bsc-5-b",
         sourceBscSetSlug: "base",
+        // NEO-1107: rows equal in everything but the ref are now one row
+        // (`fetchCardChecklist.identicalRows.test.ts`); this tag keeps them two
+        // cards, so the tie rule is still what is under test.
+        attributes: ["SP"],
       },
     );
     sl("5", "Mike Trout");

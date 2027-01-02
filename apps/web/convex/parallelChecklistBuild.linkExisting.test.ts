@@ -380,7 +380,9 @@ describe("linkExisting — a parallel that holds cards is linked, never rebuilt"
     const { parallelId, griffey } = await parallelWithUnlinkedGriffey(t);
     const twin = await insertCard(t, parallelId, { cardNumber: "1", cardName: "Ken Griffey Jr." });
     bscState.cards = [gr("bsc-1")];
-    slState.bySlId["SL-PARALLEL-1"] = [gr("sl-a"), gr("sl-b")];
+    // Two listings that differ: rows equal in everything but the ref are one
+    // row (NEO-1107).
+    slState.bySlId["SL-PARALLEL-1"] = [gr("sl-a"), { ...gr("sl-b"), attributes: ["SN"] }];
 
     const result = await build(t, parallelId, { linkExisting: true });
 

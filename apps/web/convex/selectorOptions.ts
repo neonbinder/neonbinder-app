@@ -75,6 +75,7 @@ import {
   MAX_CLAIMED_CHIPS,
   claimedChipTokens,
   hasAttribute,
+  withNumberedChip,
 } from "./lib/cardAttributes";
 import {
   checkTitleAnswer,
@@ -128,6 +129,7 @@ import {
   blockedSideFailed,
   CARD_LOAD_PAGE,
   CARD_LOAD_PAGE_BYTES,
+  linkableOf,
   MAX_CARD_BYTES_FOR_BUILD,
   MAX_INSERT_CARDS_FOR_BUILD,
   sideMissingFromRun,
@@ -141,6 +143,7 @@ import {
 } from "./lib/marketplaceFetchFailure";
 import {
   cardNumberStem,
+  nextVariationNumber,
   resolveVariationParents,
   suggestVariationPairings,
   VARIATION_LABEL_CONFIDENCE,
@@ -437,6 +440,12 @@ import {
 // NEO-253: the shared normalisation core, imported rather than transcribed —
 // this file used to carry two separate hand copies of it.
 import { normalizeEntityName, rosterCompareKey } from "../lib/entities/normalize-name";
+import { picturesSamePlayers, type PicturedPlayers } from "./lib/picturedPlayers";
+import {
+  collapseIdenticalRows,
+  type IdenticalRow,
+} from "./lib/identicalMarketplaceRows";
+import { readNameTagsForAction } from "./lib/nameTagAction";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 import { normalizeStickerCaption, stickerCaptionFor } from "./lib/stickerCaption";
 // NEO-591: the one names-first pairing core, shared with the publisher
@@ -3436,7 +3445,11 @@ export async function loadLeafChecklistCards(
 
   // A guest row's `sortOrder` was stamped against its home checklist and
   // means nothing here, so order the merged list by card number instead.
-  const merged: CardChecklistRow[] = [...homeCards, ...guestCards];
+  // NEO-1107 — `letteredNumber` is the parallel build's own; no reader of these
+  // rows needs it, so it never reaches a client.
+  const merged: CardChecklistRow[] = [...homeCards, ...guestCards].map(
+    ({ letteredNumber: _letteredNumber, ...card }) => card,
+  );
   return merged.sort((a, b) =>
     compareCardNumbers(a.cardNumber, b.cardNumber),
   );
@@ -18006,9 +18019,6 @@ function rowCardName(row: object): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** NEO-591 (variations) — the letters a minted variation number may take, in order. */
-const MINT_LETTERS = "bcdefghijklmnopqrstuvwxyz";
-
 /** NEO-591 — a printed number held to `MAX_SOURCE_NUMBER_LENGTH` for the wire. */
 export function clipSourceNumber(printed: string): string {
   return printed.length > MAX_SOURCE_NUMBER_LENGTH
@@ -19567,7 +19577,7 @@ export const fetchCardChecklist = action({
       // failed side as a whole. Keeping the calls that answered would make
       // SportLots look covered, so the failed source set's cards would read
       // as gone upstream; dropping them all keeps that side fail-closed.
-      const slCards: SlCard[] =
+      let slCards: SlCard[] =
         slSettled.status === "fulfilled" && !slFailure ? slSettled.value : [];
       const bscResult: BscFetchResult =
         bscSettled.status === "fulfilled"
@@ -19642,7 +19652,7 @@ export const fetchCardChecklist = action({
       }
 
       const bscCollisions = bscResult.collisions ?? [];
-      const bscCards = (bscResult.success ? bscResult.cards : []) as Array<{
+      let bscCards = (bscResult.success ? bscResult.cards : []) as Array<{
         cardNumber: string;
         cardName: string;
         team?: string;
@@ -19662,7 +19672,81 @@ export const fetchCardChecklist = action({
         platformRef?: string;
         sportlotsRef?: string;
         sourceBscSetSlug?: string;
+        nameTags?: string[];
       }>;
+
+      // The rows already on this NB row, read once: which refs cards hold (the
+      // collapse below) and the operator's confirmed pairings (sticky pairing).
+      const committed = await ctx.runQuery(
+        api.selectorOptions.getCardChecklist,
+        { selectorOptionId: args.selectorOptionId },
+      );
+
+      // NEO-1026 — a list that prints one card twice (rows equal in everything
+      // but the ref) is two candidates for one card, so neither pairs. One row
+      // is kept per such group, per side, before anything is paired; every row
+      // whose ref a card already holds is kept, so a stored ref never reads as
+      // no longer listed. Here, so the Set Builder and Set Up / MCP agree.
+      {
+        const heldRefs = (side: "bsc" | "sportlots") =>
+          new Set(
+            committed.flatMap((row) => {
+              const ref = row.platformData?.[side]?.ref;
+              return ref ? [ref] : [];
+            }),
+          );
+        const asRow = (
+          c: SlCard | (typeof bscCards)[number],
+          setId: string | undefined,
+        ): IdenticalRow => ({
+          ref: c.platformRef,
+          setId,
+          cardNumber: c.cardNumber,
+          cardName: c.cardName,
+          players: c.players,
+          teams: c.teams ?? (c.team ? [c.team] : undefined),
+          isVariation: c.isVariation,
+          cardVariation: c.cardVariation,
+          printRun: c.printRun,
+          unnumberedPrintRun: c.unnumberedPrintRun,
+          attributes: c.attributes,
+          nameTags: "nameTags" in c ? c.nameTags : undefined,
+          sportlotsRef: c.sportlotsRef,
+          cardError: "cardError" in c ? c.cardError : undefined,
+          autographType: c.autographType,
+        });
+        // In link mode the checklist is the set's own cards, and two of them
+        // can be identical: a doubled row is then one row for each.
+        const parent = fromNb
+          ? {
+              cards: committed.map((row) => ({
+                ...linkableOf(row),
+                id: row._id,
+                ...(row.attributes ? { attributes: row.attributes } : {}),
+              })),
+              nameTags: await readNameTagsForAction(ctx),
+              prefixes: { nb: cardNumberPrefix, fetched: cardNumberPrefix },
+            }
+          : undefined;
+        const bsc = collapseIdenticalRows(
+          bscCards,
+          (c) => asRow(c, c.sourceBscSetSlug),
+          { heldRefs: heldRefs("bsc"), parent },
+        );
+        const sl = collapseIdenticalRows(
+          slCards,
+          (c) => asRow(c, c.sourceSlSetId),
+          { heldRefs: heldRefs("sportlots"), parent },
+        );
+        bscCards = bsc.rows;
+        slCards = sl.rows;
+        const collapsed = bsc.collapsed + sl.collapsed;
+        if (collapsed > 0) {
+          console.log(
+            JSON.stringify({ msg: "identical_rows_collapsed", count: collapsed }),
+          );
+        }
+      }
 
       // Index SL by its own ref, so BSC's built-in cross-reference
       // (`sportlotsRef`) can short-circuit the pairing below.
@@ -19751,10 +19835,6 @@ export const fetchCardChecklist = action({
       // Already-committed rows carry the answer in platformData.{bsc,sportlots}.
       // Index the SL ref an operator previously bound to each BSC ref and
       // honour it ahead of every heuristic below.
-      const committed = await ctx.runQuery(
-        api.selectorOptions.getCardChecklist,
-        { selectorOptionId: args.selectorOptionId },
-      );
       const storedSlRefByBscRef = new Map<string, string>();
       const storedSlRefs = new Set<string>();
       for (const row of committed) {
@@ -20252,17 +20332,17 @@ export const fetchCardChecklist = action({
             if (tiedCards.has(card) || contended(card, stem)) continue;
             // Only a SportLots-only card is renumbered; BSC already suffixes.
             if (card.unmatched === "bsc" && card.cardNumber.trim() === stem) {
-              const letter = [...MINT_LETTERS].find((l) => !used.has(`${stem}${l}`));
+              const minted = nextVariationNumber(stem, (n) => used.has(n));
               // b through z all taken: no number to mint, so no pre-keep.
-              if (letter === undefined) continue;
-              used.add(`${stem}${letter}`);
+              if (minted === undefined) continue;
+              used.add(minted);
               // The printed number rides along so Match Cards can offer it
               // against the minted one (the minted letter is preselected).
               card.sourceNumbers = {
                 ...(card.sourceNumbers ?? {}),
                 sportlots: clipSourceNumber(card.cardNumber.trim()),
               };
-              card.cardNumber = `${stem}${letter}`;
+              card.cardNumber = minted;
               card.numberMinted = true;
             }
             card.preKept = true;
@@ -21740,6 +21820,55 @@ export function capChunkPlayerDefaults(
     cameos: defaults.cameos.slice(0, cameoRoom),
   };
 }
+
+/** NEO-1052 — stored plain cards asked about per `variationParentFacts` call. */
+const VARIATION_PARENT_PAGE = 500;
+
+/**
+ * NEO-1052 — what the commit needs of the plain cards new variations hang from:
+ * for a stored one, whether it is a rookie card and who it pictures; for one
+ * the commit is inserting, whether its chips read as RC (a tag whose chip is RC
+ * counts, `hasAttribute`). Read only. Internal: the commit action gates.
+ */
+export const variationParentFacts = internalQuery({
+  args: {
+    parentIds: v.array(v.id("cardChecklist")),
+    attributeLists: v.array(v.array(v.string())),
+  },
+  returns: v.object({
+    rows: v.array(
+      v.object({
+        id: v.id("cardChecklist"),
+        rookie: v.boolean(),
+        linkedIds: v.array(v.id("players")),
+        names: v.array(v.string()),
+        pending: v.boolean(),
+      }),
+    ),
+    rookieLists: v.array(v.boolean()),
+  }),
+  handler: async (ctx, args) => {
+    const tagCache = newAttributeTagReadCache();
+    const isRookie = async (attributes: ReadonlyArray<string> | undefined) =>
+      hasAttribute(attributes, "RC", await tagMapForAttributes(ctx, attributes, tagCache));
+    const rows = [];
+    for (const id of args.parentIds) {
+      const row = await ctx.db.get(id);
+      if (!row) continue;
+      const pendingNames = row.pendingPlayerNames ?? [];
+      rows.push({
+        id,
+        rookie: await isRookie(row.attributes),
+        linkedIds: row.playerIds ?? [],
+        names: [...(row.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingNames],
+        pending: pendingNames.length > 0,
+      });
+    }
+    const rookieLists: boolean[] = [];
+    for (const attributes of args.attributeLists) rookieLists.push(await isRookie(attributes));
+    return { rows, rookieLists };
+  },
+});
 
 /**
  * NEO-528 round 3 — the index rows a new card under this leaf would be born
@@ -26084,6 +26213,10 @@ export const commitCardChecklistChunk = internalMutation({
           );
         }
 
+        // NEO-710 — the Print run it is born with: its own, else the leaf's
+        // default (`bornCardPrintRun`, the answer `buildCardRowForInsert` stores).
+        const insertPrintRun = bornCardPrintRun(card.printRun, args.inheritedFeatures);
+
         // NEO-312 — the row itself (features, Signed By, the write-once
         // listing title and description, the SKU) is built by the helper the
         // parallel build shares, so a copied card and a synced card are born
@@ -26101,7 +26234,13 @@ export const commitCardChecklistChunk = internalMutation({
             cameos: born.cameos,
             // NEO-277: the card's own team, else the leaf's set-level default.
             teamOnCardIds: insertTeamOnCardIds,
-            attributes: card.attributes,
+            // NEO-1055 — a card with a print run carries the NUM chip,
+            // wherever the run came from; a row tagged NUM with no run keeps
+            // it (`card.attributes` passes through).
+            attributes:
+              insertPrintRun !== undefined
+                ? withNumberedChip(card.attributes ?? [], { printRun: insertPrintRun })
+                : card.attributes,
             isRookie: card.isRookie,
             isRelic: card.isRelic,
             // NEO-591 — new cards only (a re-synced row never reads it).
@@ -26197,9 +26336,8 @@ export const commitCardChecklistChunk = internalMutation({
         if (insertTeamAnswer.enqueue) bscTeamEnrichmentIds.push(newCardId);
         // NEO-616 — a newly inserted card that carries a run moves the row's
         // plurality too. The same flag the accepted-field write sets.
-        // NEO-710 — the run the row was BORN with: its own, else the leaf's
-        // default (`bornCardPrintRun`, the answer `buildCardRowForInsert` stored).
-        if (bornCardPrintRun(card.printRun, args.inheritedFeatures) !== undefined) {
+        // NEO-710 — the run the row was BORN with.
+        if (insertPrintRun !== undefined) {
           printRunChanged = true;
         }
       }
@@ -30385,6 +30523,219 @@ export const commitCardChecklist = action({
         }
       }
     };
+    // ── NEO-189: which card varies which ────────────────────────────────────
+    //
+    // The grouping rule lives in lib/cards/variations.ts and is deliberately
+    // not "a suffixed number belongs to the bare one" — 2021 Topps has no card
+    // #1 at all, only 1a/1b/1c, and SportLots gives every variation of #13 the
+    // number 13. What holds is: group by card-number stem, and the single row
+    // in the group that is NOT a variation is the parent.
+    //
+    // `unresolvedStems` are groups where that fails — a stem with no
+    // non-variation row (2021 Heritage inserts #251/#378, two checklist print
+    // variations and no base card) or more than one. Those rows are left
+    // unlinked rather than guessed at, and reported so the set builder can
+    // surface them. Guessing here would silently marry two unrelated cards.
+    //
+    // NEO-203: run PER SOURCE SET, not over the merged payload. The rule
+    // groups on the card-number stem alone, which lib/cards/variations.ts
+    // states outright is sound only when the input covers ONE marketplace set:
+    // across a fan-out, Bill Bonham's #29 variation lands in the same stem as
+    // Deivi Garcia's #29 and links to it. That is structurally identical to
+    // the legitimate different-player case (a Legend short print IS a
+    // different player), so nothing downstream can tell them apart — only the
+    // scoping can. Cards with no source attribution at all are their own
+    // partition rather than being spread across the others.
+    //
+    // Indices stay GLOBAL: each partition is resolved on its own rows and the
+    // results are translated back, so `parentByIndex` still indexes
+    // `args.cards` and `variationClearIds` below stays a whole-list decision.
+    const variationPartitions = new Map<string, number[]>();
+    args.cards.forEach((c, i) => {
+      const sourceKey =
+        c.platformData?.bsc?.setId ??
+        c.platformData?.sportlots?.setId ??
+        "unattributed";
+      const bucket = variationPartitions.get(sourceKey);
+      if (bucket) bucket.push(i);
+      else variationPartitions.set(sourceKey, [i]);
+    });
+    const variationLinks: {
+      parentByIndex: Map<number, number>;
+      unresolvedStems: string[];
+    } = { parentByIndex: new Map(), unresolvedStems: [] };
+    // NEO-591 (variations) — the NB-side parent key. A card that took a
+    // checklist row and the variation cards the fetch made from that row's
+    // siblings share a `variationGroup` token; when exactly one non-variation
+    // card holds a token, its variations link to it directly, ahead of any
+    // search by number. A token is only a grouping (held to 32 characters, a
+    // forged one links nothing it should not: it needs exactly one parent and
+    // only ever points a variation at a card that also carries it).
+    const groupMembers = new Map<string, number[]>();
+    args.cards.forEach((c, i) => {
+      const token = c.variationGroup;
+      if (!token || token.length > 32) return;
+      const list = groupMembers.get(token);
+      if (list) list.push(i);
+      else groupMembers.set(token, [i]);
+    });
+    const groupLinked = new Set<number>();
+    for (const members of groupMembers.values()) {
+      const parents = members.filter((i) => !args.cards[i].isVariation);
+      if (parents.length !== 1) continue;
+      for (const i of members) {
+        if (!args.cards[i].isVariation) continue;
+        variationLinks.parentByIndex.set(i, parents[0]);
+        groupLinked.add(i);
+      }
+    }
+    // Indexed ONCE for the unattributed cross-partition rule below: every
+    // non-variation card by stem across the whole commit. A per-stem scan of
+    // `args.cards` would be stems x cards on a 14,000-card set.
+    const parentsByStem = new Map<string, number[]>();
+    args.cards.forEach((c, i) => {
+      if (c.isVariation) return;
+      const stem = cardNumberStem(c.cardNumber);
+      const list = parentsByStem.get(stem);
+      if (list) list.push(i);
+      else parentsByStem.set(stem, [i]);
+    });
+    for (const [sourceKey, indices] of variationPartitions) {
+      const resolved = resolveVariationParents(
+        indices.map((i) => ({
+          cardNumber: args.cards[i].cardNumber,
+          isVariation: !!args.cards[i].isVariation,
+          variationLabel: args.cards[i].cardVariation,
+        })),
+      );
+      for (const [child, parent] of resolved.parentByIndex) {
+        // A group link made above wins over a stem guess.
+        if (!groupLinked.has(indices[child])) {
+          variationLinks.parentByIndex.set(indices[child], indices[parent]);
+        }
+      }
+      // NEO-591 (variations) — a variation made from a checklist row (card 38
+      // took row "38a", row "38b" became its own card) carries no marketplace
+      // set, so it sits in the "unattributed" partition and its parent sits in
+      // the marketplace's. When the unattributed partition holds no parent of
+      // that stem itself, the variation joins the one non-variation card with
+      // that stem anywhere in the commit — only when it is exactly one (rule
+      // 7: a number is not unique, and two series can both have a #38).
+      let unresolved = resolved.unresolvedStems;
+      if (sourceKey === "unattributed" && unresolved.length > 0) {
+        // This partition's cards by stem, once: no scan per unresolved stem.
+        const inPartitionByStem = new Map<string, number[]>();
+        for (const i of indices) {
+          const stem = cardNumberStem(args.cards[i].cardNumber);
+          const list = inPartitionByStem.get(stem);
+          if (list) list.push(i);
+          else inPartitionByStem.set(stem, [i]);
+        }
+        const stillUnresolved: string[] = [];
+        for (const stem of unresolved) {
+          const inStem = inPartitionByStem.get(stem) ?? [];
+          const children = inStem.filter(
+            (i) => args.cards[i].isVariation && !groupLinked.has(i),
+          );
+          // Every variation of the stem already has its group parent.
+          if (children.length === 0) continue;
+          const hasOwnParent = inStem.some((i) => !args.cards[i].isVariation);
+          const parents = hasOwnParent ? [] : (parentsByStem.get(stem) ?? []);
+          if (parents.length === 1) {
+            for (const i of children) variationLinks.parentByIndex.set(i, parents[0]);
+          } else {
+            stillUnresolved.push(stem);
+          }
+        }
+        unresolved = stillUnresolved;
+      }
+      // Not deduped across partitions: the same stem unresolved in two source
+      // sets is two separate groups needing review, and collapsing them would
+      // understate the work.
+      variationLinks.unresolvedStems.push(...unresolved);
+    }
+    // NEO-1052 (Jason: variations only) — a variation this commit INSERTS is a
+    // rookie card when its plain card is one and both picture the same
+    // player(s). Settled before any chunk, so the card is born with the RC chip
+    // and its title says so. A variation that says either way itself is left
+    // alone, as is every card already stored.
+    const rookieVariations = new Set<number>();
+    {
+      const born = new Map(chunkCardsRaw.map((entry) => [entry.originalIndex, entry.card]));
+      const picturedBorn = (card: (typeof chunkCardsRaw)[number]["card"]): PicturedPlayers => ({
+        linkedIds: card.playerIds ?? [],
+        names: [
+          ...(card.playerLinks ?? []).map((l) => l.nameOnCard),
+          ...(card.pendingPlayerNames ?? []),
+        ],
+        pending: (card.pendingPlayerNames?.length ?? 0) > 0,
+      });
+      const pairs = [...variationLinks.parentByIndex].filter(
+        ([child]) =>
+          args.cards[child].isVariation === true &&
+          args.cards[child].isRookie === undefined &&
+          born.has(child) &&
+          match.existingIdByIndex[child] === undefined,
+      );
+      // What only the database can say: a stored plain card (the card is the
+      // record), and a new one's chips under a tag whose chip is RC.
+      const storedParentIds = new Set<Id<"cardChecklist">>();
+      const newParentChips = new Map<number, string[]>();
+      for (const [, parent] of pairs) {
+        const card = born.get(parent);
+        if (!card) continue;
+        const stored = match.existingIdByIndex[parent];
+        if (stored !== undefined) storedParentIds.add(stored);
+        else if (card.isRookie === true || hasAttribute(card.attributes, "RC")) continue;
+        else if (card.attributes?.length) newParentChips.set(parent, card.attributes);
+      }
+      const storedParents = new Map<
+        Id<"cardChecklist">,
+        PicturedPlayers & { rookie: boolean }
+      >();
+      const aliasRookies = new Set<number>();
+      const ids = [...storedParentIds];
+      const chipLists = [...newParentChips];
+      for (
+        let at = 0;
+        at < Math.max(ids.length, chipLists.length);
+        at += VARIATION_PARENT_PAGE
+      ) {
+        const page = chipLists.slice(at, at + VARIATION_PARENT_PAGE);
+        const found: {
+          rows: Array<PicturedPlayers & { id: Id<"cardChecklist">; rookie: boolean }>;
+          rookieLists: boolean[];
+        } = await ctx.runQuery(internal.selectorOptions.variationParentFacts, {
+          parentIds: ids.slice(at, at + VARIATION_PARENT_PAGE),
+          attributeLists: page.map(([, chips]) => chips),
+        });
+        for (const row of found.rows) storedParents.set(row.id, row);
+        page.forEach(([parent], i) => {
+          if (found.rookieLists[i]) aliasRookies.add(parent);
+        });
+      }
+      for (const [child, parent] of pairs) {
+        const childCard = born.get(child);
+        const parentCard = born.get(parent);
+        if (!childCard || !parentCard) continue;
+        const storedId = match.existingIdByIndex[parent];
+        let plain: PicturedPlayers;
+        if (storedId !== undefined) {
+          const stored = storedParents.get(storedId);
+          if (!stored?.rookie) continue;
+          plain = stored;
+        } else {
+          const rookie =
+            parentCard.isRookie === true ||
+            hasAttribute(parentCard.attributes, "RC") ||
+            aliasRookies.has(parent);
+          if (!rookie) continue;
+          plain = picturedBorn(parentCard);
+        }
+        if (picturesSamePlayers(picturedBorn(childCard), plain)) rookieVariations.add(child);
+      }
+    }
+
     // NEO-645 — the two reads the chunks are sized and told by ask nothing of
     // the evidence slices and nothing of each other, so they run in the same
     // breath instead of one round trip each after them. Every answer is the same.
@@ -30398,7 +30749,10 @@ export const commitCardChecklist = action({
         : Promise.resolve(0),
       loadStoredEvidence(),
     ]);
-    const chunkCards = chunkCardsRaw.map((entry, i) => {
+    const chunkCards = chunkCardsRaw.map((raw, i) => {
+      const entry = rookieVariations.has(raw.originalIndex)
+        ? { ...raw, card: { ...raw.card, isRookie: true } }
+        : raw;
       const fill = batchFills.get(i);
       if (fill) {
         return { ...entry, card: { ...entry.card, teamFill: { teamIds: fill.teamIds } } };
@@ -30422,9 +30776,9 @@ export const commitCardChecklist = action({
     });
 
     // NEO-189: card index → the row's stored id. Filled chunk by chunk, and
-    // consumed below to resolve variation parents — which is the whole reason
-    // the links are computed HERE rather than inside a chunk: a child in chunk
-    // 3 can have its parent in chunk 1, and neither chunk can see the other.
+    // consumed below to link each variation to the parent chosen above — which
+    // is why the links are made HERE rather than inside a chunk: a child in
+    // chunk 3 can have its parent in chunk 1, and neither chunk can see the other.
     //
     // NEO-203: SPARSE, and indexed by the card's position in `args.cards`
     // rather than by its position in the chunk stream. A conflicted card is
@@ -30584,137 +30938,6 @@ export const commitCardChecklist = action({
     }
     if (failures.length > 0) throw failures[0];
 
-    // ── NEO-189: which card varies which ────────────────────────────────────
-    //
-    // The grouping rule lives in lib/cards/variations.ts and is deliberately
-    // not "a suffixed number belongs to the bare one" — 2021 Topps has no card
-    // #1 at all, only 1a/1b/1c, and SportLots gives every variation of #13 the
-    // number 13. What holds is: group by card-number stem, and the single row
-    // in the group that is NOT a variation is the parent.
-    //
-    // `unresolvedStems` are groups where that fails — a stem with no
-    // non-variation row (2021 Heritage inserts #251/#378, two checklist print
-    // variations and no base card) or more than one. Those rows are left
-    // unlinked rather than guessed at, and reported so the set builder can
-    // surface them. Guessing here would silently marry two unrelated cards.
-    //
-    // NEO-203: run PER SOURCE SET, not over the merged payload. The rule
-    // groups on the card-number stem alone, which lib/cards/variations.ts
-    // states outright is sound only when the input covers ONE marketplace set:
-    // across a fan-out, Bill Bonham's #29 variation lands in the same stem as
-    // Deivi Garcia's #29 and links to it. That is structurally identical to
-    // the legitimate different-player case (a Legend short print IS a
-    // different player), so nothing downstream can tell them apart — only the
-    // scoping can. Cards with no source attribution at all are their own
-    // partition rather than being spread across the others.
-    //
-    // Indices stay GLOBAL: each partition is resolved on its own rows and the
-    // results are translated back, so `parentByIndex` still indexes
-    // `args.cards` and `variationClearIds` below stays a whole-list decision.
-    const variationPartitions = new Map<string, number[]>();
-    args.cards.forEach((c, i) => {
-      const sourceKey =
-        c.platformData?.bsc?.setId ??
-        c.platformData?.sportlots?.setId ??
-        "unattributed";
-      const bucket = variationPartitions.get(sourceKey);
-      if (bucket) bucket.push(i);
-      else variationPartitions.set(sourceKey, [i]);
-    });
-    const variationLinks: {
-      parentByIndex: Map<number, number>;
-      unresolvedStems: string[];
-    } = { parentByIndex: new Map(), unresolvedStems: [] };
-    // NEO-591 (variations) — the NB-side parent key. A card that took a
-    // checklist row and the variation cards the fetch made from that row's
-    // siblings share a `variationGroup` token; when exactly one non-variation
-    // card holds a token, its variations link to it directly, ahead of any
-    // search by number. A token is only a grouping (held to 32 characters, a
-    // forged one links nothing it should not: it needs exactly one parent and
-    // only ever points a variation at a card that also carries it).
-    const groupMembers = new Map<string, number[]>();
-    args.cards.forEach((c, i) => {
-      const token = c.variationGroup;
-      if (!token || token.length > 32) return;
-      const list = groupMembers.get(token);
-      if (list) list.push(i);
-      else groupMembers.set(token, [i]);
-    });
-    const groupLinked = new Set<number>();
-    for (const members of groupMembers.values()) {
-      const parents = members.filter((i) => !args.cards[i].isVariation);
-      if (parents.length !== 1) continue;
-      for (const i of members) {
-        if (!args.cards[i].isVariation) continue;
-        variationLinks.parentByIndex.set(i, parents[0]);
-        groupLinked.add(i);
-      }
-    }
-    // Indexed ONCE for the unattributed cross-partition rule below: every
-    // non-variation card by stem across the whole commit. A per-stem scan of
-    // `args.cards` would be stems x cards on a 14,000-card set.
-    const parentsByStem = new Map<string, number[]>();
-    args.cards.forEach((c, i) => {
-      if (c.isVariation) return;
-      const stem = cardNumberStem(c.cardNumber);
-      const list = parentsByStem.get(stem);
-      if (list) list.push(i);
-      else parentsByStem.set(stem, [i]);
-    });
-    for (const [sourceKey, indices] of variationPartitions) {
-      const resolved = resolveVariationParents(
-        indices.map((i) => ({
-          cardNumber: args.cards[i].cardNumber,
-          isVariation: !!args.cards[i].isVariation,
-          variationLabel: args.cards[i].cardVariation,
-        })),
-      );
-      for (const [child, parent] of resolved.parentByIndex) {
-        // A group link made above wins over a stem guess.
-        if (!groupLinked.has(indices[child])) {
-          variationLinks.parentByIndex.set(indices[child], indices[parent]);
-        }
-      }
-      // NEO-591 (variations) — a variation made from a checklist row (card 38
-      // took row "38a", row "38b" became its own card) carries no marketplace
-      // set, so it sits in the "unattributed" partition and its parent sits in
-      // the marketplace's. When the unattributed partition holds no parent of
-      // that stem itself, the variation joins the one non-variation card with
-      // that stem anywhere in the commit — only when it is exactly one (rule
-      // 7: a number is not unique, and two series can both have a #38).
-      let unresolved = resolved.unresolvedStems;
-      if (sourceKey === "unattributed" && unresolved.length > 0) {
-        // This partition's cards by stem, once: no scan per unresolved stem.
-        const inPartitionByStem = new Map<string, number[]>();
-        for (const i of indices) {
-          const stem = cardNumberStem(args.cards[i].cardNumber);
-          const list = inPartitionByStem.get(stem);
-          if (list) list.push(i);
-          else inPartitionByStem.set(stem, [i]);
-        }
-        const stillUnresolved: string[] = [];
-        for (const stem of unresolved) {
-          const inStem = inPartitionByStem.get(stem) ?? [];
-          const children = inStem.filter(
-            (i) => args.cards[i].isVariation && !groupLinked.has(i),
-          );
-          // Every variation of the stem already has its group parent.
-          if (children.length === 0) continue;
-          const hasOwnParent = inStem.some((i) => !args.cards[i].isVariation);
-          const parents = hasOwnParent ? [] : (parentsByStem.get(stem) ?? []);
-          if (parents.length === 1) {
-            for (const i of children) variationLinks.parentByIndex.set(i, parents[0]);
-          } else {
-            stillUnresolved.push(stem);
-          }
-        }
-        unresolved = stillUnresolved;
-      }
-      // Not deduped across partitions: the same stem unresolved in two source
-      // sets is two separate groups needing review, and collapsing them would
-      // understate the work.
-      variationLinks.unresolvedStems.push(...unresolved);
-    }
     const links: Array<{
       childId: Id<"cardChecklist">;
       parentId: Id<"cardChecklist">;

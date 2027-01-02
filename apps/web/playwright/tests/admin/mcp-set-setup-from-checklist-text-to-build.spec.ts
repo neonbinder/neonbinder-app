@@ -63,7 +63,7 @@
 // id anywhere beneath it. The checklist is pasted over the MCP and KEPT: `BASE CARDS` and `BASE
 // CARDS RED` (#1 Gunnar Henderson, #2 Colt Keith), `STARS`, `STARS GOLD` and `STARS RED` (#SC-1
 // Gunnar Henderson, #SC-2 Colt Keith) and `ICONS` (#IC-1 Gunnar Henderson), each `No Team` (a claim, so no card is asked anything and every row builds
-// clean; the seed holds each name once, read only). `set_build` COMMITS twelve cards (Icons gets two, below), which are
+// clean; the seed holds each name once, read only). `set_build` COMMITS eleven cards (Icons gets one, below), which are
 // DELETED at the end so no catalogue player keeps a card here. The whole set's team is the reference
 // catalogue's Baltimore Orioles and its league the catalogue's NCAA (read, never written). The set, its rows, their attributes,
 // its checklist and its finished run stand (per attempt, read by no other spec). Re-runnable
@@ -95,15 +95,13 @@ const SECTIONS = {
   stars: { section: "STARS", row: "Stars", cards: STARS },
   gold: { section: "STARS GOLD", row: "Stars Gold", cards: STARS },
   starsRed: { section: "STARS RED", row: "Stars Red", cards: STARS },
-  // A parallel of an insert is built from its source: Icons, placed under Stars by hand, gets a copy
-  // of each of Stars' two cards. Its own section's #IC-1 Gunnar Henderson pairs by name with #SC-1,
-  // so that copy keeps the parallel's own number (IC-1); #SC-2 Colt Keith has no line and keeps SC-2.
-  icons: { section: "ICONS", row: "Icons", cards: ICONS, built: [ICONS[0], STARS[1]] },
+  // NEO-1107: a parallel with a checklist section of its own holds that section's cards alone. Icons,
+  // placed under Stars by hand, gets one: its #IC-1 Gunnar Henderson pairs by name with Stars' #SC-1
+  // and keeps the parallel's own number (IC-1). Stars' #SC-2 Colt Keith has no line there, so no copy.
+  icons: { section: "ICONS", row: "Icons", cards: ICONS },
 } as const;
 const ORDER = [SECTIONS.base, SECTIONS.red, SECTIONS.stars, SECTIONS.gold, SECTIONS.starsRed, SECTIONS.icons];
 const CARD_TOTAL = ORDER.reduce((n, s) => n + s.cards.length, 0);
-/** The cards a row's build makes. */
-const builtOf = (s: (typeof ORDER)[number]): readonly Card[] => ("built" in s ? s.built : s.cards);
 const GRID = "Attributes by insert and parallel";
 /** The whole set's team: the reference catalogue's, read only. */
 const TEAM = "Baltimore Orioles";
@@ -658,7 +656,7 @@ test(
       const ledger = buildResults(page);
       for (const s of ORDER) {
         await expect(ledger.getByRole("listitem").filter({ hasText: new RegExp(`^${s.row}: `) })).toHaveText(
-          `${s.row}: Built ${builtOf(s).length} cards`,
+          `${s.row}: Built ${s.cards.length} ${s.cards.length === 1 ? "card" : "cards"}`,
         );
       }
       await expect(page.getByText(`Built ${ORDER.length} of ${ORDER.length}`, { exact: true }).first()).toBeVisible();
@@ -698,7 +696,7 @@ test(
       for (const parallel of [SECTIONS.gold, SECTIONS.icons]) {
         await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.stars.row });
         await columnOption(page, "Parallels", parallel.row).click();
-        await tidy(builtOf(parallel));
+        await tidy(parallel.cards);
       }
       await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.starsRed.row });
       await tidy(SECTIONS.starsRed.cards);

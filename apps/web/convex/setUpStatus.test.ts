@@ -247,6 +247,99 @@ describe("setUpStatus.forSet", () => {
     expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "done", settledAsk: 0 });
   });
 
+  test("notes: `leftOff` waits until no row is queued or building, `check` does not (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    const jobOf = (leafId: typeof w.base) =>
+      t.run(async (ctx) => (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", leafId)).first())!._id);
+    const [built, other] = [await jobOf(w.base), await jobOf(w.aces)];
+    await t.run(async (ctx) => {
+      await ctx.db.patch(built, { note: { check: "1 to check.", leftOff: "1 left off." } });
+      await ctx.db.patch(other, { status: "queued", failure: undefined });
+    });
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([{ jobId: built, name: "Base", check: "1 to check." }]);
+    // A row with only `leftOff` says nothing yet, so it is not listed.
+    await t.run(async (ctx) => ctx.db.patch(built, { note: { leftOff: "1 left off." } }));
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([]);
+
+    await t.run(async (ctx) => ctx.db.patch(other, { status: "skipped" }));
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([{ jobId: built, name: "Base", leftOff: "1 left off." }]);
+  });
+
+  test("a failed row carries the sentence to check, when it has one (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    const check = "1 marketplace card couldn't be placed: #12 Bo Birch.";
+    await t.run(async (ctx) => {
+      const job = (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.aces)).first())!;
+      await ctx.db.patch(job._id, { note: { check } });
+    });
+    const open = (await forSet(t, w.set))!.jobs.open;
+    expect(open.map((j) => [j.name, j.check])).toEqual([
+      ["Aces", check],
+      ["Zeds", undefined],
+    ]);
+  });
+
+  test("a failed row's `leftOff` waits until no row is queued or building (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    const jobOf = (leafId: typeof w.base) =>
+      t.run(async (ctx) => (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", leafId)).first())!._id);
+    const [failed, other] = [await jobOf(w.aces), await jobOf(w.base)];
+    const note = { check: "1 to check.", leftOff: "1 left off." };
+    await t.run(async (ctx) => {
+      await ctx.db.patch(failed, { note });
+      await ctx.db.patch(other, { status: "queued" });
+    });
+    const aces = async () => (await forSet(t, w.set))!.jobs.open.find((j) => j.name === "Aces")!;
+    expect(await aces()).toMatchObject({ status: "failed", check: note.check });
+    expect((await aces()).leftOff).toBeUndefined();
+
+    await t.run(async (ctx) => ctx.db.patch(other, { status: "skipped" }));
+    expect(await aces()).toMatchObject(note);
+  });
+
+  test("notes: the built rows that have something to say, by jobId and name (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    expect((await forSet(t, w.set))!.jobs).toMatchObject({ notes: [], notesTruncated: false });
+    const baseJob = await t.run(async (ctx) => {
+      const job = (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.base)).first())!;
+      await ctx.db.patch(job._id, { note: { leftOff: "1 card was left off: #2 Bo Birch." } });
+      // A note on a row that is not built is not listed.
+      const other = (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.aces)).first())!;
+      await ctx.db.patch(other._id, { note: { check: "stale" } });
+      return job._id;
+    });
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([
+      { jobId: baseJob, name: "Base", leftOff: "1 card was left off: #2 Bo Birch." },
+    ]);
+  });
+
+  test("notes are capped at 100 and say there were more (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 101; i++) {
+        await ctx.db.insert("setUpJobs", {
+          runId: w.runId!,
+          setId: w.set,
+          leafId: w.aces,
+          kind: "parallel",
+          status: "built",
+          note: { check: `check ${i}` },
+          attempts: 1,
+          updatedAt: 1,
+        });
+      }
+    });
+    const { jobs } = (await forSet(t, w.set))!;
+    expect(jobs.notes).toHaveLength(100);
+    expect(jobs.notes[0]).toMatchObject({ name: "Aces", check: "check 0" });
+    expect(jobs.notesTruncated).toBe(true);
+  });
+
   test("an expired lease reads as queued, not building", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });

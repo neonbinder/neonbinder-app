@@ -71,4 +71,9 @@ describe("safeMarketplaceText", () => {
   test("text at the cap is not marked as truncated", () => {
     expect(safeMarketplaceText("y".repeat(80))).toBe("y".repeat(80));
   });
+
+  test("an emoji on the cut goes whole, never half of it (NEO-1107)", () => {
+    expect(safeMarketplaceText(`${"y".repeat(79)}⚾ y`)).toBe(`${"y".repeat(79)}⚾…`);
+    expect(safeMarketplaceText(`${"y".repeat(79)}🏀 y`)).toBe(`${"y".repeat(79)}…`);
+  });
 });
