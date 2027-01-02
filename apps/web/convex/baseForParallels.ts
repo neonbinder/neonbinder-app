@@ -80,19 +80,23 @@ async function hasChecklistSection(ctx: ReadCtx, base: Row): Promise<boolean> {
   return false;
 }
 
-/** A build job for this row that is not done: queued, building, parked or failed. */
-async function hasOpenJob(ctx: ReadCtx, base: Row): Promise<boolean> {
+/**
+ * A build job for this row that is queued or building. A failed or parked one is not: with no
+ * marketplace link and no checklist section, the Base's own job has nothing to fetch and fails, and
+ * counting it would keep the empty Base in the way for good.
+ */
+async function hasJobUnderWay(ctx: ReadCtx, base: Row): Promise<boolean> {
   const jobs = await ctx.db
     .query("setUpJobs")
     .withIndex("by_leaf", (q) => q.eq("leafId", base._id))
     .take(10);
-  return jobs.some((job) => job.status !== "built" && job.status !== "skipped");
+  return jobs.some((job) => job.status === "queued" || job.status === "building");
 }
 
 /**
  * `base` is the set's one Base row, `variantTypes` every variant-type row of the same set. False
  * only when all three hold: it has no cards; it has nothing to build from (no marketplace link on
- * either side, no linked checklist section, no open job); and a Parallel type of the set holds a
+ * either side, no linked checklist section, no job queued or building); and a Parallel type of the set holds a
  * list with cards.
  *
  * The cheapest answers come first, so a set with a built Base, or with no built parallel, costs no
@@ -108,7 +112,7 @@ export async function baseCountsForParallels(
   if (slotIds(base, "bsc").length > 0 || slotIds(base, "sportlots").length > 0) return true;
   if (await rowHoldsCards(ctx, base)) return true;
   if (await hasChecklistSection(ctx, base)) return true;
-  return await hasOpenJob(ctx, base);
+  return await hasJobUnderWay(ctx, base);
 }
 
 /** `parallelTypeHoldsCards` for a set, for the variant-type sync (an action). */

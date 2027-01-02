@@ -10,7 +10,8 @@
  *                                        (`lib/setUpFacts`, the wizard's own rule);
  *   - `parallelSource`                  a set with no Base builds its Parallel type from one of that
  *                                        type's own parallels the admin picks: null when the set has a
- *                                        Base (or no Parallel type rows), else whether a pick is owed
+ *                                        Base that counts (`baseCountsForParallels`) or no Parallel
+ *                                        type rows, else whether a pick is owed
  *                                        (`pickOwed`, the Build step's `pickNeeded` and `setUp.go`'s
  *                                        refusal), the Parallel type's NB id, the current pick and, while
  *                                        one is owed, the parallels it can be (NB id and name, in the
@@ -30,9 +31,17 @@
  *                                        cards received so far (absent when none is open);
  *   - `fetch`                            the fetch driver's state (`fetchDriverStateOf`) and the fetch
  *                                        ledger's lines (side, kind, status, label, counts);
+ *   - `fetch.notices`                    NEO-1176, what a Fetch left for the admin, read off the
+ *                                        columns' `done` sync notices: the variant types a marketplace
+ *                                        link was taken off because it no longer returns them, and, per
+ *                                        type, the names two or more of its lists share, which were not
+ *                                        stored. Names only: the stored notices hold marketplace ids;
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
  *                                        rows that need someone: failed, parked and building, with the
  *                                        failure sentence.
+ *
+ * `compact` (NEO-1006) is the poll's form: `fetch.lines` holds only the lines still waiting, fetching
+ * or failed, and `fetch.lineCounts` counts every line read by status. Everything else is the same.
  *
  * What it never returns, by construction (each field is named, nothing is spread): a marketplace id
  * (a fetch line's `platformValue`, a job's candidate batch), the run's actor, the actor's Clerk session or
@@ -40,7 +49,7 @@
  */
 
 import { v } from "convex/values";
-import { query } from "./_generated/server";
+import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { MAX_STATUS_LINES, effectiveStatus } from "./marketplaceFetchCache";
@@ -85,6 +94,51 @@ const fetchLineValidator = v.object({
   nonVariationCount: v.optional(v.number()),
 });
 
+const noticesValidator = v.object({
+  /** Variant types a marketplace link was removed from (at most the stored notice's 50). */
+  removedLinks: v.array(v.object({ type: v.string(), side: fetchCacheSideValidator })),
+  removedLinksTotal: v.number(),
+  /** Per variant type, the names its lists share on a marketplace (`total` is the true count). */
+  sameNameLists: v.array(v.object({ type: v.string(), names: v.array(v.string()), total: v.number() })),
+});
+
+const lineCountsValidator = v.object({
+  waiting: v.number(),
+  fetching: v.number(),
+  ok: v.number(),
+  failed: v.number(),
+});
+
+/** The set's `done` sync notices, names only: the variant-type column's and each type's list column's. */
+async function noticesOf(
+  ctx: QueryCtx,
+  setId: Id<"selectorOptions">,
+  types: ReadonlyArray<Pick<Doc<"selectorOptions">, "_id" | "value">>,
+) {
+  const noticeOn = async (level: "variantType" | "insert", parentId: Id<"selectorOptions">) => {
+    const row = await ctx.db
+      .query("selectorSyncStatus")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", level).eq("parentId", parentId))
+      .first();
+    return row?.status === "done" ? row : null;
+  };
+  const column = await noticeOn("variantType", setId);
+  const removedLinks = (column?.unlinked ?? []).map((entry) => ({ type: entry.value, side: entry.side }));
+  const sameNameLists: Array<{ type: string; names: string[]; total: number }> = [];
+  for (const type of types) {
+    const lists = await noticeOn("insert", type._id);
+    const names = (lists?.twinsLeft ?? []).map((entry) => entry.name);
+    if (names.length > 0) {
+      sameNameLists.push({ type: type.value, names, total: lists?.twinsLeftTotal ?? names.length });
+    }
+  }
+  return {
+    removedLinks,
+    removedLinksTotal: column?.unlinkedTotal ?? removedLinks.length,
+    sameNameLists,
+  };
+}
+
 const openJobValidator = v.object({
   jobId: v.id("setUpJobs"),
   name: v.string(),
@@ -125,7 +179,11 @@ async function yearValueOf(
 }
 
 export const forSet = query({
-  args: { setId: v.id("selectorOptions") },
+  args: {
+    setId: v.id("selectorOptions"),
+    /** NEO-1006: settled fetch lines are counted, not listed. */
+    compact: v.optional(v.boolean()),
+  },
   returns: v.union(
     v.null(),
     v.object({
@@ -160,6 +218,9 @@ export const forSet = query({
         driver: driverStateValidator,
         lines: v.array(fetchLineValidator),
         linesTruncated: v.boolean(),
+        /** `compact` only. */
+        lineCounts: v.optional(lineCountsValidator),
+        notices: noticesValidator,
       }),
       jobs: v.object({
         counts: countsValidator,
@@ -220,6 +281,9 @@ export const forSet = query({
       ...(header.rowCount !== undefined ? { rowCount: header.rowCount } : {}),
       ...(header.nonVariationCount !== undefined ? { nonVariationCount: header.nonVariationCount } : {}),
     }));
+
+    const lineCounts = { waiting: 0, fetching: 0, ok: 0, failed: 0 };
+    for (const line of lines) lineCounts[line.status]++;
 
     const counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
     const needing: Array<{ job: Doc<"setUpJobs">; status: Doc<"setUpJobs">["status"] }> = [];
@@ -283,8 +347,10 @@ export const forSet = query({
         : {}),
       fetch: {
         driver: fetchDriverStateOf(run ?? {}),
-        lines,
+        lines: args.compact ? lines.filter((line) => line.status !== "ok") : lines,
         linesTruncated: headers.length > MAX_STATUS_LINES,
+        ...(args.compact ? { lineCounts } : {}),
+        notices: await noticesOf(ctx, args.setId, types),
       },
       jobs: { counts, open, openTruncated: needing.length > MAX_LISTED_JOBS },
     };

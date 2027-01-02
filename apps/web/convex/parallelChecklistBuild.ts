@@ -202,6 +202,7 @@ import { createSportNoTeamReader } from "./sportTeamless";
 import { sourceNumbersValidator } from "./schema";
 import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 import { derivedVariantFlags, variantTypeKind } from "./variantRole";
+import { baseCountsForParallels } from "./baseForParallels";
 import {
   BLOCKED_SOURCE_LOOKING_UP_TEAMS,
   BLOCKED_SOURCE_NOT_TIDY,
@@ -782,7 +783,8 @@ export function pickBaseVariantType<R extends { value?: string }>(
 
 /**
  * The row a Parallel variant type's base parallels are copied from: the
- * set's Base, else (NEO-673, only when the set has zero Bases) the insert the
+ * set's Base (one that counts, NEO-1138 `baseCountsForParallels`), else (NEO-673,
+ * only when the set has zero Bases) the insert the
  * operator picked (`parallelSourceId`), re-verified here on every read: the
  * row exists, is an insert and sits directly under this type. Anything else
  * reads as no pick. More than one Base, or too many variant types, stay
@@ -807,8 +809,12 @@ export async function sourceOfParallelType(
     return { blockedReason: BLOCKED_TOO_MANY_VARIANT_TYPES };
   }
   const found = pickBaseVariantType(siblings);
-  if ("base" in found) return { source: found.base, kind: "base" };
-  if (found.blockedReason === BLOCKED_NO_BASE && parallelType.parallelSourceId) {
+  // NEO-1138 — an empty Base with nothing to build from, beside a built parallel, is no Base here.
+  if ("base" in found && (await baseCountsForParallels(ctx, found.base, siblings))) {
+    return { source: found.base, kind: "base" };
+  }
+  const blockedReason = "base" in found ? BLOCKED_NO_BASE : found.blockedReason;
+  if (blockedReason === BLOCKED_NO_BASE && parallelType.parallelSourceId) {
     const picked = await ctx.db.get(parallelType.parallelSourceId);
     if (
       picked &&
@@ -818,7 +824,7 @@ export async function sourceOfParallelType(
       return { source: picked, kind: "chosenParallel" };
     }
   }
-  return found;
+  return { blockedReason };
 }
 
 /**

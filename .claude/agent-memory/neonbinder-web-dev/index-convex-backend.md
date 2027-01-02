@@ -137,3 +137,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Debounced scheduled run: due-time mark](pattern_debounced_scheduled_run_due_time_mark.md) — a put-off run compares against max(now, dueAt); step the chain with fake timers
 - [Server logs leave the platform](pattern_server_logs_leave_the_platform.md) — errorForLog or err.name, pick validator fields from external payloads, convex-test quotes only the failing value
 - [Query walks hit index ranges first](reference_query_walks_hit_index_ranges_first.md) — 4,096 db.get/db.query calls per query binds before 32k docs; charge a budget before parallel reads
+- [ConvexError data is not proof of NB wording](reference_convexerror_data_is_not_proof_of_nb_wording.md) — commit-phase wrapper and postage forward caught/upstream text; screen before a public caller
+- [Unlinked leaf job fails](reference_unlinked_leaf_checklist_job_fails.md) — no slot + no section still asks SportLots and fails; a failed job is not "something to build from"

@@ -193,6 +193,71 @@ describe("work: the outcome of a leaf run", () => {
   });
 });
 
+describe("work: Convex's redacted server error is tried twice more (NEO-1013)", () => {
+  const REDACTED = "[Request ID: 9f8e7d6c] Server Error";
+  const SENTENCE = "NeonBinder's server hit an error on this row three times. Press Retry to try again.";
+
+  test.each([
+    REDACTED,
+    `Error: ${REDACTED}`,
+    `Commit failed: ${REDACTED}`,
+    `Failed — ${REDACTED}`,
+    `Error: Commit failed: ${REDACTED}\n  Called by client`,
+  ])("is the redacted error and nothing else: %j", (text) => {
+    expect(executor.redactedServerErrorId(text)).toBe("9f8e7d6c");
+  });
+
+  test.each([
+    "kaput",
+    "This row stopped three times before it finished. Press Retry.",
+    `BuySportsCards answered: ${REDACTED}`,
+    `${REDACTED} while saving the card`,
+    `${REDACTED}\nUncaught Error: something NB wrote`,
+    "[Request ID: 9f8e7d6c] Something else",
+  ])("is a failure in its own words: %j", (text) => {
+    expect(executor.redactedServerErrorId(text)).toBeNull();
+  });
+
+  test("laps 1 and 2 queue the row again and log the request id; the third fails it with the sentence", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    for (const lap of [1, 2]) {
+      await t.mutation(internal.setUpExecutor.settle, {
+        jobId,
+        attempt: lap,
+        outcome: { kind: "serverError", requestId: `req-${lap}` },
+      });
+      expect(await jobDoc(t, jobId)).toMatchObject({ status: "queued", strandedLaps: lap });
+      expect((await jobDoc(t, jobId))!.failure).toBeUndefined();
+      await t.run(async (ctx) =>
+        ctx.db.patch(jobId, { status: "building", attempts: lap + 1, leaseExpiresAt: Date.now() + 60_000 }),
+      );
+    }
+    await t.mutation(internal.setUpExecutor.settle, {
+      jobId,
+      attempt: 3,
+      outcome: { kind: "serverError", requestId: "req-3" },
+    });
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: SENTENCE });
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
+      JSON.stringify({ msg: "set_up_server_error", requestId: "req-3", jobId, lap: 3 }),
+    );
+  });
+
+  test("a sentence NB wrote fails the row at once", async () => {
+    stubClerk();
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockResolvedValue({ kind: "failed", failure: "Commit failed: That card number is taken." });
+    await work(t, jobId);
+    expect(await jobDoc(t, jobId)).toMatchObject({
+      status: "failed",
+      failure: "Commit failed: That card number is taken.",
+    });
+  });
+});
+
 describe("work: a failure the actor's refusal may have caused (the text can be redacted)", () => {
   /** What a production deployment's thrown plain `Error` reads like by the time it reaches the worker. */
   const REDACTED = "[Request ID: 9f8e7d6c] Server Error";
@@ -226,14 +291,18 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: ACTOR_REFUSED_FAILURE });
   });
 
-  test("Clerk saying the actor is still an admin: an ordinary failure, the actor kept", async () => {
+  /** NEO-1013: a redacted server error that is not the actor's refusal is a lap, not the row's end. */
+  const anotherLap = { status: "queued", strandedLaps: 1 };
+  const serverError = { kind: "serverError", requestId: "9f8e7d6c" };
+
+  test("Clerk saying the actor is still an admin: the row is tried again, the actor kept", async () => {
     stubClerk();
     const t = newT();
     const { jobId, runId } = await claimedBase(t);
     buildMock.mockRejectedValue(new Error(REDACTED));
     await work(t, jobId);
-    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "failed", failure: `Error: ${REDACTED}` } }]);
-    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: `Error: ${REDACTED}` });
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: serverError }]);
+    expect(await jobDoc(t, jobId)).toMatchObject(anotherLap);
     expect((await actorOf(t, runId))!.actorUserId).toBe(ACTOR);
   });
 
@@ -241,13 +310,13 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     ["a 5xx", 503],
     ["a 429", 429],
     ["a 408", 408],
-  ])("Clerk answering %s after the failure is an ordinary failure, never an escalation", async (_name, status) => {
+  ])("Clerk answering %s after the failure is another try, never an escalation", async (_name, status) => {
     stubClerk(refusedThen(() => new Response("{}", { status })));
     const t = newT();
     const { jobId, runId } = await claimedBase(t);
     buildMock.mockRejectedValue(new Error(REDACTED));
     await work(t, jobId);
-    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: `Error: ${REDACTED}` });
+    expect(await jobDoc(t, jobId)).toMatchObject(anotherLap);
     expect((await actorOf(t, runId))!.actorUserId).toBe(ACTOR);
   });
 
@@ -267,7 +336,7 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     }
   });
 
-  test("Clerk unreachable after the failure is an ordinary failure", async () => {
+  test("Clerk unreachable after the failure is another try", async () => {
     stubClerk(
       refusedThen(() => {
         throw new Error("network down");
@@ -277,7 +346,7 @@ describe("work: a failure the actor's refusal may have caused (the text can be r
     const { jobId } = await claimedBase(t);
     buildMock.mockRejectedValue(new Error(REDACTED));
     await work(t, jobId);
-    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: `Error: ${REDACTED}` });
+    expect(await jobDoc(t, jobId)).toMatchObject(anotherLap);
   });
 
   test("the text fast path needs no Clerk read: a requireAdmin refusal behind NB's prefix settles at once", async () => {

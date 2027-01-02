@@ -98,3 +98,5 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Optimistic update vs useMutation mock](adding-an-optimistic-update-breaks-bare-usemutation-mocks.md) — bare vi.fn crashes at render; carry withOptimisticUpdate and keep fn to test it
 - [Nightly clock seam and roster path limits](reference_nightly_clock_seam_and_shared_roster_path_limits.md) — season seam max real year+1; a repeated source id fails the whole team call
 - [Open call gate already refuses](reference_open_call_gate_already_refuses_so_the_test_is_vacuous.md) — test a gate pre-check with half-open or a failure run; an open gate passes without it
+- [Once-mock passes by accident after a retry](feedback_once_mock_passes_by_accident_after_retry.md) — reject every attempt and assert mock.calls
+- [Read mocks must return fresh objects](reference_action_mock_must_return_a_fresh_object_per_read.md) — the same fixture object for two reads hides identity-keyed state
