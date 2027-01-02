@@ -117,6 +117,19 @@ export const SEARCH_TEXT_MAX = 100;
 export const ROWS_MAX = 1000;
 /** Cards sharing one number a carry or a repeat report reads. */
 const SAME_NUMBER_READ = 50;
+
+/**
+ * The ways one card number is capitalised, for an exact index: as it is, all
+ * capitals, none, and the last letters in the other case ("RC-27a" beside
+ * "RC-27A": a prefix and a variation letter). At most five; digits have one.
+ */
+function capitalSpellings(number: string): Set<string> {
+  const upper = number.toUpperCase();
+  const lower = number.toLowerCase();
+  const last = /[a-z]+(?=[^a-z]*$)/i.exec(number);
+  const cut = last ? last.index : number.length;
+  return new Set([number, upper, lower, upper.slice(0, cut) + lower.slice(cut), lower.slice(0, cut) + upper.slice(cut)]);
+}
 const SAME_NUMBER_LISTED = 10;
 
 export const SET_GONE = "That set is gone.";
@@ -539,7 +552,7 @@ async function findCarryTarget(
   // the index is exact, so each spelling is read. Digits have only one.
   const alike = async (inRow: RowId, number: string, identity: string) => {
     const found = new Map<CardId, Card>();
-    for (const spelling of new Set([number, number.toUpperCase(), number.toLowerCase()])) {
+    for (const spelling of capitalSpellings(number)) {
       const cards = await env.ctx.db
         .query("cardChecklist")
         .withIndex("by_selector_option_and_number", (q) =>

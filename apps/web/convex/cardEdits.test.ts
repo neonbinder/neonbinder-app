@@ -696,6 +696,28 @@ describe("edit: carryToParallels", () => {
     expect((await get(t, gold)).teamOnCardIds).toEqual([w.mets]);
   });
 
+  test("a prefix and a variation letter match in either case, and both spellings in one row are a tie", async () => {
+    const t = harness();
+    const w = await world(t);
+    const lettered = (number: string, row?: RowId) =>
+      card(t, w, { number, ...(row ? { row } : {}), players: [{ id: w.rose }], teams: [w.padres] });
+    const base = await lettered("RC-27A");
+    const gold = await lettered("RC-27a", w.gold);
+    const blackA = await lettered("RC-27A", w.black);
+    const blackB = await lettered("RC-27a", w.black);
+
+    const out = await carry(t, w, base, { teamIds: [w.mets] });
+    expect(out.notCarried).toEqual([{ rowId: w.black, rowName: "Black", none: [], several: ["RC-27A"] }]);
+    expect(await get(t, gold)).toMatchObject({ cardNumber: "RC-27a", teamOnCardIds: [w.mets] });
+    for (const id of [blackA, blackB]) expect((await get(t, id)).teamOnCardIds).toEqual([w.padres]);
+
+    // The same two spellings in the card's own row: it pairs with nothing.
+    await lettered("RC-27a");
+    const tied = await carry(t, w, base, { teamIds: [w.padres] });
+    expect(tied.notCarried.find((r) => r.rowId === w.gold)).toMatchObject({ several: ["RC-27A"] });
+    expect((await get(t, gold)).teamOnCardIds).toEqual([w.mets]);
+  });
+
   test("a number and player fix carries, preview equals apply, and a repeat is alreadySo", async () => {
     const t = harness();
     const w = await world(t);
