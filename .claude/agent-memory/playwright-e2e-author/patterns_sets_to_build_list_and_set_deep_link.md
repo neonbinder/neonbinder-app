@@ -61,3 +61,10 @@ the Set Builder syncs Base/Insert/Parallel (wait with `expectStepWithSportLots` 
 after Back the remounted row reads "Set up". Each row's link arrives after its own door read, so key a row
 by its label (`filter({ has: page.getByText(label, { exact: true }) })`): a link-keyed `toHaveCount(0)` is
 vacuous while a door is pending. `--expect 'spec.ts:<line>'` does not match; expect locator text instead.
+
+**Show more (NEO-1142).** The list shows 50 a page. From 2024 the seed gives over 100 sets, in Baseball alone too, so a
+press leaves a third page and the button (and the keyboard) stays. The signal that a page landed is the sr-only line
+"Showing 100 sets[ in <Sport>]" plus the row count; the h2's number is the whole total and does not move. Compare the
+two reads by label + sport: first 50 unchanged, next 50 none of them. Plants in `SetsToBuild.tsx`: `disabled` for
+`aria-disabled` while reading (focus), `cursor` left out of the action (the same page again), `mine` no longer tied to
+its `list` plus a no-op `reset` (a sport change keeps page two). The spec is fresh-only: each plant needs `--fresh`.

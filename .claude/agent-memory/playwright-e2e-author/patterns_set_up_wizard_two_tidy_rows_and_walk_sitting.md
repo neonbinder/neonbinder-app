@@ -29,3 +29,9 @@ lost focus itself (MutationObserver), so a planted break of the host's own focus
 Plants of BuildStep wiring ran in a HEAD snapshot on a spare port
 ([[plant-product-breaks-in-a-head-snapshot]]); the "fix" plant there validated the spec's tail past
 the product red ([[patterns-plant-the-missing-fix-to-validate-past-a-product-red]]).
+
+**To-fix first, only from the pill (NEO-1086).** `tidy-up-team-fill-writes-the-one-career-team...` holds the smallest
+fixture: #1 blue (a cut title), #2 and #3 pink (two career teams). After the save the walk starts on #1; from the
+"3 need you, 2 to fix" pill it goes #2, #3, #1. **A refresh's order needs the third card:** the walk always goes to the
+first card not yet passed, so with two cards both orders show the same next card after the reload. Plants: the pill's
+`openTidyWalk(true)`, `fixFirst` forced on in `TidyUpWalk`, `fixFirst` dropped from `saveSitting`.

@@ -20,6 +20,12 @@
 // title has to give the team up: a BLUE "Listing title" check, nothing pink. That blue item is the
 // card's one reason to be in the walk; the Team tile is what this spec reads.
 //
+// THE WALK'S ORDER (NEO-1086), on the same cards: the walk that opens after the save goes in card-number
+// order (#1 blue, #2 pink, #3 pink); Tidy Up opened from the checklist's "3 need you, 2 to fix" pill
+// shows the to-fix cards first (#2, #3, then #1), and a refresh mid-walk keeps that order. Card #3 is
+// #2's player again, and is there for the refresh: with #2 skipped, to-fix first goes to #3 and
+// card-number order would go to #1.
+//
 // Positive and negative (R2), one fetch:
 //   - #1 `Ann Tfp<token>`: one stint, the long team, 2020-2025. One team in [2024, 2025]: FILLED.
 //     Team tile not pink, group `Team <long team>`, no note, Save & next usable. The one stint covers
@@ -31,12 +37,13 @@
 //     purpose: the tile's chips read the set year alone (`cardChecklist.suggestedTeamsForCard`), so
 //     with a stint ending in 2024 the tile would offer the other team alone. This spec proves the
 //     COMMIT's rule; which chips the tile preselects is the tile's own rule, not read here.
-//   Both are read back in the card drawer: #1 carries the long team, #2 carries no team.
+//   - #3 `Bob Tfq<token>` again: no team either, for the same reason (see THE WALK'S ORDER).
+//   #1 and #2 are read back in the card drawer: #1 carries the long team, #2 carries no team.
 //
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `tfs`/`tfa` prefixes, and the `Tfl`/`Tfm`/`Tfn`/
 // `Tfp`/`Tfq` name prefixes; R7a): a per-attempt sport `tfs<token>` › 2025 › Topps › `tfa<token>` ›
 // Insert › Base, all hand-made with no marketplace id, so the Sync is checklist-only (a pasted
-// two-row checklist, no Match Cards, no BSC) and nothing is looked up (a hand-made sport has no
+// three-row checklist, no Match Cards, no BSC) and nothing is looked up (a hand-made sport has no
 // Wikidata mapping). The two players and their stints are made in Player Management; each team is
 // born in the career editor's New Team dialog. Not fresh-only: every name is per attempt. Nothing
 // is deleted.
@@ -54,7 +61,10 @@ import {
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
+  needsYouPill,
+  openTidyWalk,
   pinkTile,
+  saveForLater,
   saveAndNext,
   settleWalkAfterCommit,
   skipCard,
@@ -113,7 +123,7 @@ async function addPlayerWithNewTeamStints(
 }
 
 test(
-  "Tidy Up — a teamless card whose player has one team in the set year's window gets that team at the commit, with no stop and no note; two teams in the window are left for the operator",
+  "Tidy Up — a teamless card whose player has one team in the set year's window gets that team at the commit, with no stop and no note; two teams in the window are left for the operator, whose cards come first when the pill opens Tidy Up",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -148,16 +158,20 @@ test(
     await expect(empty).toBeVisible();
 
     // ── The checklist names both players and no team (blank cells: no claim) ──
-    await usePastedChecklist(page, `number,player,team\n1,${ONE},\n2,${TWO},\n`, 2);
+    await usePastedChecklist(page, `number,player,team\n1,${ONE},\n2,${TWO},\n3,${TWO},\n`, 3);
     await syncChecklistButton(page).click();
-    const opened = await settleWalkAfterCommit(page, page.getByText(/^Saved 2 cards\./).first());
+    const opened = await settleWalkAfterCommit(page, page.getByText(/^Saved 3 cards\./).first());
     expect(opened, "#1's cut title and #2's missing team open the walk").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectWalkProgress(page, 0, 2);
+    await expectWalkProgress(page, 0, 3);
+    const face1 = walk.getByText(`#1 · ${ONE}`, { exact: true });
+    const face2 = walk.getByText(`#2 · ${TWO}`, { exact: true });
+    const face3 = walk.getByText(`#3 · ${TWO}`, { exact: true });
 
     // ── CARD #1: the commit wrote the one career team; the Team tile only says so ──
-    await expect(walk.getByText(`#1 · ${ONE}`, { exact: true })).toBeVisible();
+    // NEO-1086: first because of its number. The walk a save opens does not put to-fix cards ahead of it.
+    await expect(face1).toBeVisible();
     await expectCardSettled(page);
     const team = tidyTile(page, "Team");
     await expect(team).toBeVisible();
@@ -177,8 +191,8 @@ test(
     await saveAndNext(page);
 
     // ── CARD #2: two teams in the window, so nothing was written and the tile asks ──
-    await expect(walk.getByText(`#2 · ${TWO}`, { exact: true })).toBeVisible();
-    await expectWalkProgress(page, 1, 2);
+    await expect(face2).toBeVisible();
+    await expectWalkProgress(page, 1, 3);
     await expect(pinkTile(page, "Team"), "no team was written, so the operator is asked").toHaveCount(1);
     await expect(team).toHaveAccessibleDescription(/To fix/);
     // The career group reads the player's live stints: both teams, the tie heading, none suggested.
@@ -196,9 +210,32 @@ test(
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, two career teams in the window, nothing filled" });
     await skipCard(page);
-    // B20: by live level. #2 is still pink (skipped); #1's cut title is still blue (nothing records it seen).
-    await expectTidyEndScreen(page, { fixed: 0, skipped: 1, stillToCheck: 1 });
+    await expect(face3).toBeVisible();
+    await expect(pinkTile(page, "Team"), "#3 was not filled either").toHaveCount(1);
+    await skipCard(page);
+    // B20: by live level. #2 and #3 are still pink (skipped); #1's cut title is still blue (nothing records it seen).
+    await expectTidyEndScreen(page, { fixed: 0, skipped: 2, stillToCheck: 1 });
     await finishTidyWalk(page);
+
+    // ── NEO-1086: opened from the pill, the to-fix cards come first ──
+    await expect(needsYouPill(page)).toHaveAccessibleName("3 need you, 2 to fix");
+    await openTidyWalk(page, { title: tidyUpName({ year: YEAR, set: SET }) });
+    await expect(face2, "a to-fix card is first, ahead of #1").toBeVisible();
+    await expect(pinkTile(page, "Team")).toHaveCount(1);
+    await expectWalkProgress(page, 0, 3);
+    // A refresh keeps the walk, its card and its order: after #2 comes #3, still ahead of #1.
+    await page.reload();
+    // A reload is a cold launch, like the sign-in's first page (LAUNCH_GATE, R4).
+    await expect(face2).toBeVisible({ timeout: LAUNCH_GATE });
+    await expectCardSettled(page);
+    await skipCard(page);
+    await expect(face3, "the refresh kept to-fix first").toBeVisible();
+    await skipCard(page);
+    // Then the card that only needs a check.
+    await expect(face1).toBeVisible();
+    await expect(tidyTile(page, "Listing title")).toHaveAccessibleDescription(/To check/);
+    await expect(mustFixLine(page)).toHaveCount(0);
+    await saveForLater(page);
 
     // ── Read back: #1 carries the long team, #2 carries none ──
     const drawer = page.getByRole("dialog");
