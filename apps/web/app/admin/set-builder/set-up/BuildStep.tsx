@@ -534,7 +534,7 @@ export default function BuildStep({
             ariaLabel: RETRY_ALL_LABEL,
             onPress: () => void retryAll(),
             busy: retryingAll,
-
+            ...(pickOwed ? { disabledReason: PICK_PARALLEL_FIRST_TEXT } : {}),
             ...(retryAllFailed ? { failedText: RETRY_ALL_FAILED_TEXT } : {}),
           }}
         />
