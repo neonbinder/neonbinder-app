@@ -11,7 +11,7 @@
  * reasons for them are written there.
  */
 
-import { cleanseExternalName } from "../../lib/entities/cleanse-name";
+import { cleanseExternalName, cleanseSavedName } from "../../lib/entities/cleanse-name";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 
 /**
@@ -128,6 +128,7 @@ export function splitMarketplaceNames(
   raw: string,
   limit: number,
   separator: RegExp,
+  cleanse: (part: string) => string = cleanseExternalName,
 ): SplitMarketplaceNames {
   // Each part is cleansed: invisible junk would otherwise make "Mike Trout\u200B"
   // and "Mike Trout" two names that read the same (trim does not remove
@@ -135,7 +136,7 @@ export function splitMarketplaceNames(
   // check, and BSC's "Wilmer R\ios" would be stored with its backslash.
   const parts = raw
     .split(separator)
-    .map(cleanseExternalName)
+    .map((part) => cleanse(part))
     .filter(Boolean);
 
   const joined: string[] = [];
@@ -171,4 +172,13 @@ export function splitMarketplaceNames(
 /** A player value: split on `,`, `/` and `|`, bounded by `MAX_CARD_PLAYERS`. */
 export function splitMarketplacePlayerNames(raw: string): SplitMarketplaceNames {
   return splitMarketplaceNames(raw, MAX_CARD_PLAYERS, PLAYER_NAME_SEPARATOR);
+}
+
+/**
+ * NEO-1109: the same split for a name already saved on a card, whose spelling is
+ * read as it stands (`cleanseSavedName`): the title, and the old side of a
+ * spelling fix. Never for a name coming in from outside.
+ */
+export function splitSavedPlayerNames(raw: string): SplitMarketplaceNames {
+  return splitMarketplaceNames(raw, MAX_CARD_PLAYERS, PLAYER_NAME_SEPARATOR, cleanseSavedName);
 }

@@ -44,6 +44,12 @@ describe("cardPlayerNamesText", () => {
 });
 
 describe("cardNameWithSpellingSwapped (NEO-742)", () => {
+  it("swaps a saved doubled apostrophe for the single one typed over it (NEO-1109)", () => {
+    expect(
+      cardNameWithSpellingSwapped("Ta''Niya Latson MVP", "Ta''Niya Latson", "Ta'Niya Latson"),
+    ).toBe("Ta'Niya Latson MVP");
+  });
+
   it("swaps the fixed spelling and keeps the rest of the name", () => {
     expect(cardNameWithSpellingSwapped("Pete Rsoe MGR", "Pete Rsoe", "Pete Rose")).toBe(
       "Pete Rose MGR",

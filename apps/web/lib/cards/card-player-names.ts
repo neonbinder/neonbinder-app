@@ -1,4 +1,4 @@
-import { splitMarketplacePlayerNames } from "../../convex/lib/splitPlayerNames";
+import { splitMarketplacePlayerNames, splitSavedPlayerNames } from "../../convex/lib/splitPlayerNames";
 import { foldNameForCompare } from "../entities/normalize-name";
 
 /**
@@ -52,7 +52,8 @@ function wordSpans(text: string): Array<{ word: string; start: number; end: numb
  *
  * `before` and `after` are the players' names text as it stood before the edit
  * and as it was saved. Both are split with the split the server uses
- * (`splitMarketplacePlayerNames`) and paired by position, and only when the two
+ * (`splitMarketplacePlayerNames`; the old one as it was saved, NEO-1109, so
+ * "Ta''Niya" fixed to "Ta'Niya" is a change) and paired by position, and only when the two
  * lists are the same length. For each pair whose old and new differ, the part of
  * the card name that holds the old name as whole words (case and accents
  * folded, as the shared name matcher folds) is replaced by the new name; every
@@ -67,7 +68,7 @@ export function cardNameWithSpellingSwapped(
   before: string,
   after: string,
 ): string | null {
-  const olds = splitMarketplacePlayerNames(before).names;
+  const olds = splitSavedPlayerNames(before).names;
   const news = splitMarketplacePlayerNames(after).names;
   if (olds.length === 0 || olds.length !== news.length) return null;
 

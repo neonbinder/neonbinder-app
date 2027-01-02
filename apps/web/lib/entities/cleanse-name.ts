@@ -111,3 +111,12 @@ function repairName(text: string): string {
 export function cleanseExternalName(raw: string): string {
   return repairName(stripNameJunk(raw)).normalize("NFC").replace(/\s+/g, " ").trim();
 }
+
+/**
+ * NEO-1109: `cleanseExternalName` without `repairName`, for reading a name that
+ * is already SAVED. A saved "Ta''Niya" has to read as it was saved, or a title
+ * built from it is no longer recognised as the generator's own.
+ */
+export function cleanseSavedName(raw: string): string {
+  return stripNameJunk(raw).normalize("NFC").replace(/\s+/g, " ").trim();
+}
