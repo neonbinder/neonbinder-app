@@ -1,8 +1,10 @@
 // R1, NEO-928: an LLM client signed in with an admin's own API key clears a set's pending player
 // name over NeonBinder's remote MCP endpoint (`POST <convex site>/mcp`), and the set builder shows
-// the card linked. The operator meets it like this:
-//   1. A per-attempt hand-made set holds ONE card, #1, printing a name no player has: the Tidy Up
-//      walk opens on it with the Player tile pink, and its drawer names no player.
+// the card linked; then it answers the card's team text, which matches no team, with No Team
+// (NEO-1109). The operator meets it like this:
+//   1. A per-attempt hand-made set's checklist row holds ONE card, #1, printing a name no player has
+//      and team text no team has: the Tidy Up walk opens on it with the Player and Team tiles pink, and
+//      its drawer names no player. The card list reads the team text as "(unconfirmed)".
 //   2. Profile -> API Keys makes a key (support/api-keys.ts). A key made there carries no scopes,
 //      so it reads as every MCP scope: tools/list offers the writing `set_answer` too.
 //   3. Without a key, /mcp answers 401 with `WWW-Authenticate: Bearer resource_metadata="…"`, the
@@ -19,18 +21,24 @@
 //      (NEO-1142), and the two rows' questions are read a page at a time, one row at a time and with
 //      the row list left out (NEO-1086, NEO-1148).
 //   5. The card's drawer now holds the player's chip: the card is linked.
-//   6. NEO-1002, NEO-985: `set_cards` reads #1 back; `card_edit_preview` says RC and /25 would go on it
+//   6. NEO-1109: the team text is still asked about, as a `teamName` question offering `linkTeam`,
+//      `noTeam` and `notEntity`. `set_answer` with `noTeam` clears it: neither it nor a "no team yet"
+//      question is asked about #1 again, the card's row reads "No Team" where the text was, and the
+//      "need you" pill is gone from its row (the pill counts the open row, so the second row's
+//      question below never holds it).
+//   7. NEO-1002, NEO-985: `set_cards` reads #1 back; `card_edit_preview` says RC and /25 would go on it
 //      and the card on screen stays as it was; `card_edit` puts them there (print run, RC chip and
 //      title in the drawer); another print run without `overwrite` is refused by name and not written.
-//   7. NEO-1016: `set_attributes_save` gives the row Print run 50 and no card moves; the card now
+//   8. NEO-1016: `set_attributes_save` gives the row Print run 50 and no card moves; the card now
 //      differs from its row (a blue question `mustFix` leaves out); `set_update_cards` previews one
 //      change and writes nothing, then with `apply` the card on screen reads /50 and the question goes.
-//   8. The key is revoked through Profile, so no key is left behind. Nothing is asserted about /mcp
+//   9. The key is revoked through Profile, so no key is left behind. Nothing is asserted about /mcp
 //      after it: Clerk keeps accepting a revoked key for about 40 s (its own lag, measured), so a
 //      live "revoked key -> 401" check was dropped (Jason, 2026-12-21: "Drop the live check").
 //
 // R2: the drawer is read before the preview, after it and after the answer, so a no-op answer
-// leaves the last read red; each absence sits beside the drawer's own positive. Every JSON-RPC
+// leaves the last read red; each absence sits beside the drawer's own positive, and the pill's
+// absence beside the row's "No Team". Every JSON-RPC
 // result is checked whole for the fields the client acts on (key, status, dryRun).
 //
 // DESKTOP ONLY (project-scope.mjs): the endpoint has no screen of its own; it is driven through
@@ -46,8 +54,9 @@
 // FIXTURE (SET-REGISTRY.md "Custom sets", prefixes `mcp`/`mcs`; R7a): a per-attempt sport
 // `mcp<token>` › 2026 › Topps › `mcs<token>` › Insert › Base, all hand-made with no marketplace id,
 // so the Sync is checklist-only (a pasted one-row checklist, no Match Cards, no BSC) and nothing is
-// looked up (a hand-made sport has no Wikidata mapping). The team cell is `No Team` (a claim of
-// none), so the card's one problem is the name. A second row, `Insert` › `Extra`, holds one hand-added
+// looked up (a hand-made sport has no Wikidata mapping). The card has two problems, the name and the
+// team text `Mct<token>`; each is asked, answered and read back on its own, so neither stands in for
+// the other (the pill counts the CARD, so it goes only with the last one). A second row, `Insert` › `Extra`, holds one hand-added
 // card, #2 `Patch`, with no team: its one question is the team, and it is never answered. Not fresh-only. Nothing is deleted: the sport, its
 // rows, the card and the player the answer makes stand.
 //
@@ -58,13 +67,13 @@
 // NOT PROVED HERE (convex/mcp/*.test.ts are the proof): OAuth access tokens and their audience,
 // scope narrowing and the 403 `insufficient_scope` answer, rate limits, a non-admin's empty tool
 // list, batch refusal, the 405s, and every other tool.
-import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { anyPlayerChip, cardTitle, closeCardDrawer, openCardDrawer, playerChip } from "../../support/also-pictured";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { addCardViaForm } from "../../support/cards";
 import { MCP_INIT_PARAMS, mcpClient, mcpSiteUrl, type Json } from "../../support/mcp-client";
 import { usePastedChecklist } from "../../support/published-checklist";
-import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import { coverSetsFrom, SEEDED_SETS_YEAR } from "../../support/sets-to-build";
 import { needsYouPill, pinkTile, settleWalkAfterCommit, tidyTile, tidyUpName, tidyWalk } from "../../support/tidy-walk";
 
@@ -103,26 +112,28 @@ const CARD_RUN = 25;
 const ROW_RUN = 50;
 
 test(
-  "MCP — an admin's API key reads the set-builder skill and clears a set's pending player name over the remote endpoint, previewed first, and the card shows the player linked; the card is then read back, corrected and updated from its row (NEO-928, NEO-1002, NEO-985, NEO-1016)",
+  "MCP — an admin's API key reads the set-builder skill and clears a set's pending player name over the remote endpoint, previewed first, and the card shows the player linked; its team text that matches no team is answered No Team and asked no more; the card is then read back, corrected and updated from its row (NEO-928, NEO-1109, NEO-1002, NEO-985, NEO-1016)",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
     const SPORT = `mcp${T}`;
     const SET = `mcs${T}`;
     const NAME = `Mia Mcp${T}`;
+    // Team text no team has (the sport is this attempt's own, so it has no team at all).
+    const TEAM_TEXT = `Mct${T}`;
     const keyName = `mcp${T}`;
     let keyLive = false;
     try {
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-      // ══ 1. THE SET: one card printing a name no player has ══
+      // ══ 1. THE SET: one card printing a name no player has and team text no team has ══
       await drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
       await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
       // The set the client is asked about, as the address bar names it.
       const setId = new URL(page.url()).searchParams.get("set");
       expect(setId, "the set builder's address names the set").toBeTruthy();
-      await usePastedChecklist(page, `number,player,team\n1,${NAME},No Team\n`, 1);
+      await usePastedChecklist(page, `number,player,team\n1,${NAME},${TEAM_TEXT}\n`, 1);
       await syncChecklistButton(page).click();
       const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 1 cards?\./).first(), { opens: true });
       expect(opened).toBe(true);
@@ -130,6 +141,9 @@ test(
       // R2 precondition: the name is pending, so the Player tile asks about it.
       await expect(tidyTile(page, "Player").getByRole("group", { name: `Player ${NAME}`, exact: true })).toBeVisible();
       await expect(pinkTile(page, "Player")).toHaveCount(1);
+      // NEO-1109: and the team text matches no team, so the Team tile asks about it.
+      await expect(tidyTile(page, "Team").getByRole("group", { name: `Team ${TEAM_TEXT}`, exact: true })).toBeVisible();
+      await expect(pinkTile(page, "Team")).toHaveCount(1);
       // The walk is in the address: Back closes it onto the checklist.
       await page.goBack();
       await expect(tidyWalk(page)).toBeHidden();
@@ -242,21 +256,30 @@ test(
 
       // NEO-1086, NEO-1148: the same list, one question a page, one row at a time, and with the rows left out.
       const whole = await worklist();
-      expect(whole.questions.map((q) => q.kind).sort(), "each row asks one thing").toEqual(["noTeam", "playerName"]);
-      expect(whole.counts).toMatchObject({ questions: 2, questionsMore: 0 });
+      expect(whole.questions.map((q) => q.kind).sort(), "#1 asks its name and its team text, the second row its team").toEqual([
+        "noTeam",
+        "playerName",
+        "teamName",
+      ]);
+      expect(whole.counts).toMatchObject({ questions: 3, questionsMore: 0 });
       expect(whole.leaves.filter((leaf) => leaf.total === 1), "both rows are listed with their one card").toHaveLength(2);
       const teamQuestion = whole.questions.find((q) => q.kind === "noTeam")!;
       const first = await worklist({ limit: 1 });
-      expect(first.counts, "the page counts every question and says one is still to come").toMatchObject({ questions: 2, questionsMore: 1 });
+      expect(first.counts, "the page counts every question and says two are still to come").toMatchObject({ questions: 3, questionsMore: 2 });
       expect(first.questions).toHaveLength(1);
       expect(first.complete).toBe(false);
       expect(first.continueCursor, "an unfinished page hands back its place").toBeTruthy();
       const second = await worklist({ limit: 1, cursor: first.continueCursor! });
       expect(second.questions).toHaveLength(1);
-      expect(second, "the second page is the last").toMatchObject({ complete: true, continueCursor: null });
-      expect([...first.questions, ...second.questions].map((q) => q.key), "the pages hold what one call does, in its order").toEqual(
-        whole.questions.map((q) => q.key),
-      );
+      expect(second.complete).toBe(false);
+      expect(second.continueCursor, "so does the second").toBeTruthy();
+      const third = await worklist({ limit: 1, cursor: second.continueCursor! });
+      expect(third.questions).toHaveLength(1);
+      expect(third, "the third page is the last").toMatchObject({ complete: true, continueCursor: null });
+      expect(
+        [...first.questions, ...second.questions, ...third.questions].map((q) => q.key),
+        "the pages hold what one call does, in its order",
+      ).toEqual(whole.questions.map((q) => q.key));
       const withoutRows = await worklist({ rows: false });
       expect(withoutRows.leaves, "rows: false leaves the row list out").toEqual([]);
       expect(withoutRows.questions.map((q) => q.key), "and nothing else").toEqual(whole.questions.map((q) => q.key));
@@ -302,7 +325,34 @@ test(
       // ══ 5. THE CARD: linked to the player the answer made ══
       await expectDrawer(true, "the answer linked the player to #1");
 
-      // ══ 6. READ THE CARD BACK, CORRECT IT (NEO-1002, NEO-985) ══
+      // ══ 6. THE TEAM TEXT: asked with three answers, answered No Team (NEO-1109) ══
+      // R2 precondition, on screen: the text is on the card's row, unconfirmed, and the card is flagged.
+      const row = (text: string) => page.getByText(new RegExp(`${escapeRe(NAME)}[^#]*${escapeRe(text)}`));
+      await expect(row(`${TEAM_TEXT} (unconfirmed)`)).toBeVisible();
+      await expect(needsYouPill(page), "the team text alone still needs the operator").toBeVisible();
+      const teamTexts = (await worklist()).questions.filter((q) => q.kind === "teamName");
+      expect(teamTexts, `set_questions asks about "${TEAM_TEXT}" once`).toHaveLength(1);
+      const [teamText] = teamTexts;
+      expect(teamText.printed).toBe(TEAM_TEXT);
+      expect(teamText.cards.map((c) => c.cardNumber)).toEqual(["1"]);
+      expect(teamText.answers.map((a) => a.kind)).toEqual(["linkTeam", "noTeam", "notEntity"]);
+      const noTeam = { kind: "noTeam", key: teamText.key, cardIds: teamText.cards.map((c) => c.cardId) };
+      const cleared = (await client.call("set_answer", { setId, answers: [noTeam] })) as { dryRun?: boolean; results?: AnswerResult[] };
+      expect(cleared.dryRun).toBe(false);
+      expect(cleared.results).toHaveLength(1);
+      expect(cleared.results![0]).toMatchObject({ key: teamText.key, status: "applied", cards: { applied: 1 } });
+      expect(
+        (await worklist()).questions.map((q) => q.key),
+        "No Team is the answer: #1 is asked neither about the text nor about a missing team; the second row's question stays",
+      ).toEqual([teamQuestion.key]);
+      // The open screen follows by itself: the row says No Team where the text was, and nothing there needs anyone.
+      await expect(row("No Team")).toBeVisible();
+      await expect(page.getByText(TEAM_TEXT)).toHaveCount(0);
+      await expect(needsYouPill(page), "the card has nothing left to ask").toHaveCount(0);
+      // The set's page only: the key is never shown here (SECRET, header).
+      await expectAccessible(page, { label: "Checklist, team text answered No Team" });
+
+      // ══ 7. READ THE CARD BACK, CORRECT IT (NEO-1002, NEO-985) ══
       /** #1's drawer, opened on the stored card: its print run, its RC chip and its title. */
       const expectCardFacts = async (run: number | null, why: string) => {
         const drawer = await openCardDrawer(page, "1");
@@ -366,7 +416,7 @@ test(
       });
       expect(await cardOf("1"), "a refused edit writes nothing").toEqual(editedCard);
 
-      // ══ 7. THE ROW'S ATTRIBUTE, THEN UPDATE CARDS (NEO-1016) ══
+      // ══ 8. THE ROW'S ATTRIBUTE, THEN UPDATE CARDS (NEO-1016) ══
       const saved = await client.call("set_attributes_save", {
         setId,
         changes: [{ rowId: linkedCard.rowId, field: "feature", key: "defaultPrintRun", value: String(ROW_RUN) }],
@@ -398,7 +448,7 @@ test(
       await expectCardFacts(ROW_RUN, "Update Cards gave the card its row's print run");
       expect((await worklist()).questions.map((q) => q.key), "the card agrees with its row again").toEqual([teamQuestion.key]);
 
-      // ══ 8. CLEANUP: the key is revoked, so none is left behind (no /mcp check after it; header) ══
+      // ══ 9. CLEANUP: the key is revoked, so none is left behind (no /mcp check after it; header) ══
       await page.goto("/profile/api-keys");
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
       await revokeApiKey(page, keyName);
