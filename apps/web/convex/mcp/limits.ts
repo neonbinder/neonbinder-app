@@ -32,7 +32,9 @@ import { components } from "../_generated/api";
 export const MCP_CALLS_PER_MINUTE = 600;
 /**
  * The most one account may send at once (NEO-1185), under the per-minute rate on purpose: Clerk's Backend
- * API limit is for the whole instance, and one account's full burst must stay well under it.
+ * API limit is for the whole instance. 200 at once plus the refill is about 300 requests in 10 s, up to
+ * 3 Clerk Backend API calls each, so about 900, against Clerk's published 2,000 per 10 s for a production
+ * instance (clerk.com/docs, system limits).
  */
 export const MCP_CALLS_BURST = 200;
 export const MCP_WRITES_PER_MINUTE = 30;

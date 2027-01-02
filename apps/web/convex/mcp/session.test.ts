@@ -349,8 +349,9 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
     key: Key,
     budget: string,
     retryAfterSeconds?: number,
+    method: "initialize" | "tools/call" = "initialize",
   ) {
-    const res = await send(t, key, "initialize", INIT);
+    const res = method === "initialize" ? await send(t, key, method, INIT) : await callTool(t, key);
     expect(res.status).toBe(429);
     const line = logged("mcp_session_refused");
     expect(line).toEqual([
@@ -358,7 +359,7 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
         msg: "mcp_session_refused",
         budget,
         retryAfterSeconds: retryAfterSeconds ?? Number(res.retryAfter),
-        method: "initialize",
+        method,
         via: "key",
         subject: key.subject,
         credentialId: key.id,
@@ -372,6 +373,13 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
     const t = newT();
     for (let i = 0; i < 6; i += 1) await t.run((ctx) => takeMcpSession(ctx as never, ALICE));
     await expectRefused(t, KEYS.alice, "mcpSessions");
+  });
+
+  test("a refused tools/call is logged once too", async () => {
+    fakeClerk();
+    const t = newT();
+    for (let i = 0; i < 6; i += 1) await t.run((ctx) => takeMcpSession(ctx as never, ALICE));
+    await expectRefused(t, KEYS.alice, "mcpSessions", undefined, "tools/call");
   });
 
   test("the MCP-wide two per 10 s: mcpSignIn", async () => {
@@ -435,6 +443,21 @@ describe("a refused session says which budget refused (mcp_session_refused)", ()
     await expectRefused(t, KEYS.alice, "clerk", 4);
     expect(clerk.signIns()).toBe(1);
     expect((await rows(t)).map((r) => r.sessionId)).toEqual([first.sessionId]);
+  });
+
+  test("Clerk's 429 on the mint of a session just created keeps it, and the next call reuses it", async () => {
+    const clerk = fakeClerk();
+    clerk.override.mint = () => busy("4");
+    const t = newT();
+    const { open } = opener(t);
+
+    expect(await open()).toEqual({ ok: false, refused: { budget: "clerk", retryAfterSeconds: 4 } });
+    const [kept] = await rows(t);
+    expect(kept.sessionId).toBeDefined();
+
+    clerk.override.mint = undefined;
+    expect(await open()).toMatchObject({ ok: true, from: "stored", sessionId: kept.sessionId });
+    expect(clerk.signIns()).toBe(1);
   });
 });
 
@@ -604,6 +627,34 @@ describe("a stored session is checked before it is used", () => {
     expect(await rows(t)).toEqual([]);
   });
 
+  test.each([
+    [429, { ok: false, refused: { budget: "clerk", retryAfterSeconds: 10 } }],
+    [500, { ok: false }],
+  ])("an echoed id whose owner read answers %i makes no session", async (status, answer) => {
+    const clerk = fakeClerk();
+    clerk.override.read = () => clerk.reply(status, {});
+    const t = newT();
+
+    expect(await opener(t).open(ALICE, { echoed: BROWSER })).toEqual(answer);
+
+    expect(clerk.signIns()).toBe(0);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("a stale stored session that cannot be forgotten ends the request with no sign-in", async () => {
+    const clerk = fakeClerk();
+    const t = newT();
+    await seedStored(t, ALICE, STALE);
+    const { open, store, taken } = opener(t);
+    const forget = vi.fn(async () => Promise.reject(new Error("store down")));
+
+    expect(await open(ALICE, { store: { ...store, forget } })).toEqual({ ok: false });
+
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(taken).toEqual([]);
+    expect(clerk.signIns()).toBe(0);
+  });
+
   test("an echoed id that is someone else's falls back to the user's stored session", async () => {
     const clerk = fakeClerk();
     const bobs = "sess_2bobsAAAAAAAAAAAAAAAAAAAAAA";
@@ -682,24 +733,26 @@ describe("one creator at a time", () => {
     expect(clerk.signIns()).toBe(1);
   });
 
-  test("a request behind a refusal's hold is told what is left of it, and spends nothing", async () => {
+  test("a hold that outlasts the 5 s poll is refused with no sleep, saying what is left, and spends nothing", async () => {
     const clerk = fakeClerk();
     const t = newT();
     const { open, taken } = opener(t);
     clerk.override.signIn = () => busy("30");
     await open();
     vi.setSystemTime(T0 + 3_000);
+    const slept: number[] = [];
 
-    expect(await open(ALICE, { sleep: async () => {} })).toEqual({
+    expect(await open(ALICE, { sleep: async (ms) => void slept.push(ms) })).toEqual({
       ok: false,
       refused: { budget: "creating", retryAfterSeconds: 27 },
     });
 
+    expect(slept).toEqual([]);
     expect(taken).toEqual([true]);
     expect(clerk.signIns()).toBe(1);
   });
 
-  test("a hold that lapses while a request waits is claimed by it", async () => {
+  test("a hold under 5 s is waited out, and the waiting request claims it", async () => {
     const clerk = fakeClerk();
     const t = newT();
     const { open } = opener(t);
@@ -707,8 +760,16 @@ describe("one creator at a time", () => {
     await open();
     clerk.override.signIn = undefined;
 
-    const session = await open(ALICE, { sleep: async (ms) => void vi.setSystemTime(Date.now() + ms) });
+    const slept: number[] = [];
 
+    const session = await open(ALICE, {
+      sleep: async (ms) => {
+        slept.push(ms);
+        vi.setSystemTime(Date.now() + ms);
+      },
+    });
+
+    expect(slept).toEqual(Array(8).fill(250));
     expect(session).toMatchObject({ ok: true, from: "created" });
     expect(Date.now()).toBe(T0 + 2_000);
     expect(clerk.signIns()).toBe(2);
@@ -826,6 +887,35 @@ describe("one creator at a time", () => {
     expect(clerk.calls).toEqual([]);
   });
 
+  test("a store that never takes the session stops after three, each one revoked", async () => {
+    const clerk = fakeClerk();
+    const t = newT();
+
+    // No `takeSession`: the MCP-wide two per 10 s would refuse the third.
+    const session = await openSession(CONFIG, ALICE, undefined, {
+      store: { ...storeOf(t), store: async () => false },
+    });
+
+    expect(session).toEqual({ ok: false });
+    expect(clerk.signIns()).toBe(3);
+    expect(clerk.revoked()).toHaveLength(3);
+    expect(logged("mcp_session_failed")).toEqual([{ msg: "mcp_session_failed", stage: "session_raced" }]);
+    expect(await rows(t)).toEqual([]);
+  });
+
+  test("a failed create whose claim cannot be given back still answers, and says so", async () => {
+    const clerk = fakeClerk();
+    clerk.override.signIn = () => clerk.reply(500, {});
+    const t = newT();
+
+    const session = await openSession(CONFIG, ALICE, undefined, {
+      store: { ...storeOf(t), release: async () => Promise.reject(new Error("store down")) },
+    });
+
+    expect(session).toEqual({ ok: false });
+    expect(logged("mcp_session_failed")).toContainEqual({ msg: "mcp_session_failed", stage: "session_release" });
+  });
+
   test("a session that cannot be stored is revoked and the claim given back", async () => {
     const clerk = fakeClerk();
     const t = newT();
@@ -856,9 +946,36 @@ describe("what the session log lines carry", () => {
     clerk.override.mint = () => clerk.reply(404, {});
     await send(t, KEYS.alice, "initialize", INIT);
     clerk.override.mint = undefined;
-    clerk.override.read = () => clerk.reply(500, {});
+
+    // The sweep, over two users' idle stored sessions: Alice's revoke succeeds, Bob's throws out of
+    // `revokeSession` into the sweep's own catch.
+    const aliceIdle = "sess_2idleAliceAAAAAAAAAAAAAAA";
+    const bobIdle = "sess_2idleBobBBBBBBBBBBBBBBBBB";
+    clerk.sessions.set(aliceIdle, { user_id: ALICE, status: "active" });
+    clerk.sessions.set(bobIdle, { user_id: BOB, status: "active" });
+    vi.setSystemTime(T0 + 60_000); // the refused create's hold has lapsed
+    await seedStored(t, ALICE, aliceIdle);
+    vi.setSystemTime(T0 + 61_000);
+    await seedStored(t, BOB, bobIdle);
+    const revokeAsked: string[] = [];
+    clerk.override.revoke = (id) => {
+      revokeAsked.push(id);
+      if (id !== bobIdle) return undefined;
+      // An answer whose status cannot be read, with an error that names the user and the session.
+      return {
+        get status(): number {
+          throw new Error(`${BOB} ${bobIdle}`);
+        },
+      } as unknown as Response;
+    };
     vi.setSystemTime(T0 + 25 * 60 * 60 * 1000);
+    const beforeSweep = lines.length;
     await t.action(internal.mcpSessions.sweep, {});
+
+    expect(revokeAsked).toEqual([aliceIdle, bobIdle]);
+    expect(clerk.sessions.get(aliceIdle)?.status).toBe("revoked");
+    // A revoke that succeeds logs nothing; the one that threw logs its stage and no id.
+    expect(lines.slice(beforeSweep)).toEqual([JSON.stringify({ msg: "mcp_session_failed", stage: "sweep_row" })]);
 
     // The flow did log what it should.
     expect(logged("mcp_session_opened").length).toBeGreaterThan(1);

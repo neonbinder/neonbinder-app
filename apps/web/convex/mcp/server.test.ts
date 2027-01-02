@@ -1504,6 +1504,15 @@ describe("call limits", () => {
     }
   });
 
+  test("a wait of one second is said in the singular", async () => {
+    stubClerk();
+    const deps = fakeDeps();
+    deps.takeCall = async () => ({ ok: false, retryAfterSeconds: 1 });
+    const { res, json } = await call(rpc("ping"), {}, deps);
+    expect(res.headers.get("retry-after")).toBe("1");
+    expect(json?.error.message).toBe(slowDownText("1 second"));
+  });
+
   test("a rate-limited tools/list makes no Clerk call beyond the key check and no whoami", async () => {
     const calls = stubClerk();
     const deps = fakeDeps(async () => SETS_RESULT, { withinLimits: false });
@@ -1557,7 +1566,7 @@ describe("call limits", () => {
     ]);
   });
 
-  test("a client that never echoes the session id: the 7th new session in a minute is refused with no Clerk call", async () => {
+  test("with no session store, a client that never echoes the session id is refused its 7th new session in a minute, with no Clerk call", async () => {
     const calls = stubClerk();
     const deps = fakeDeps(async () => SETS_RESULT, { sessionBudget: 6 });
     for (let i = 0; i < 6; i += 1) {

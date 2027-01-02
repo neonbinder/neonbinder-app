@@ -113,9 +113,11 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
   (key / opaque-token verify) cannot be metered by subject; that stays the
   JWT-networkless + length-cap story above. Limiter throw = 503, fail closed.
 - Clerk's sign-in rate limit is per INSTANCE, so a per-user request budget
-  (600/min since NEO-1185, was 120) is far above what session creation can spend safely: a client that
-  never echoes `Mcp-Session-Id` opens a session per call. A separate, much
-  smaller per-user session-creation budget is the design fix.
+  (600/min since NEO-1185, was 120) is far above what session creation can spend
+  safely. Since NEO-1185 one session per user is stored and reused, so a client
+  that never echoes `Mcp-Session-Id` gets the stored one; only a session that
+  must be CREATED spends the much smaller per-user and MCP-wide budgets. Check
+  that a new path reads the store before it creates.
 - Stripping invisibles BEFORE `normalizeEntityName` changes tokenisation: the
   normaliser turns a non-key char into a separator, the strip joins the
   neighbours ("Ana<ZWSP>Test": key "ana test" unstripped, "anatest" stripped).

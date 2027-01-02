@@ -280,7 +280,7 @@ export async function openSession(
     try {
       claim = await store.claim(subject);
       while (claim.kind === "wait") {
-        if (waited >= CLAIM_WAIT_MS) {
+        if (waited >= CLAIM_WAIT_MS || (claim.retryAfterMs ?? 0) > CLAIM_WAIT_MS - waited) {
           return refusal(
             "creating",
             claim.retryAfterMs === undefined

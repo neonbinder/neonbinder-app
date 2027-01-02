@@ -256,6 +256,35 @@ describe("the daily sweep", () => {
     expect(await rows(t)).toEqual([]);
   });
 
+  test("a row that throws is logged by stage alone, and the next one is still ended", async () => {
+    const t = newT();
+    await seed(t, ALICE, ALICE_SESSION);
+    await seed(t, BOB, BOB_SESSION);
+    const clerk = stubClerk();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.setSystemTime(T0 + 25 * HOUR);
+
+    // The real handler, over a context whose removal of Alice's row fails.
+    const { _handler } = mcpSessions.sweep as unknown as {
+      _handler: (ctx: unknown, args: object) => Promise<null>;
+    };
+    await _handler(
+      {
+        runQuery: (ref: never, args: never) => t.query(ref, args),
+        runMutation: (ref: never, args: { userId: string }) =>
+          args.userId === ALICE
+            ? Promise.reject(new Error(`conflict on ${ALICE}`))
+            : t.mutation(ref, args as never),
+      },
+      {},
+    );
+
+    const line = JSON.stringify({ msg: "mcp_session_failed", stage: "sweep_row" });
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([line]);
+    expect(clerk.revoked).toEqual([BOB_SESSION]);
+    expect(await owners(t)).toEqual([ALICE]);
+  });
+
   test("a session Clerk says is gone does not end the run", async () => {
     const t = newT();
     await seed(t, ALICE, ALICE_SESSION);
