@@ -85,6 +85,7 @@ import {
   type CardPlan,
 } from "./lib/cardEdits/rules";
 import { cleanCardNumberForWrite } from "./lib/cardEdits/cardNumber";
+import { sameNumberButForCapitals } from "../lib/cards/card-number";
 import { cardSearchFields, foldSearchText, type SearchableCard } from "../lib/cards/card-search";
 import { teamFullName } from "../lib/teams/team-name";
 
@@ -206,7 +207,9 @@ function nameReader(ctx: ReadCtx) {
 }
 
 function matchesStored(card: Card, filters: ListFilters, tags: AttributeTagMap): boolean {
-  if (filters.number !== undefined && card.cardNumber !== filters.number) return false;
+  if (filters.number !== undefined && !sameNumberButForCapitals(card.cardNumber, filters.number)) {
+    return false;
+  }
   if (filters.playerId !== undefined && !(card.playerIds ?? []).includes(filters.playerId)) return false;
   if (filters.teamId !== undefined && !(card.teamOnCardIds ?? []).includes(filters.teamId)) return false;
   if (filters.flag !== undefined && !hasAttribute(card.attributes, filters.flag, tags)) return false;
@@ -344,7 +347,7 @@ export const list = action({
     title: v.optional(v.string()),
     /** The card's name or a player's name on it contains this, case and accents ignored. */
     name: v.optional(v.string()),
-    /** The card number, exactly. */
+    /** The card number, exactly but for capitals. */
     number: v.optional(v.string()),
     playerId: v.optional(v.id("players")),
     teamId: v.optional(v.id("teams")),
@@ -520,8 +523,8 @@ async function rowOf(env: EditEnv, rowId: RowId): Promise<{ set: RowId | undefin
 type CarryMatch = { card: Card } | { miss: "none" | "several" };
 
 /**
- * `source`'s one match in `rowId`: the same number, players and variation, and
- * only one such card on EACH side. With none by the card's own facts, a card
+ * `source`'s one match in `rowId`: the same number (capitals aside), players and
+ * variation, and only one such card on EACH side. With none by the card's own facts, a card
  * that already reads as the edit leaves it counts (an earlier call wrote it);
  * it is never written on the strength of the new number.
  */
@@ -532,15 +535,21 @@ async function findCarryTarget(
   edit: CardEdit,
   alreadyAs: (card: Card) => Promise<boolean>,
 ): Promise<CarryMatch> {
-  const alike = async (inRow: RowId, number: string, identity: string) =>
-    (
-      await env.ctx.db
+  // NEO-1109: a row may carry its checklist's capitals ("12A" beside "12a"), and
+  // the index is exact, so each spelling is read. Digits have only one.
+  const alike = async (inRow: RowId, number: string, identity: string) => {
+    const found = new Map<CardId, Card>();
+    for (const spelling of new Set([number, number.toUpperCase(), number.toLowerCase()])) {
+      const cards = await env.ctx.db
         .query("cardChecklist")
         .withIndex("by_selector_option_and_number", (q) =>
-          q.eq("selectorOptionId", inRow).eq("cardNumber", number),
+          q.eq("selectorOptionId", inRow).eq("cardNumber", spelling),
         )
-        .take(SAME_NUMBER_READ)
-    ).filter((card) => cardIdentity(card) === identity);
+        .take(SAME_NUMBER_READ);
+      for (const card of cards) found.set(card._id, card);
+    }
+    return [...found.values()].filter((card) => cardIdentity(card) === identity);
+  };
 
   const identity = cardIdentity(source);
   const targets = await alike(rowId, source.cardNumber, identity);

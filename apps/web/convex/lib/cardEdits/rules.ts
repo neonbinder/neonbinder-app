@@ -228,7 +228,8 @@ export function planEdit(
     }
   }
 
-  if (set.noTeam && !stamped) {
+  // NEO-1109 — a stamped card still holding team text is not done: the write clears it.
+  if (set.noTeam && !(stamped && (card.pendingTeamNames?.length ?? 0) === 0)) {
     if (held.length > 0) conflicts.push(facts.teamsLabel);
     writes.teamNone = true;
   }

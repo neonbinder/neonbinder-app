@@ -284,6 +284,8 @@ describe("list", () => {
     expect(await ids({ name: "DOC" })).toEqual([a]);
     expect(await ids({ title: "beisbol" })).toEqual([b]);
     expect(await ids({ number: "1" })).toEqual([a, c]);
+    const lettered = await card(t, w, { number: "12a" });
+    expect(await ids({ number: "12A" })).toEqual([lettered]);
     expect(await ids({ playerId: w.rose })).toEqual([b]);
     expect(await ids({ teamId: w.mets })).toEqual([a]);
     expect(await ids({ flag: "RC" })).toEqual([a]);
@@ -444,6 +446,25 @@ describe("edit: fields", () => {
     expect(JSON.stringify(out)).not.toContain(ADMIN.subject);
     expect((await one(t, w, id, { noTeam: true })).counts.alreadySo).toBe(1);
     expect((await one(t, w, id, { teamIds: [w.mets] })).cards[0].reason).toContain("No Team");
+  });
+
+  test("No Team clears team text on a card already stamped, previewed the same", async () => {
+    const t = harness();
+    const w = await world(t);
+    const id = await card(t, w, {
+      extra: { teamNoneConfirmedAt: NOW, pendingTeamNames: ["Nowhere Nines"] },
+    });
+    const args = { edits: [{ cardIds: [id], set: { noTeam: true } }] };
+    const preview = await edit(t, w, args, true);
+    const applied = await edit(t, w, args);
+    expect(preview).toEqual({ ...applied, dryRun: true });
+    expect(applied.counts).toMatchObject({ applied: 1, alreadySo: 0, refused: 0 });
+    expect(applied.cards[0].changes).toEqual([
+      { field: "waitingNames", before: "Nowhere Nines", after: null },
+    ]);
+    expect(await get(t, id)).toMatchObject({ teamNoneConfirmedAt: NOW });
+    expect((await get(t, id)).pendingTeamNames).toBeUndefined();
+    expect((await edit(t, w, args)).counts).toMatchObject({ applied: 0, alreadySo: 1 });
   });
 
   test("flags and short print: on fills, off and another short print overwrite", async () => {
@@ -647,6 +668,32 @@ describe("edit: carryToParallels", () => {
     const out = await carry(t, w, a, { teamIds: [w.mets] });
     expect(out.notCarried.find((r) => r.rowId === w.gold)).toMatchObject({ several: ["10"] });
     expect((await get(t, gold)).teamOnCardIds).toEqual([w.padres]);
+  });
+
+  test("numbers that differ only by capitals match, and two such in one row are a tie", async () => {
+    const t = harness();
+    const w = await world(t);
+    const lettered = (number: string, row?: RowId) =>
+      card(t, w, { number, ...(row ? { row } : {}), players: [{ id: w.rose }], teams: [w.padres] });
+    const base = await lettered("12a");
+    const gold = await lettered("12A", w.gold);
+    const blackA = await lettered("12a", w.black);
+    const blackB = await lettered("12A", w.black);
+
+    const out = await carry(t, w, base, { teamIds: [w.mets] });
+    expect(out.cards.map((c) => [c.cardId, c.carriedFrom])).toEqual([
+      [gold, base],
+      [base, undefined],
+    ]);
+    expect(out.notCarried).toEqual([{ rowId: w.black, rowName: "Black", none: [], several: ["12a"] }]);
+    expect(await get(t, gold)).toMatchObject({ cardNumber: "12A", teamOnCardIds: [w.mets] });
+    for (const id of [blackA, blackB]) expect((await get(t, id)).teamOnCardIds).toEqual([w.padres]);
+
+    // A twin that differs only by capitals in the card's own row pairs with nothing.
+    await lettered("12A");
+    const tied = await carry(t, w, base, { teamIds: [w.padres] });
+    expect(tied.notCarried.find((r) => r.rowId === w.gold)).toMatchObject({ several: ["12a"] });
+    expect((await get(t, gold)).teamOnCardIds).toEqual([w.mets]);
   });
 
   test("a number and player fix carries, preview equals apply, and a repeat is alreadySo", async () => {
