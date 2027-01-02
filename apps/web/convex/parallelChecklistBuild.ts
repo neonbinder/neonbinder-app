@@ -176,7 +176,7 @@ import {
   teamDefaultOf,
 } from "./lib/selectorTeams";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
-import { preferCardNumber } from "../lib/cards/card-number";
+import { inChecklistCapitals, preferCardNumber } from "../lib/cards/card-number";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { picturesSamePlayers, type PicturedPlayers } from "./lib/picturedPlayers";
 import {
@@ -5045,9 +5045,10 @@ export const buildParallelChecklist = action({
       // Wrapper rule 7 (Jason, 2026-11-18): letters over digits. A side that
       // printed a bare "1" (SportLots strips prefixes) never replaces the
       // source's lettered "89B-1"; a lettered "T88-12" does replace a bare "12".
+      // NEO-1109: equal but for capitals, the checklist row's spelling.
       const preferredNumber =
         candidateNumber !== undefined
-          ? preferCardNumber(candidateNumber, card.cardNumber)
+          ? inChecklistCapitals(preferCardNumber(candidateNumber, card.cardNumber), facts?.cardNumber)
           : undefined;
       const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
       // M3 — the print run is the PARALLEL's: SportLots', else BSC's, else its
@@ -5155,7 +5156,8 @@ export const buildParallelChecklist = action({
     /**
      * NEO-1107 — letters the born variations the parent set lacks
      * (`bornVariationNumbers`), in place: everything after reads the final
-     * number. A lettered card keeps what each source printed in
+     * number. Any born card first takes its own checklist row's capitals.
+     * A lettered card keeps what each source printed in
      * `sourceNumbers` and its letter in `letteredNumber`, which is what a later
      * run reads it by (`heldAsPrinted`).
      * Called once parents are resolved, which group on the source's.
@@ -5174,6 +5176,10 @@ export const buildParallelChecklist = action({
         parallelPrefixes,
         nameTags,
       );
+      // NEO-1109: equal but for capitals, the checklist row's spelling.
+      for (const [draft, number] of ownRowNumbers) {
+        draft.cardNumber = inChecklistCapitals(draft.cardNumber, number);
+      }
       const numbers = bornVariationNumbers(drafts, {
         parents: linkable,
         // A number a list or the section prints is spoken for even when its row
@@ -5303,9 +5309,10 @@ export const buildParallelChecklist = action({
         // through `preferCardNumber`), else the parallel's own
         // published-checklist row; letters over digits against the source's.
         const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
+        // NEO-1109: equal but for capitals, the checklist row's spelling.
         const preferredNumber =
           candidateNumber !== undefined
-            ? preferCardNumber(candidateNumber, card.cardNumber)
+            ? inChecklistCapitals(preferCardNumber(candidateNumber, card.cardNumber), facts?.cardNumber)
             : undefined;
         const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
         // M3 — the print run is the PARALLEL's: SportLots', else BSC's, else

@@ -162,11 +162,12 @@ describe("commitCardChecklist: a checklist's card-type chip claims", () => {
     const { sportId, leafId } = await seedTree(t);
 
     await commit(t, sportId, leafId, [
-      card({ cardNumber: "1", claimedChips: [" ll ", "LL", "SSP", "RC", "n0nsense", " hc ", "HC"] }),
+      card({ cardNumber: "1", claimedChips: [" ll ", "LL", "SSP", "NUM", "n0nsense", " hc ", "HC"] }),
     ]);
 
-    // Card-type chips first, then the tags (NEO-915); a code the code table owns is not a tag.
-    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toEqual(["LL", "HC"]);
+    // Card-type chips first, then the tags (NEO-915), a printed code letter
+    // among them (NEO-1109); a code a name never prints is not a claim.
+    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toEqual(["LL", "SSP", "HC"]);
     await settle(t);
   });
 

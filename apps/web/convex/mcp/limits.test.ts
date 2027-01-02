@@ -25,6 +25,15 @@ const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("../**/*.*s");
 
+// The clock stands still, so a slow run cannot earn a token back between two calls.
+beforeEach(() => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 function newT() {
   const t = convexTest(schema, modules);
   rateLimiterTest.register(t, "rateLimiter");

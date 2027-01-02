@@ -330,6 +330,7 @@ function cardIdOf(answer: AnswerInput): Id<"cardChecklist"> | undefined {
 }
 
 const NOT_ON_CARD = "That name isn't on this card.";
+const NOT_A_NAME_KEY = "That isn't a name question's key. Read the questions again and send its key as it is.";
 const NOT_THIS_CARD = "This answer is for the card named in cardId only.";
 const NOT_IN_LIST = "cardId has to be one of the cards named in cardIds.";
 const CARRIED_NOT_IN_SET = "The card named in cardId isn't in this set.";
@@ -505,6 +506,8 @@ async function classifyName(
   const id = card._id as string;
   if (spec.kind === "team") {
     if ((card.pendingTeamNames ?? []).some(keyMatches(key))) return "waiting";
+    // notEntity: the name is already off the card. Linked teams carry no printed name, and stay.
+    if (spec.apply.kind === "notEntity") return already(id);
     const teamId = spec.apply.kind === "linkTeam" ? spec.apply.teamId : undefined;
     if (teamId !== undefined && (card.teamOnCardIds ?? []).includes(teamId)) return already(id);
     return refused(id, NOT_ON_CARD);
@@ -531,12 +534,10 @@ async function classifyName(
 /** Whether a card now reads as the answer's end state. */
 function nameEndState(card: Card, spec: NameSpec, key: AnswerKey): boolean {
   if (spec.kind === "team") {
+    const waiting = (card.pendingTeamNames ?? []).some(keyMatches(key));
+    if (spec.apply.kind === "notEntity") return !waiting;
     const teamId = spec.apply.kind === "linkTeam" ? spec.apply.teamId : undefined;
-    return (
-      !(card.pendingTeamNames ?? []).some(keyMatches(key)) &&
-      teamId !== undefined &&
-      (card.teamOnCardIds ?? []).includes(teamId)
-    );
+    return !waiting && teamId !== undefined && (card.teamOnCardIds ?? []).includes(teamId);
   }
   const links = (card.playerLinks ?? []).filter((l) => keyMatches(key)(l.nameOnCard));
   const pending = (card.pendingPlayerNames ?? []).some(keyMatches(key));
@@ -806,7 +807,9 @@ async function noTeamFlow(st: PageState): Promise<void> {
     const has = card.teamOnCardIds ?? [];
     const outcome = classifyAgainstEndState({
       cardId: card._id,
-      inEndState: has.length === 0 && card.teamNoneConfirmedAt !== undefined,
+      // NEO-1109 — a stamped card still holding team text is not done: the write clears it.
+      inEndState:
+        has.length === 0 && card.teamNoneConfirmedAt !== undefined && (card.pendingTeamNames?.length ?? 0) === 0,
       linkedTo: has.length > 0 ? await teamsLabel(st.ctx, has) : undefined,
     });
     if (outcome) {
@@ -992,14 +995,21 @@ async function dispatch(st: PageState): Promise<void> {
       });
     case "createPlayer":
       return await createPlayerFlow(st, answer);
-    case "notEntity":
+    case "notEntity": {
+      // "Not a player" or "Not a team": the answer names no kind, its question's key does (`nameKeyOf`).
+      const kind = answer.key.startsWith("team|") ? "team" : answer.key.startsWith("player|") ? "player" : null;
+      if (kind === null) {
+        for (const card of st.live) st.outcomes.set(card._id, refused(card._id, NOT_A_NAME_KEY));
+        return;
+      }
       return await nameFlow(st, {
-        kind: "player",
+        kind,
         printed: answer.printed,
         sportId: answer.sportId,
         apply: { kind: "notEntity" },
         head: { kind: "notEntity" },
       });
+    }
     case "linkTeam":
       return await nameFlow(st, {
         kind: "team",

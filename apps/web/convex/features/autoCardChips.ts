@@ -22,7 +22,7 @@
  * key of `linkableOf`; a new card's TC is that shape OR this rule's TC.
  */
 import {
-  takeTrailingStaffCodes,
+  takeNameTags,
   type NameTagSet,
 } from "../../lib/cards/staff-code-tokens";
 import { entityNameTokens } from "../../lib/entities/normalize-name";
@@ -69,17 +69,17 @@ function formKeysOf(team: TeamForms): Set<string> {
 }
 
 /**
- * The name the rule reads for a SAVED card: the card's name with its trailing
- * run of tags taken off (`takeTrailingStaffCodes`, the reading NEO-871 / NEO-915
- * give a name's end), so "Hawks Field STAD" ends in Field. `nameTags` is the
- * tags in force plus whatever the caller adds. The stored name is never
- * changed; `codes` are the chips the run holds.
+ * The name the rule reads for a SAVED card: the card's name with its tags
+ * taken off (`takeNameTags`, NEO-1109; `typed`, because an operator may have
+ * written it: "BC Place Stadium" stays), so "Hawks Field STAD" ends in Field.
+ * `nameTags` is the tags in force plus whatever the caller adds. The stored name
+ * is never changed; `codes` are the chips the name holds.
  */
 export function ruleNameOf(
   cardName: string,
   nameTags: NameTagSet,
 ): { name: string; codes: string[] } {
-  return takeTrailingStaffCodes(cardName, nameTags);
+  return takeNameTags(cardName, nameTags, { typed: true });
 }
 
 /** Do these folded name tokens read as a stadium? */

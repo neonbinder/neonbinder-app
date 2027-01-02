@@ -65,6 +65,14 @@
 //   own set from inside the group, then Move all files the other five as new inserts ("5 sets moved
 //   to Inserts", said in a status), and leaves the Orange Refractor a parallel. Saved, the five sit
 //   under Insert and not under Parallel.
+// - A BSC NAME ARRIVES CLEAN (NEO-1109), last: BSC prints card AS-RO of the insert "All-Star Stitches"
+//   as "Riley O''Brien" (two straight apostrophes); the card list and the drawer read "Riley O'Brien".
+//   It rides here, not in a spec of its own, because Topps Update is the one recorded set small enough
+//   to fetch whose names carry the doubled apostrophe, and cards committed in it by another spec would
+//   take away this spec's "Set up this set" door (`setUp.eligibility`: a brand-new set). The proof is
+//   BSC's: the pasted checklist prints the name with NO apostrophe ("Riley OBrien", which pairs by the
+//   name key), so the clean one can only have come from BSC. Every row says `No Team` (a claim), so no
+//   card is asked of BSC one by one.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Baseball → 2026 → Topps › Topps Update"): a REAL set, because the
 // feature is a BSC link kept on an NB insert, and a hand-made set never carries a marketplace id. This
@@ -88,12 +96,15 @@ import {
   setBuilderReady,
   syncChecklistButton,
 } from "../../support/set-builder";
+import { cardTitle, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import {
   CHECKLISTS,
+  matchCardsDialog,
   savedLine,
   setChecklistPanel,
   settleChecklistFetch,
+  usePastedChecklist,
   usePublishersChecklist,
 } from "../../support/published-checklist";
 import { expandReady, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
@@ -128,6 +139,32 @@ const FIRST_INSERT = "1952 Rookie Variation Autographs";
 /** The NB title Reconcile gives the Spotlight section (a checklist's capitals, title-cased). */
 const SPOTLIGHT = "Base Cards Spotlight";
 
+/** NEO-1109: BSC's 60-card insert whose AS-RO it prints as "Riley O''Brien". */
+const STITCHES = "All-Star Stitches";
+/**
+ * Its 60 cards, `AS-<code> <name>`, as BSC lists them, but for AS-RO: printed here with no apostrophe
+ * at all, so it pairs with BSC's card and cannot be where the card's "O'Brien" comes from.
+ */
+const STITCHES_CARDS = [
+  "AC Aroldis Chapman; AP Andy Pages; AR Adley Rutschman; BA Braxton Ashcraft; BB Byron Buxton",
+  "BH Bryce Harper; BM Brandon Marsh; BR Ben Rice; BW Bobby Witt Jr.; CA CJ Abrams",
+  "CB Cody Bellinger; CBU Chase Burns; CC Corbin Carroll; CS Chris Sale; CSA Cristopher Sanchez",
+  "CSC Cam Schlittler; CSM Cade Smith; DB Drake Baldwin; DC Dylan Cease; DD Dillon Dingler",
+  "EC Ernie Clement; ER Eduardo Rodriguez; FF Freddie Freeman; JC Junior Caminero; JD Jhoan Duran",
+  "JL Jacob Latz; JLU Jesus Luzardo; JM Jacob Misiorowski; JR Joe Ryan; JS Juan Soto",
+  "JV Justin Verlander; JW Jordan Walker; JWO James Wood; KM Kevin McGonigle; KS Kyle Schwarber",
+  "LA Luis Arraez; LV Louis Varland; LW Logan Webb; MM Munetaka Murakami; MME Max Meyer",
+  "MMI Mason Miller; MMU Max Muncy; MO Matt Olson; MT Mike Trout; MV Miguel Vargas",
+  "NK Nick Kurtz; OA Ozzie Albies; OL Otto Lopez; PC Pete Crow-Armstrong; PM Parker Messick",
+  "PS Paul Skenes; RA Randy Arozarena; RG Riley Greene; RO Riley OBrien; SL Shea Langeliers",
+  "SS Sal Stewart; TB Travis Bazzana; WC Willson Contreras; WCO William Contreras; YY Yoshinobu Yamamoto",
+].flatMap((line) =>
+  line.split("; ").map((card) => {
+    const space = card.indexOf(" ");
+    return { number: `AS-${card.slice(0, space)}`, name: card.slice(space + 1) };
+  }),
+);
+
 /** Two real Base cards, and the same two as the Gold parallel: the checklist the wizard is given. */
 const CHECKLIST = [
   "BASE CARDS",
@@ -146,7 +183,7 @@ const CHECKLIST = [
 ].join("\n");
 
 test(
-  "Set Up wizard Reconcile parallels — a BSC parallel that is really an insert is filed as a new insert and keeps BSC's parallel filter, so its fetch saves its cards (NEO-729)",
+  "Set Up wizard Reconcile parallels — a BSC parallel that is really an insert is filed as a new insert and keeps BSC's parallel filter, so its fetch saves its cards (NEO-729); a BSC name with a doubled apostrophe is saved clean (NEO-1109)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     await signIn("/set-selector");
@@ -638,5 +675,50 @@ test(
     await expect(page.getByText(`Attributes for ${SPOTLIGHT} (Insert)`, { exact: true })).toBeVisible();
     await openAttributesPanel(page);
     await expect(page.getByLabel(`${ORANGE} is attached as a BSC variant`, { exact: true })).toBeVisible();
+
+    // ══ 11. A BSC NAME WITH A DOUBLED APOSTROPHE IS SAVED CLEAN (NEO-1109; see the header) ══
+    // The insert joins the set from the Inserts column's own Reconcile, one set of BSC's pending list.
+    // Drilled again: with Spotlight picked, the Inserts column is folded onto it.
+    await drillToSet(page, env, TARGET);
+    await columnOption(page, "Variant Types", "Insert").click();
+    await expect(columnOption(page, "Inserts", SPOTLIGHT)).toBeVisible();
+    await page.getByRole("button", { name: "Sync Inserts", exact: true }).click();
+    const insertsModal = page.getByRole("dialog", { name: "Reconcile Inserts", exact: true });
+    await expectAfterMarketplace(page, insertsModal, { platform: "BuySportsCards", what: "the Set Builder's Inserts sync" });
+    await insertsModal.getByRole("textbox", { name: "Filter BSC items", exact: true }).fill(STITCHES);
+    await insertsModal.getByRole("button", { name: `Make its own set: ${STITCHES}`, exact: true }).click();
+    await expect(insertsModal.getByRole("textbox", { name: `NeonBinder set name for ${STITCHES}`, exact: true })).toHaveValue(STITCHES);
+    await insertsModal.getByRole("button", { name: /^Save \d+ sets$/ }).click();
+    await expect(insertsModal).toBeHidden();
+    await columnSearch(page, "Inserts").fill(STITCHES);
+    await columnOption(page, "Inserts", STITCHES).click();
+    await expect(page.getByText(`Attributes for ${STITCHES} (Insert)`, { exact: true })).toBeVisible();
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+
+    const stitchesCsv = ["number,player,team", ...STITCHES_CARDS.map((c) => `${c.number},${c.name},No Team`)].join("\n");
+    expect(stitchesCsv, "the checklist holds no apostrophe, so an apostrophe can only be BSC's").not.toMatch(/['\u2018\u2019]/);
+    await usePastedChecklist(page, `${stitchesCsv}\n`, STITCHES_CARDS.length);
+    await syncChecklistButton(page).click();
+    // Every card is BSC's own by name and number, so Match Cards sits out and the fetch saves by itself.
+    const stitchesSaved = savedLine(page, STITCHES_CARDS.length);
+    await expectAfterMarketplace(page, stitchesSaved, { platform: "BuySportsCards", what: `${STITCHES}'s fetch` });
+    await expect(stitchesSaved).toContainText(
+      /^Saved 60 cards\. BSC and your checklist agreed on every one, so Match Cards sat this one out\./,
+    );
+    await expect(matchCardsDialog(page)).toHaveCount(0);
+    // Whether the walk opens turns on the catalogue's players (a namesake, a rookie), not on this.
+    if (await settleWalkAfterCommit(page, stitchesSaved)) await saveForLater(page);
+    await expect(page.getByRole("heading", { name: "Cards (60)", exact: true })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search cards" }).fill("AS-RO");
+    await expect(
+      page.getByRole("button", { name: "Edit card AS-RO, Riley O'Brien", exact: true }),
+      "BSC's Riley O''Brien is listed with one apostrophe",
+    ).toBeVisible();
+    await expect(page.getByText("''"), "no doubled apostrophe on the list").toHaveCount(0);
+    await expectAccessible(page, { label: "All-Star Stitches checklist, a BSC name cleaned as it arrived" });
+    const drawer = await openCardDrawer(page, "AS-RO");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Riley O'Brien");
+    await expect(cardTitle(drawer)).toHaveValue(/ Riley O'Brien( |$)/);
+    await closeCardDrawer(drawer);
   },
 );

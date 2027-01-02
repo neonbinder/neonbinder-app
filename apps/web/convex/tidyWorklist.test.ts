@@ -158,7 +158,7 @@ describe("setWorklist: names", () => {
     });
     const team = byKind(out.questions, "teamName")[0];
     expect(team.key).toBe(`${nameKeyOf("team", "Mystery Team")}|${w.sport}`);
-    expect(team.answers.map((a) => a.kind)).toEqual(["linkTeam"]);
+    expect(team.answers.map((a) => a.kind)).toEqual(["linkTeam", "noTeam", "notEntity"]);
     expect(player.answers.map((a) => a.kind)).not.toContain("createTeam");
   });
 });

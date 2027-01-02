@@ -32,8 +32,8 @@
  * ## The starting tags (NEO-915)
  *
  * Jason, 2026-12-19: "I'm still unclear why we don't want them to work the
- * same?" and "we should store them all". Every tag on the list comes off the
- * end of a name and is stored in the card's `attributes` (`takeTrailingStaffCodes`,
+ * same?" and "we should store them all". Every tag on the list comes off a
+ * name (NEO-1109) and is stored in the card's `attributes` (`takeNameTags`,
  * lib/cards/staff-code-tokens.ts). A fresh deployment starts with the staff
  * codes (neither chip nor name) and the thirteen card-type chips (their chip and
  * name filled in, Jason: "the 13 fixed card-type chips become starting tags"):

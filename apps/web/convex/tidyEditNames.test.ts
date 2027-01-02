@@ -278,7 +278,7 @@ describe("editCardNames", () => {
     expect((await edit(t, id, "Brian Pozos LL HC")).names).toEqual(["Brian Pozos LL"]);
   });
 
-  test("a lone N, codes in the middle, other case and codes alone are kept as typed (NEO-871)", async () => {
+  test("a lone N, other case, codes alone and a tag word inside a name are kept as typed (NEO-871, NEO-1109)", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
@@ -291,6 +291,28 @@ describe("editCardNames", () => {
       ["HC / TA", ["HC", "TA"]],
     ] as Array<[string, string[]]>) {
       expect((await edit(t, id, text)).names, text).toEqual(names);
+    }
+  });
+
+  test("a typed name can be corrected: a tag word an ordinary word follows stays; at the end or between separators it comes off (NEO-1109)", async () => {
+    const cases: Array<[string, string[], string[] | undefined]> = [
+      ["BC Place Stadium", ["BC Place Stadium"], undefined],
+      ["RB St. Clair", ["RB St. Clair"], undefined],
+      ["Sunset AT Wrigley", ["Sunset AT Wrigley"], undefined],
+      ["SUNSET AT WRIGLEY", ["SUNSET AT WRIGLEY"], undefined],
+      ["Pat Smith, HC, Juan Soto", ["Pat Smith", "Juan Soto"], ["HC"]],
+      ["BC Place Stadium PC", ["BC Place Stadium"], ["PC"]],
+      // The code-table letters come off wherever they stand.
+      ["Pat SP Smith", ["Pat Smith"], ["SP"]],
+    ];
+    for (const [text, names, stored] of cases) {
+      const t = newT();
+      const id = await t.run(async (ctx) => {
+        const w = await seedTidyWorld(ctx);
+        return printCard(ctx, w, { number: "8" });
+      });
+      expect((await edit(t, id, text)).names, text).toEqual(names);
+      expect((await card(t, id))!.attributes, text).toEqual(stored);
     }
   });
 

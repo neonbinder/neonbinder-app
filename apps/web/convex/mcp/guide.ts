@@ -332,6 +332,11 @@ Rules
   never by clearing it: the server pass re-links a name you cleared, and it
   comes back when exactly one player answers to that name — so always answer a
   name rather than clearing it.
+- A team name question can hold text that is not a team ("All Star Team", a
+  sponsor). Use linkTeam when it is a real team. Use notEntity when the text is
+  not a team: it drops that text only and keeps the card's other teams. Use
+  noTeam only when a source shows the card has no team: it clears all of the
+  card's unmatched team text, and it is refused on a card with a linked team.
 - After set_autolink some cards are counted as awaitingTeamLookup: their team
   is being looked up in the background, so they ask nothing yet. Wait, then ask
   set_questions again.

@@ -104,7 +104,7 @@ import {
   cardSubjectNameBeforeNeo742,
   isPeopleOnlyCardName,
 } from "../../lib/cards/unnamed-card";
-import { splitMarketplacePlayerNames } from "../lib/splitPlayerNames";
+import { splitSavedPlayerNames } from "../lib/splitPlayerNames";
 import { foldNameForCompare } from "../../lib/entities/normalize-name";
 import {
   afterSetTail,
@@ -2499,7 +2499,7 @@ function subjectOf(inputs: ListingCardInputs): string | undefined {
  *    first-name short form (step 23).
  *  - A card name made only of the players', their printed spellings' and the
  *    cameos' own words (`isPeopleOnlyCardName`): the name's parts
- *    (`splitMarketplacePlayerNames` plus the " & " / " and " joins, in card
+ *    (`splitSavedPlayerNames` plus the " & " / " and " joins, in card
  *    order, as printed), each a person in the title's people run, so the cut
  *    steps and the joins apply to them as to a player. A part has a
  *    first-name short form only when its folded words equal one linked
@@ -2615,7 +2615,7 @@ function titleNaming(inputs: ListingCardInputs, options: NamingOptions = {}): Ti
   // people (" & ", and the word "and"): "Gunnar Henderson & Ken Griffey Jr."
   // is two people.
   const parts = distinctNames(
-    splitMarketplacePlayerNames(subject.replace(PEOPLE_JOIN, "/")).names,
+    splitSavedPlayerNames(subject.replace(PEOPLE_JOIN, "/")).names,
   );
   for (const part of parts) own.add(part.toLowerCase());
   return {

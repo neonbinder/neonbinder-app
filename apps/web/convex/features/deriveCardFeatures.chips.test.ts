@@ -58,8 +58,9 @@ describe("bornCardAttributes: teamCard and claimedChips", () => {
 
   test("a claimed entry that is not a card-type chip is dropped", () => {
     expect(
-      bornCardAttributes({ claimedChips: ["MGR", "relic", "TC", "<b>", "ll"] }),
-    ).toEqual(["TC", "LL"]);
+      bornCardAttributes({ claimedChips: ["MGR", "num", "relic", "TC", "<b>", "ll"] }),
+      // NEO-1109: the code-table letters a name prints are claims; NUM is not.
+    ).toEqual(["TC", "LL", "RELIC"]);
   });
 
   test("a claimed name tag is stored beside the chips, card-type chips first; MGR and an invalid token are not claims (NEO-915)", () => {

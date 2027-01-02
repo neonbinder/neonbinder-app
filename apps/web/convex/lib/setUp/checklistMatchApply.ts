@@ -29,7 +29,13 @@
  * `ChecklistLinkRow` for the question.
  */
 
-import { cardNumbersAgree, preferCardNumber } from "../../../lib/cards/card-number";
+import {
+  cardNumbersAgree,
+  inChecklistCapitals,
+  preferCardNumber,
+  preferOverChecklistNumber,
+  sameNumberButForCapitals,
+} from "../../../lib/cards/card-number";
 import { hasCardName } from "../../../lib/cards/unnamed-card";
 import { hasAttribute, type ChipAliasEntries } from "../cardAttributes";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklistConflict";
@@ -94,15 +100,15 @@ export function withoutChecklistNumber(
 /**
  * NEO-591 — the distinct numbers the sources printed, trimmed, in the order
  * BSC, SportLots, checklist: one choice each in the number picker. Spellings
- * that differ only in case ("38A" and "38a") are one number; the first
- * spelling is the one kept.
+ * that differ only in case ("38A" and "38a") are one number; the checklist's
+ * spelling is kept when it is one of them (NEO-1109), else the first.
  */
 export function distinctNumbers(numbers: SourceNumbers): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const n of [numbers.bsc, numbers.sportlots, numbers.checklist]) {
-    const t = n?.trim();
-    if (t === undefined) continue;
+    if (n === undefined) continue;
+    const t = inChecklistCapitals(n.trim(), numbers.checklist);
     const folded = t.toLowerCase();
     if (seen.has(folded)) continue;
     seen.add(folded);
@@ -409,11 +415,12 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
         ? rowNumber
         : pick !== undefined && distinctNumbers(printed).includes(pick)
           ? pick
-          : preferCardNumber(own, rowNumber);
+          : preferOverChecklistNumber(own, rowNumber);
       // A number swapped in from the row is not one a marketplace printed for
       // this card; the commit must not match a stored card by it. (An NB
-      // card's number is its own, not a derived one.)
-      if (out.cardNumber !== own && !nbCardId) out.numberMinted = true;
+      // card's number is its own, not a derived one.) NEO-1109: the row's
+      // capitals on the same number are no swap.
+      if (!nbCardId && !sameNumberButForCapitals(out.cardNumber, own)) out.numberMinted = true;
     }
     if (answer.isProspect) out.isProspect = true;
     if (answer.isRookie) out.isRookie = true;

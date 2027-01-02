@@ -57,12 +57,66 @@ export function stripNameJunk(raw: string): string {
 }
 
 /**
+ * NEO-1109: a JSON escape whose backslash was lost ("Isnu2019t", which BSC
+ * sends with no backslash at all). Only the curly quotes and accented Latin
+ * (U+00C0 to U+017F, the two maths signs in that block aside).
+ */
+const LOST_ESCAPE = /u(201[89cdCD]|00[c-fC-F][0-9a-fA-F]|01[0-7][0-9a-fA-F])/g;
+/** A run in straight or curly double quotes that neither starts nor ends on a space. */
+const QUOTED_RUN = /"[^\s"](?:[^"]*[^\s"])?"|\u201C[^\s\u201C\u201D](?:[^\u201C\u201D]*[^\s\u201C\u201D])?\u201D/g;
+const LETTER = /^\p{L}$/u;
+const DIGIT = /^\p{Nd}$/u;
+
+/** Is the character at `index` a letter? False off either end. */
+function letterAt(text: string, index: number): boolean {
+  return index >= 0 && index < text.length && LETTER.test(text[index]);
+}
+
+/**
+ * NEO-1109: what a source mangles rather than adds: a lost escape, a doubled
+ * apostrophe, and a quoted nickname glued to the name ("Lamar"Bo" Jackson").
+ * BSC doubles every apostrophe ("O''Brien", "Touch ''Em All"), so a pair with a
+ * letter on either side is one; after a digit it is inches (5''x7'') and stays.
+ * The nickname wants letters, so a size such as 5"x7" is left alone.
+ */
+function repairName(text: string): string {
+  return text
+    .replace(LOST_ESCAPE, (match: string, hex: string, at: number, whole: string) => {
+      const code = parseInt(hex, 16);
+      const glued = letterAt(whole, at - 1) || letterAt(whole, at + match.length);
+      if (!glued || code === 0xd7 || code === 0xf7) return match;
+      return code === 0x2018 || code === 0x2019 ? "'" : String.fromCharCode(code);
+    })
+    // Both sides are read off the original text, so "''O''" loses both pairs.
+    .replace(/''/g, (pair: string, at: number, whole: string) => {
+      if (DIGIT.test(whole.charAt(at - 1))) return pair;
+      return letterAt(whole, at - 1) || letterAt(whole, at + pair.length) ? "'" : pair;
+    })
+    .replace(QUOTED_RUN, (run: string, at: number, whole: string) => {
+      const before = letterAt(whole, at - 1) ? " " : "";
+      const after = letterAt(whole, at + run.length) ? " " : "";
+      return `${before}${run}${after}`;
+    });
+}
+
+/**
  * The form an external name is stored in: junk stripped, composed (NFC, so an
  * accent that survives is one code point), whitespace collapsed to single
  * spaces and the ends trimmed. An accent that BSC replaced with a backslash is
  * simply gone ("Wilmer R\\ios" becomes "Wilmer Rios"); the original letter
- * cannot be recovered, and is not guessed.
+ * cannot be recovered, and is not guessed. NEO-1109: then what a source
+ * mangled is put back (`repairName`). The matcher's key already drops
+ * apostrophes and quotes, so no stored key of an ordinary name changes.
  */
 export function cleanseExternalName(raw: string): string {
+  return repairName(stripNameJunk(raw)).normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * NEO-1109: `cleanseExternalName` without `repairName`, for reading a name that
+ * is already SAVED. A saved "Ta''Niya" has to read as it was saved, or a title
+ * built from it is no longer recognised as the generator's own.
+ */
+export function cleanseSavedName(raw: string): string {
   return stripNameJunk(raw).normalize("NFC").replace(/\s+/g, " ").trim();
 }

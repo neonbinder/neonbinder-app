@@ -1358,6 +1358,22 @@ describe.each<"rebuild" | "addNew" | "link">(["rebuild", "addNew", "link"])(
       ]);
     });
 
+    test("a new card takes its checklist row's capitals (NEO-1109)", async () => {
+      expect(await built([row("OT-5", "Aaron Able")], [listed("p-5", "ot-5", "Aaron Able")])).toEqual([
+        "401 Aaron Able - p-1",
+        "OT-5 Aaron Able - p-5",
+      ]);
+    });
+
+    test("a variation both print with the letter takes the checklist's capitals (NEO-1109)", async () => {
+      expect(
+        await built(
+          [row("401B", "Aaron Able", { variationName: "Image Variation" })],
+          [variation("p-v", "401b", "Aaron Able")],
+        ),
+      ).toEqual(["401 Aaron Able - p-1", "401B Aaron Able Image Variation p-v"]);
+    });
+
     test("it still counts against every other card", async () => {
       const cards = await built(
         [lettered("401b")],
