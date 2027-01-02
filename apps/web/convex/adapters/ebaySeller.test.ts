@@ -617,7 +617,7 @@ describe("request shapes and headers", () => {
       }),
     );
     const r = await getOfferBySku(noCredentialCalls, session(), "S");
-    expect(r).toEqual({ ok: true, value: { offerId: "O1", listingId: "L1", published: true, unpublished: false } });
+    expect(r).toEqual({ ok: true, value: { offerId: "O1", listingId: "L1", published: true, unpublished: false, ended: false } });
     expect(seen[0].url.searchParams.get("sku")).toBe("S");
     expect(seen[0].url.searchParams.get("format")).toBe("FIXED_PRICE");
   });
@@ -630,16 +630,27 @@ describe("request shapes and headers", () => {
     );
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({
       ok: true,
-      value: { offerId: "O1", listingId: null, published: false, unpublished: true },
+      value: { offerId: "O1", listingId: null, published: false, unpublished: true, ended: false },
     });
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({
       ok: true,
-      value: { offerId: "O2", listingId: null, published: false, unpublished: false },
+      value: { offerId: "O2", listingId: null, published: false, unpublished: false, ended: false },
     });
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({
       ok: true,
-      value: { offerId: "O3", listingId: null, published: false, unpublished: false },
+      value: { offerId: "O3", listingId: null, published: false, unpublished: false, ended: false },
     });
+  });
+
+  test.each([
+    ["ENDED", true],
+    ["EBAY_ENDED", true],
+    ["ACTIVE", false],
+    ["OUT_OF_STOCK", false],
+    ["INACTIVE", false],
+  ])("getOfferBySku: a %s listing is ended: %s", async (listingStatus, ended) => {
+    answers.push(json({ offers: [{ offerId: "O1", sku: "S", status: "PUBLISHED", listing: { listingId: "L1", listingStatus } }] }));
+    expect(await getOfferBySku(noCredentialCalls, session(), "S")).toMatchObject({ ok: true, value: { ended } });
   });
 
   test("getOfferBySku: a 404 and an empty list both mean no offer", async () => {
@@ -694,6 +705,33 @@ describe("request shapes and headers", () => {
     expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: true });
     expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
     expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toMatchObject({ ok: false, failure: { kind: "http" } });
+  });
+
+  test("isSkuListingDown tells onRead enum words only, the SKU's ids apart, and five offers at most", async () => {
+    const mine = (n: number) => ({ offerId: `O${n}`, sku: "S", status: "UNPUBLISHED" });
+    answers.push(
+      json({
+        offers: [
+          { offerId: "O1", sku: "S", status: "not an enum <x>", listing: { listingStatus: 7 } },
+          { offerId: "ELSE", sku: "OTHER", status: "PUBLISHED", listing: { listingStatus: "ENDED" } },
+          mine(2),
+          mine(3),
+          mine(4),
+          mine(5),
+          mine(6),
+        ],
+      }),
+    );
+    const onRead = vi.fn();
+    await isSkuListingDown(noCredentialCalls, session(), "S", onRead);
+    const [offers, ids] = onRead.mock.calls[0];
+    expect(offers).toHaveLength(5);
+    // Another SKU's offer is left out.
+    expect(offers.slice(0, 2)).toEqual([
+      { status: "other", listingStatus: "other" },
+      { status: "UNPUBLISHED", listingStatus: null },
+    ]);
+    expect(ids).toEqual(["O1", "O2", "O3", "O4", "O5", "O6"]);
   });
 
   test("getInventoryItem GETs the SKU's item (URL-encoded) and narrows package, weight and aspects", async () => {

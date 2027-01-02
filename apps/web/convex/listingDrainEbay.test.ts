@@ -26,6 +26,9 @@ import { MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
 import {
   EBAY_CARD_REJECTED,
   EBAY_OBSERVED_REFUSALS,
+  EBAY_PUBLISH_OUTAGE_FAILURES,
+  EBAY_PUBLISH_SYSTEM_ERROR,
+  MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT,
   EBAY_PUBLISH_CONCURRENCY,
   EBAY_STEP_SAYS,
   inPool,
@@ -1758,7 +1761,7 @@ describe("eBay drain: eBay's answers", () => {
         publishCalls += 1;
         busyOffer ??= m[1];
         // eBay stays busy for this offer: its one retry fails too.
-        if (m[1] === busyOffer) return Response.json({ errors: [{ errorId: 1 }] }, { status: 503 });
+        if (m[1] === busyOffer) return Response.json({ errors: [{ errorId: 1 }] }, { status: 429 });
       }
       return real(url, init);
     }) as typeof fetch);
@@ -1809,7 +1812,7 @@ describe("eBay drain: eBay's answers", () => {
       if (m) failedOffer ??= decodeURIComponent(m[1]);
       // Busy for that one offer, its retry included.
       if (m && decodeURIComponent(m[1]) === failedOffer) {
-        return Response.json({ errors: [{ errorId: 1 }] }, { status: 503 });
+        return Response.json({ errors: [{ errorId: 1 }] }, { status: 429 });
       }
       return real(url, init);
     }) as typeof fetch);
@@ -1926,10 +1929,10 @@ describe("eBay drain: a busy publish is tried once more", () => {
     expect(lines.filter((l) => l.msg === "ebay_seller_error")).toEqual([expect.objectContaining({ httpStatus: status, errorIds: [25001] })]);
   });
 
-  test("eBay busy twice: the run stops as eBay busy, as before", async () => {
+  test("eBay busy (429) twice: the run stops as eBay busy, as before", async () => {
     const s = await setup();
     const { v, card } = await oneCard(s);
-    const order = publishAnswers(() => 500);
+    const order = publishAnswers(() => 429);
     const log = vi.spyOn(console, "log");
 
     await drain(s);
@@ -1940,7 +1943,7 @@ describe("eBay drain: a busy publish is tried once more", () => {
     expect(pauses).toHaveLength(1);
     expect(errors).toEqual([
       expect.not.objectContaining({ attempt: expect.anything() }),
-      expect.objectContaining({ httpStatus: 500, attempt: 2 }),
+      expect.objectContaining({ httpStatus: 429, attempt: 2 }),
     ]);
     expect((await record(s, v.variantId))?.lastError).toBe(EBAY_STEP_SAYS.publish.busy);
     expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "photos: done", "items: done", "offers: done", "publish: failed"]);
@@ -2000,6 +2003,826 @@ describe("eBay drain: a busy publish is tried once more", () => {
     expect(offer?.status).toBe("PUBLISHED");
     expect(await linkOf(s, retried, "NM")).toMatchObject({ status: "live", listingId: offer?.listingId });
     expect(await linkOf(s, stopper, "NM")).toMatchObject({ status: "draft" });
+  });
+});
+
+// ── NEO-1177: a publish eBay answers with a server error ─────────────────────
+
+/** Publishes of the offers `stuck` names answer `status` with `errorId`; the rest go to the fake eBay. */
+function stuckPublishes(stuck: (offerId: string) => boolean, status = 500, errorId = 25001) {
+  const real = ebay.fetch;
+  vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+    const m = /\/offer\/([^/]+)\/publish$/.exec(new URL(String(url)).pathname);
+    if (m && stuck(decodeURIComponent(m[1]))) {
+      ebay.calls.push({ method: "POST", path: new URL(String(url)).pathname, query: new URLSearchParams(), json: undefined, auth: "" });
+      return Response.json({ errors: [{ errorId, message: "RAW-EBAY-TEXT" }] }, { status });
+    }
+    return real(url, init);
+  }) as typeof fetch);
+}
+
+const recreateLines = (log: { mock: { calls: unknown[][] } }) =>
+  log.mock.calls
+    .map((c) => String(c[0]))
+    .filter((l) => l.includes("ebay_offer_recreated"))
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+async function cardsListed(s: S, n: number) {
+  const v = await seedVariant(s.t, { cards: Array.from({ length: n }, (_, i) => ({ number: String(i + 1) })) });
+  await listOnEbay(s);
+  const copies = [];
+  for (const cardId of v.cardIds) {
+    copies.push(await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 500 }, `first${cardId}`));
+  }
+  await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+  return { v, copies };
+}
+
+/**
+ * `n` cards listed, then each listing ended by selling out (eBay still holds the
+ * offer, its listing ENDED) and a copy added back, queued again.
+ */
+async function soldOut(s: S, n: number) {
+  const { v, copies } = await cardsListed(s, n);
+  await drain(s);
+  const old: Array<{ cardId: Id<"cardChecklist">; sku: string; offerId: string; listingId: string }> = [];
+  for (const [i, cardId] of v.cardIds.entries()) {
+    const link = (await linkOf(s, cardId, "NM"))!;
+    old.push({ cardId, sku: link.sku, offerId: link.offerId!, listingId: link.listingId! });
+    ebay.offers.get(link.offerId!)!.listingStatus = "ENDED";
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(link._id, { status: "ended", pushed: { ...link.pushed!, quantity: 0 } });
+      await ctx.db.delete(copies[i].copyId as Id<"collectionCopies">);
+    });
+    await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 500 }, `back${cardId}`);
+  }
+  await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId, seq: 9 })));
+  ebay.calls = [];
+  const oldOffers = new Set(old.map((o) => o.offerId));
+  return { v, old, oldOffers };
+}
+
+const systemError = (cardId: Id<"cardChecklist">) =>
+  expect.objectContaining({ cardId, reason: "rejected", detail: EBAY_PUBLISH_SYSTEM_ERROR });
+
+/** Answers every read of an offer by SKU through `answer` (null: the fake eBay's own answer). */
+function offerReads(answer: (sku: string) => Promise<Response | null>) {
+  const inner = globalThis.fetch;
+  vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = new URL(String(url));
+    if (u.pathname === "/sell/inventory/v1/offer" && (init?.method ?? "GET") === "GET") {
+      const said = await answer(u.searchParams.get("sku") ?? "");
+      if (said) return said;
+    }
+    return inner(url, init);
+  }) as typeof fetch);
+}
+
+/** Answers the calls `answer` names (null: on to the fetch stubbed before it). */
+function answering(answer: (path: string, method: string) => Response | Error | null) {
+  const inner = globalThis.fetch;
+  vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+    const said = answer(new URL(String(url)).pathname, init?.method ?? "GET");
+    if (said instanceof Response) return said;
+    if (said) throw said;
+    return inner(url, init);
+  }) as typeof fetch);
+}
+
+const ebayError = (status: number) => Response.json({ errors: [{ errorId: 1 }] }, { status });
+const timedOut = () => new DOMException("slow", "TimeoutError");
+
+describe("eBay drain: a publish server error holds only its card (NEO-1177)", () => {
+  test("one of several 500s: the others go live, withdrawals run, the run ends ok, the card is named and stays queued", async () => {
+    const s = await setup();
+    const { v, copies } = await cardsListed(s, 1);
+    const [first] = v.cardIds;
+    await drain(s);
+    const more = await s.t.run(async (ctx) => {
+      const one = (await ctx.db.get(first))!;
+      const ids: Array<Id<"cardChecklist">> = [];
+      for (const n of ["2", "3"]) {
+        const { _id: _a, _creationTime: _b, ...rest } = one;
+        ids.push(await ctx.db.insert("cardChecklist", { ...rest, cardNumber: n, cardName: `Player ${n}`, listingTitle: `2021 Topps #${n}` }));
+      }
+      return ids;
+    });
+    const [held, fine] = more;
+    for (const cardId of more) await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 500 });
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copies[0].copyId as Id<"collectionCopies">);
+    });
+    await queue(s, [first, ...more].map((cardId) => ({ cardId, variantId: v.variantId, seq: 5 })));
+    publishAnswers((sku) => (sku === `NB2-${held}-NM` ? 500 : null));
+
+    await drain(s);
+
+    expect(await linkOf(s, fine, "NM")).toMatchObject({ status: "live", listingId: expect.any(String) });
+    expect(await linkOf(s, first, "NM")).toMatchObject({ status: "ended" });
+    const link = await linkOf(s, held, "NM");
+    expect(link).toMatchObject({ status: "draft", offerId: expect.any(String) });
+    // A first offer, made by this run: never deleted.
+    expect(ebay.deletes()).toEqual([]);
+    const rec = await record(s, v.variantId);
+    expect(rec?.status).toBe("idle");
+    expect(rec?.lastError).toBeUndefined();
+    expect(rec?.problems).toEqual([systemError(held)]);
+    expect(rec?.counts).toMatchObject({ listed: 1, skipped: 1 });
+    expect(EBAY_PUBLISH_SYSTEM_ERROR.length).toBeLessThanOrEqual(160);
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([held]);
+
+    // Every notice names the card.
+    const alerts = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(alerts.sets).toEqual([
+      expect.objectContaining({ failed: false, cards: [{ cardId: held, reason: "rejected", detail: EBAY_PUBLISH_SYSTEM_ERROR }] }),
+    ]);
+    const status = await s.me.query(api.listingSync.syncStatus, {});
+    const set = status.platforms.find((p) => p.platform === "ebay")!.sets[0];
+    expect(set.errors).toEqual([expect.objectContaining({ cardId: held, cardNo: "2", cardLabel: expect.stringContaining("Player 2") })]);
+    const sent = await s.me.mutation(api.syncReports.report, { variantId: v.variantId, platform: "ebay" });
+    const request = await s.t.run(async (ctx) => await ctx.db.get(sent.id));
+    expect(request).toMatchObject({ detail: { cards: [{ cardId: held, reason: "rejected", detail: EBAY_PUBLISH_SYSTEM_ERROR }] } });
+
+    // The next run, eBay well again, puts it live and clears the row.
+    vi.stubGlobal("fetch", ebay.fetch);
+    await drain(s);
+    expect(await linkOf(s, held, "NM")).toMatchObject({ status: "live" });
+    expect(await outbox(s)).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("a held card with no queued row (a Sync press) is queued for the next run", async () => {
+    const s = await setup();
+    const { v } = await cardsListed(s, 1);
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    publishAnswers(() => 503);
+
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual(v.cardIds);
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+  });
+
+  test("two failures with nothing landed still hold only those cards", async () => {
+    const s = await setup();
+    const { v } = await cardsListed(s, EBAY_PUBLISH_OUTAGE_FAILURES - 1);
+    publishAnswers(() => 500);
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+    expect((await record(s, v.variantId))?.problems).toHaveLength(2);
+    expect(await outbox(s)).toHaveLength(2);
+  });
+
+  test("three failures and nothing landed is eBay down: the run stops, naming each card, and they stay queued", async () => {
+    const s = await setup();
+    const { v } = await cardsListed(s, EBAY_PUBLISH_OUTAGE_FAILURES);
+    publishAnswers(() => 500);
+
+    await drain(s);
+
+    const rec = await record(s, v.variantId);
+    expect(rec?.status).toBe("error");
+    expect(rec?.lastError).toBe(EBAY_STEP_SAYS.publish.busy);
+    expect(rec?.problems).toEqual(v.cardIds.map((cardId) => systemError(cardId)));
+    expect(await stepsOf(s, v.variantId)).toEqual(["check: done", "photos: done", "items: done", "offers: done", "publish: failed"]);
+    expect(await outbox(s)).toHaveLength(3);
+    expect(ebay.deletes()).toEqual([]);
+    const alerts = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(alerts.sets[0]).toMatchObject({ failed: true, message: EBAY_STEP_SAYS.publish.busy });
+    expect(alerts.sets[0].cards.map((c) => c.cardId).sort()).toEqual([...v.cardIds].sort());
+    const set = (await s.me.query(api.listingSync.syncStatus, {})).platforms.find((p) => p.platform === "ebay")!.sets[0];
+    expect(set.errors?.map((e) => e.cardNo).sort()).toEqual(["1", "2", "3"]);
+  });
+
+  test.each(["429", "timeout", "network"])("%s still stops the run, and names no card", async (how) => {
+    const s = await setup();
+    const { v } = await cardsListed(s, 1);
+    const real = ebay.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(url)).pathname.endsWith("/publish")) {
+        if (how === "429") return Response.json({ errors: [{ errorId: 1 }] }, { status: 429 });
+        if (how === "timeout") throw new DOMException("slow", "TimeoutError");
+        throw new TypeError("fetch failed");
+      }
+      return real(url, init);
+    }) as typeof fetch);
+
+    await drain(s);
+
+    const rec = await record(s, v.variantId);
+    expect(rec?.status).toBe("error");
+    expect(rec?.problems).toEqual([]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("one lands and four answer 500 with another error id: all are tried, four held, the run ends ok", async () => {
+    const s = await setup();
+    const { v } = await cardsListed(s, 5);
+    const fine = `NB2-${v.cardIds[4]}-NM`;
+    const order = publishAnswers(() => null);
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const m = /\/offer\/([^/]+)\/publish$/.exec(new URL(String(url)).pathname);
+      if (m && ebay.offers.get(decodeURIComponent(m[1]))?.sku !== fine) {
+        order.push(ebay.offers.get(decodeURIComponent(m[1]))!.sku);
+        return Response.json({ errors: [{ errorId: 2003 }] }, { status: 500 });
+      }
+      return inner(url, init);
+    }) as typeof fetch);
+
+    await drain(s);
+
+    expect(new Set(order)).toEqual(new Set(v.cardIds.map((id) => `NB2-${id}-NM`)));
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+    expect((await record(s, v.variantId))?.problems).toHaveLength(4);
+    expect(await outbox(s)).toHaveLength(4);
+  });
+});
+
+describe("eBay drain: a sold-out listing's offer is made again (NEO-1177)", () => {
+  test("500 25001: the offer is deleted, made again and published; the old listing id is kept", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId, sku }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    const log = vi.spyOn(console, "log");
+
+    await drain(s);
+
+    const lines = recreateLines(log);
+    log.mockRestore();
+    expect(ebay.deletes().map((c) => c.path)).toEqual([`/sell/inventory/v1/offer/${offerId}`]);
+    const offer = ebay.offerFor(sku)!;
+    expect(offer.offerId).not.toBe(offerId);
+    const link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "live", offerId: offer.offerId, listingId: offer.listingId, pushed: { quantity: 1 } });
+    expect(link?.listingId).not.toBe(listingId);
+    expect(link?.previousListingIds).toEqual([listingId]);
+    const rec = await record(s, v.variantId);
+    expect(rec?.status).toBe("idle");
+    expect(rec?.problems).toEqual([]);
+    expect(rec?.counts).toMatchObject({ listed: 1 });
+    expect(await outbox(s)).toEqual([]);
+    expect(lines).toEqual([
+      {
+        msg: "ebay_offer_recreated",
+        platform: "ebay",
+        outcome: "recreated",
+        cause: 25001,
+        offers: [{ status: "PUBLISHED", listingStatus: "ENDED" }],
+        errorIds: [],
+      },
+    ]);
+  });
+
+  test("several sold out at once all recover: they are not read as eBay down", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 5);
+    stuckPublishes((id) => oldOffers.has(id));
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+    expect(ebay.deletes()).toHaveLength(5);
+    for (const o of old) {
+      expect(await linkOf(s, o.cardId, "NM")).toMatchObject({ status: "live", previousListingIds: [o.listingId] });
+    }
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test("one run makes at most MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT again; the rest are held for the next", async () => {
+    const s = await setup();
+    const { v, oldOffers } = await soldOut(s, MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT + 2);
+    stuckPublishes((id) => oldOffers.has(id));
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT);
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+    expect((await record(s, v.variantId))?.problems).toHaveLength(2);
+    expect(await outbox(s)).toHaveLength(2);
+    await drain(s);
+    expect(await outbox(s)).toEqual([]);
+    expect((await record(s, v.variantId))?.counts).toMatchObject({ listed: 12 });
+  });
+
+  test.each(["ACTIVE", "OUT_OF_STOCK", "INACTIVE"])("eBay shows a listing %s: nothing is deleted, the card is held", async (up) => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId }] = old;
+    ebay.offers.get(offerId)!.listingStatus = up;
+    stuckPublishes((id) => oldOffers.has(id));
+    const log = vi.spyOn(console, "log");
+
+    await drain(s);
+
+    const lines = recreateLines(log);
+    log.mockRestore();
+    expect(lines).toEqual([expect.objectContaining({ outcome: "listing_up", offers: [{ status: "PUBLISHED", listingStatus: up }] })]);
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, cardId, "NM")).toMatchObject({ status: "ended", offerId, listingId });
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("a read that fails deletes nothing", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    ebay.offerReadStatus = 500;
+    stuckPublishes((id) => oldOffers.has(id));
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, old[0].cardId, "NM")).toMatchObject({ status: "ended", offerId: old[0].offerId });
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(old[0].cardId)]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("a delete eBay refuses leaves the link as it was", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId }] = old;
+    ebay.deleteStatus = 400;
+    stuckPublishes((id) => oldOffers.has(id));
+
+    await drain(s);
+
+    expect(await linkOf(s, cardId, "NM")).toMatchObject({ status: "ended", offerId, listingId });
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  /** A sold-out listing whose recovery delete eBay answered 500: no offer id on the link, the offer still on eBay. */
+  async function deleteAnswered500(s: S) {
+    const built = await soldOut(s, 1);
+    ebay.deleteStatus = 500;
+    stuckPublishes((id) => built.oldOffers.has(id));
+    await drain(s);
+    const [{ cardId, listingId }] = built.old;
+    const link = await linkOf(s, cardId, "NM");
+    expect(link?.offerId).toBeUndefined();
+    expect(link).toMatchObject({ status: "ended", listingId });
+    return built;
+  }
+
+  test("a delete answered 500 may have happened: the ended listing is never taken as live, and the next run recovers", async () => {
+    const s = await setup();
+    const { v, old } = await deleteAnswered500(s);
+    const [{ cardId, offerId, listingId }] = old;
+    // The offer was in fact still there, published, its listing ENDED.
+    expect(ebay.offers.get(offerId)).toMatchObject({ status: "PUBLISHED", listingStatus: "ENDED" });
+    ebay.deleteStatus = 204;
+    ebay.calls = [];
+
+    await drain(s);
+
+    expect(ebay.publishes()[0].path).toBe(`/sell/inventory/v1/offer/${offerId}/publish`);
+    const link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "live", previousListingIds: [listingId] });
+    expect(link?.listingId).not.toBe(listingId);
+    expect(link?.offerId).not.toBe(offerId);
+    expect(await outbox(s)).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("an adopted ended listing is not live while its publish keeps failing, and both listing ids are kept", async () => {
+    const s = await setup();
+    const { v, old } = await deleteAnswered500(s);
+    const [{ cardId, offerId, listingId }] = old;
+    // eBay names another ended listing on the offer than the link stored.
+    ebay.offers.get(offerId)!.listingId = "L-OTHER";
+
+    await drain(s);
+
+    const link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "draft", listingId: "L-OTHER", previousListingIds: [listingId] });
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    expect((await record(s, v.variantId))?.counts).toMatchObject({ listed: 0 });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("a read that does not name the link's offer deletes nothing", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    offerReads(async (sku) =>
+      Response.json({
+        offers: [{ offerId: "ANOTHER", sku, status: "PUBLISHED", listing: { listingId: "L-X", listingStatus: "ENDED" } }],
+      }),
+    );
+    const log = vi.spyOn(console, "log");
+
+    await drain(s);
+
+    const lines = recreateLines(log);
+    log.mockRestore();
+    expect(lines).toEqual([expect.objectContaining({ outcome: "offer_mismatch" })]);
+    expect(JSON.stringify(lines)).not.toContain("ANOTHER");
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, cardId, "NM")).toMatchObject({ status: "ended", offerId });
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+  });
+
+  test.each(["a 404", "an empty list"])("%s: eBay holds no offer, so one is made without a delete", async (how) => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    offerReads(async () => {
+      ebay.offers.delete(offerId);
+      return how === "a 404" ? Response.json({ errors: [{ errorId: 25713 }] }, { status: 404 }) : Response.json({ offers: [] });
+    });
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    const link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "live", previousListingIds: [listingId] });
+    expect(link?.offerId).not.toBe(offerId);
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("the link's offer id changed under the run: nothing is deleted", async () => {
+    const s = await setup();
+    const { old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    offerReads(async () => {
+      const link = (await linkOf(s, cardId, "NM"))!;
+      await s.t.run(async (ctx) => await ctx.db.patch(link._id, { offerId: "CHANGED" }));
+      return null;
+    });
+    const log = vi.spyOn(console, "log");
+
+    await drain(s);
+
+    const lines = recreateLines(log);
+    log.mockRestore();
+    expect(lines).toEqual([expect.objectContaining({ outcome: "not_cleared" })]);
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, cardId, "NM")).toMatchObject({ offerId: "CHANGED" });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  const loseDrain = (s: S) =>
+    s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { drainRunDeadAt: Date.now() });
+    });
+
+  test("the drain lost before the fresh offer's publish: it is recorded and not published", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const res = await inner(url, init);
+      if (new URL(String(url)).pathname.endsWith("/bulk_create_offer")) await loseDrain(s);
+      return res;
+    }) as typeof fetch);
+
+    const report = await drain(s);
+
+    expect(report.stoppedFor).toBe("listingOff");
+    // The first publish and its retry only: none for the fresh offer.
+    expect(ebay.publishes()).toHaveLength(2);
+    const link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "ended", listingId });
+    expect(link?.offerId).toBe(ebay.offerFor(old[0].sku)?.offerId);
+    expect(link?.offerId).not.toBe(offerId);
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("the drain lost between publish rounds starts no further publish", async () => {
+    const s = await setup();
+    const { old, oldOffers } = await soldOut(s, 20);
+    stuckPublishes((id) => oldOffers.has(id));
+    const inner = globalThis.fetch;
+    let fresh = 0;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const res = await inner(url, init);
+      const m = /\/offer\/([^/]+)\/publish$/.exec(new URL(String(url)).pathname);
+      // The last recovery the run may make: the round after it finds the drain gone.
+      if (m && !oldOffers.has(m[1]) && ++fresh === MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT) await loseDrain(s);
+      return res;
+    }) as typeof fetch);
+
+    const report = await drain(s);
+
+    expect(report.stoppedFor).toBe("listingOff");
+    const tried = new Set(ebay.publishes().map((c) => c.path));
+    // The first round stopped short of all twenty, and the second never started.
+    expect(tried.size).toBeLessThan(old.length + MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT);
+    expect(fresh).toBe(MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT);
+    expect(await outbox(s)).toHaveLength(old.length);
+  });
+
+  test("a try that deletes nothing still counts toward the run's bound", async () => {
+    const s = await setup();
+    const { old, oldOffers } = await soldOut(s, MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT + 2);
+    for (const o of old) ebay.offers.get(o.offerId)!.listingStatus = "OUT_OF_STOCK";
+    stuckPublishes((id) => oldOffers.has(id));
+
+    await drain(s);
+
+    expect(ebay.to("/sell/inventory/v1/offer")).toHaveLength(MAX_EBAY_PUBLISH_RECREATES_PER_VARIANT);
+    expect(ebay.deletes()).toEqual([]);
+  });
+
+  test.each(["429", "a timeout"])("the recovery read answering %s stops the run: nothing deleted, the card queued", async (how) => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    stuckPublishes((id) => oldOffers.has(id));
+    answering((path, method) =>
+      path === "/sell/inventory/v1/offer" && method === "GET" ? (how === "429" ? ebayError(429) : timedOut()) : null,
+    );
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.status).toBe("error");
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, old[0].cardId, "NM")).toMatchObject({ offerId: old[0].offerId, listingId: old[0].listingId });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test.each([
+    ["a timeout", false],
+    ["a network failure", false],
+    ["429", true],
+    ["signed out", true],
+  ])("the recovery delete ending in %s stops the run; the offer id is kept: %s", async (how, kept) => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    answering((_path, method) => {
+      if (method !== "DELETE") return null;
+      if (how === "a timeout") return timedOut();
+      if (how === "a network failure") return new TypeError("fetch failed");
+      return ebayError(how === "429" ? 429 : 401);
+    });
+
+    const report = await drain(s);
+
+    if (how === "signed out") expect(report.stoppedFor).toBe("signedOut");
+    expect((await record(s, v.variantId))?.status).toBe("error");
+    const link = await linkOf(s, cardId, "NM");
+    expect(link?.offerId).toBe(kept ? offerId : undefined);
+    expect(link).toMatchObject({ status: "ended", listingId });
+    expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toEqual([]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test.each([
+    [500, "idle"],
+    [429, "error"],
+  ])("the whole create call answering %i in recovery leaves the run %s", async (status, ended) => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, listingId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    answering((path) => (path.endsWith("/bulk_create_offer") ? ebayError(status) : null));
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.status).toBe(ended);
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    const link = await linkOf(s, cardId, "NM");
+    expect(link?.offerId).toBeUndefined();
+    expect(link).toMatchObject({ status: "ended", listingId });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test.each(["429", "a timeout"])("the fresh offer's publish answering %s stops the run, both ids kept", async (how) => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, sku, offerId, listingId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    answering((path) => {
+      const m = /\/offer\/([^/]+)\/publish$/.exec(path);
+      if (!m || oldOffers.has(m[1])) return null;
+      return how === "429" ? ebayError(429) : timedOut();
+    });
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.status).toBe("error");
+    const link = await linkOf(s, cardId, "NM");
+    expect(link?.offerId).toBe(ebay.offerFor(sku)?.offerId);
+    expect(link?.offerId).not.toBe(offerId);
+    expect(link).toMatchObject({ status: "ended", listingId });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("setEbayLinkOffer touches only the offer id, for the run holding the drain", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    await drain(s);
+    const before = (await linkOf(s, card, "NM"))!;
+    await s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { drainLeaseToken: "mine" });
+    });
+    const set = (args: { expected: string | null; offerId: string | null; leaseToken?: string; ownerId?: string }) =>
+      s.t.mutation(internal.listingDrainEbay.setEbayLinkOffer, {
+        ownerId: OWNER,
+        leaseToken: "mine",
+        sku: before.sku,
+        ...args,
+      });
+    const clear = { expected: before.offerId!, offerId: null };
+
+    // A live link keeps its offer id.
+    expect(await set(clear)).toBe(false);
+    await s.t.run(async (ctx) => await ctx.db.patch(before._id, { status: "ended", previousListingIds: ["L0"] }));
+    expect(await set({ ...clear, leaseToken: "someone-else" })).toBe(false);
+    expect(await set({ ...clear, ownerId: OTHER })).toBe(false);
+    expect(await set({ ...clear, expected: "not-it" })).toBe(false);
+    expect((await linkOf(s, card, "NM"))?.offerId).toBe(before.offerId);
+
+    expect(await set(clear)).toBe(true);
+    const cleared = await linkOf(s, card, "NM");
+    expect(cleared?.offerId).toBeUndefined();
+    expect(cleared).toMatchObject({ status: "ended", listingId: before.listingId, previousListingIds: ["L0"] });
+
+    // Restored only while still empty.
+    expect(await set({ expected: null, offerId: before.offerId! })).toBe(true);
+    expect(await set({ expected: null, offerId: "late" })).toBe(false);
+    expect((await linkOf(s, card, "NM"))?.offerId).toBe(before.offerId);
+  });
+
+  test("a run lost right after the delete leaves no offer id, and the next run makes the offer", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, listingId }] = old;
+    stuckPublishes((id) => oldOffers.has(id));
+    const inner = globalThis.fetch;
+    let dead = false;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (dead) throw new TypeError("run lost");
+      const res = await inner(url, init);
+      if (init?.method === "DELETE") dead = true;
+      return res;
+    }) as typeof fetch);
+    const ctx = stubCtx(s.t);
+    const write = ctx.runMutation;
+    ctx.runMutation = ((ref: never, args: never) =>
+      dead ? Promise.reject(new Error("run lost")) : write(ref, args)) as DrainCtx["runMutation"];
+
+    await expect(
+      drainOwnerImpl(ctx, { ownerId: OWNER, platform: "ebay" }, { fetchPhoto, pause: (ms) => pause(ms) }),
+    ).rejects.toThrow("run lost");
+
+    const lost = await linkOf(s, cardId, "NM");
+    expect(lost?.offerId).toBeUndefined();
+    expect(lost).toMatchObject({ status: "ended", listingId });
+
+    // The lost run's leases run out.
+    dead = false;
+    await s.t.run(async (c) => {
+      const st = (await c.db.query("marketplaceListingStates").first())!;
+      await c.db.patch(st._id, { drainLeaseToken: undefined, drainLeaseExpiresAt: undefined, drainLeaseFor: undefined });
+      for (const r of await c.db.query("marketplaceListingSyncs").collect()) {
+        await c.db.patch(r._id, { status: "idle", leaseToken: undefined, leaseExpiresAt: undefined });
+      }
+    });
+    await drain(s);
+
+    expect(await linkOf(s, cardId, "NM")).toMatchObject({ status: "live", previousListingIds: [listingId] });
+    expect(await outbox(s)).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("the create failing after the delete keeps the listing id, and the next run makes the offer", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const [{ cardId, listingId }] = old;
+    ebay.createRefusal = 25709;
+    stuckPublishes((id) => oldOffers.has(id));
+
+    await drain(s);
+
+    let link = await linkOf(s, cardId, "NM");
+    expect(link?.offerId).toBeUndefined();
+    expect(link).toMatchObject({ status: "ended", listingId });
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    expect(await outbox(s)).toHaveLength(1);
+
+    ebay.createRefusal = null;
+    await drain(s);
+
+    link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "live", previousListingIds: [listingId] });
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test("the fresh offer's publish failing too: once per run, the card held, the old listing id kept", async () => {
+    const s = await setup();
+    const { v, old } = await soldOut(s, 1);
+    const [{ cardId, offerId, listingId }] = old;
+    stuckPublishes(() => true);
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(1);
+    const link = await linkOf(s, cardId, "NM");
+    expect(link).toMatchObject({ status: "ended", listingId });
+    expect(link?.offerId).toBeTypeOf("string");
+    expect(link?.offerId).not.toBe(offerId);
+    expect((await record(s, v.variantId))?.status).toBe("idle");
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(cardId)]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("eBay down for existing offers: three are tried, then the run stops", async () => {
+    const s = await setup();
+    const { v } = await soldOut(s, 6);
+    stuckPublishes(() => true);
+
+    await drain(s);
+
+    expect(ebay.deletes()).toHaveLength(EBAY_PUBLISH_OUTAGE_FAILURES);
+    expect((await record(s, v.variantId))?.lastError).toBe(EBAY_STEP_SAYS.publish.busy);
+    expect((await record(s, v.variantId))?.problems).toHaveLength(6);
+    expect(await outbox(s)).toHaveLength(6);
+  });
+
+  test("the fresh offer eBay refuses says why and stays queued", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    const real = ebay.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const m = /\/offer\/([^/]+)\/publish$/.exec(new URL(String(url)).pathname);
+      if (m) {
+        const first = oldOffers.has(decodeURIComponent(m[1]));
+        return Response.json({ errors: [{ errorId: first ? 25001 : 25007 }] }, { status: first ? 500 : 400 });
+      }
+      return real(url, init);
+    }) as typeof fetch);
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ cardId: old[0].cardId, detail: EBAY_OBSERVED_REFUSALS.publish?.[25007] }),
+    ]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("the drain lost before the delete: nothing is deleted and the card is named", async () => {
+    const s = await setup();
+    const { v, old, oldOffers } = await soldOut(s, 1);
+    stuckPublishes((id) => oldOffers.has(id));
+    const stuck = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const res = await stuck(url, init);
+      const u = new URL(String(url));
+      if (u.pathname === "/sell/inventory/v1/offer" && (init?.method ?? "GET") === "GET") {
+        await s.t.run(async (ctx) => {
+          const st = await ctx.db.query("marketplaceListingStates").first();
+          await ctx.db.patch(st!._id, { drainRunDeadAt: Date.now() });
+        });
+      }
+      return res;
+    }) as typeof fetch);
+
+    const report = await drain(s);
+
+    expect(report.stoppedFor).toBe("listingOff");
+    expect(ebay.deletes()).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([systemError(old[0].cardId)]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("another 5xx error id is held, never recreated", async () => {
+    const s = await setup();
+    const { old, oldOffers } = await soldOut(s, 1);
+    stuckPublishes((id) => oldOffers.has(id), 500, 25002);
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/offer")).toEqual([]);
+    expect(await linkOf(s, old[0].cardId, "NM")).toMatchObject({ status: "ended", offerId: old[0].offerId });
+  });
+
+  test("an offer made by this run is never recreated", async () => {
+    const s = await setup();
+    await cardsListed(s, 1);
+    stuckPublishes(() => true);
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(ebay.to("/sell/inventory/v1/offer")).toEqual([]);
   });
 });
 
@@ -2350,7 +3173,7 @@ describe("eBay drain: the run's steps (NEO-415)", () => {
   test("eBay busy on the publish names the publish step and the way forward", async () => {
     const s = await setup();
     const { v } = await oneCard(s);
-    failPath("/publish", 503);
+    failPath("/publish", 429);
 
     await drain(s);
 
@@ -3065,6 +3888,38 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
     expect(await linkOf(s, card, "NM")).toMatchObject({ status: "draft", offerId: oldOffer });
     expect((await record(s, v.variantId))?.status).toBe("error");
     expect((await record(s, v.variantId))?.lastError).toBeTypeOf("string");
+  });
+
+  test.each([
+    [400, true],
+    [500, false],
+  ])("a 25604 delete answered %i: the offer id is kept only on a clear refusal", async (status, kept) => {
+    const s = await setup();
+    const { card, oldOffer } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    ebay.deleteStatus = status;
+
+    await drain(s);
+
+    expect((await linkOf(s, card, "NM"))?.offerId).toBe(kept ? oldOffer : undefined);
+  });
+
+  test("the link's offer id changed under the run: no delete, the card rejected and still queued", async () => {
+    const s = await setup();
+    const { v, card } = await draftCard(s);
+    ebay.updateRefusal = STUCK;
+    offerReads(async () => {
+      const link = (await linkOf(s, card, "NM"))!;
+      await s.t.run(async (ctx) => await ctx.db.patch(link._id, { offerId: "CHANGED" }));
+      return null;
+    });
+
+    await drain(s);
+
+    expect(ebay.deletes()).toEqual([]);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ offerId: "CHANGED" });
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "rejected" })]);
+    expect(await outbox(s)).toHaveLength(1);
   });
 
   test("once per card per run: a persistent 25604 deletes each card's offer once, and the run does not loop", async () => {
@@ -4909,7 +5764,7 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
       vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
         const m = /\/offer\/([^/]+)\/publish$/.exec(new URL(String(url)).pathname);
         if (m && ebay.offers.get(m[1])?.sku === `NB2-${second}-NM`) {
-          return Response.json({ errors: [{ errorId: 1 }] }, { status: 503 });
+          return Response.json({ errors: [{ errorId: 1 }] }, { status: 429 });
         }
         return real(url, init);
       }) as typeof fetch);
